@@ -250,6 +250,10 @@ public final class PreviewBackend {
                     model = null;
                     problem = "单格外观超过当前图形工作集容量，保留语义并显示占位";
                 }
+                if (model != null) {
+                    String visual = appearance.problem(orientation.target, target);
+                    if (visual != null && !visual.isEmpty()) { problem = visual; stage = "capability"; }
+                }
             } catch (club.heiqi.qz_architect.client.appearance.VanillaBlockAppearance.Unavailable unavailable) {
                 if (unavailable instanceof club.heiqi.qz_architect.client.appearance.VanillaBlockAppearance.BudgetUnavailable) limited = true;
                 problem = unavailable.getMessage();
@@ -259,7 +263,7 @@ public final class PreviewBackend {
                     error);
             }
             opaque.put(key, model == null || appearance.opaque(orientation.target, target.record));
-            if (model == null) {
+            if (model == null || problem != null) {
                 String identity = club.heiqi.qz_architect.client.appearance.VanillaBlockAppearance
                     .identity(target.record);
                 if (identity == null) identity = target.record.contract;

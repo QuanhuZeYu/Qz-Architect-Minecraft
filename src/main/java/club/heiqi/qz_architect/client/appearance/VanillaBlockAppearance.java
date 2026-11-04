@@ -46,6 +46,9 @@ public final class VanillaBlockAppearance {
 
         AppearanceMesh compile(PreviewPart part, PreviewPart.Cell cell, boolean terrain);
 
+        /** 可用网格仍可报告尚未表达的视觉能力；提示独立于几何受理与预算。 */
+        default String problem(PreviewPart part, PreviewPart.Cell cell) { return ""; }
+
         /** 复杂模型在分配网格前核对当前剩余额度；既有有界模型沿原入口。 */
         default AppearanceMesh compile(PreviewPart part, PreviewPart.Cell cell, boolean terrain, int maximumFaces) {
             return compile(part, cell, terrain);
@@ -99,6 +102,13 @@ public final class VanillaBlockAppearance {
                 .startsWith("minecraft:"))
             renderer = this::vanilla;
         return renderer == null ? null : renderer.compile(part, cell, terrain, maximumFaces);
+    }
+
+    /** 使用同一模型注册快照报告视觉差距，基础网格继续正常绘制。 */
+    public String problem(PreviewPart part, PreviewPart.Cell cell) {
+        String identity = identity(cell.record);
+        Renderer renderer = identity == null ? null : registry.find(identity);
+        return renderer == null ? "" : renderer.problem(part, cell);
     }
 
     /** 外观分发与占位诊断共用来源身份，保留完整来源中的真实注册名。 */
