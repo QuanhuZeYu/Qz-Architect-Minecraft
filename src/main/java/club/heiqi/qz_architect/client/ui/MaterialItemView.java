@@ -25,17 +25,20 @@ final class MaterialItemView {
         private MaterialDemand.Row material;
         private String problem;
         private ImageSource source;
+        private Object visualRevision;
 
         ImageSource update(InstancePort port, MaterialDemand.Row material) {
             return update(port, material, "");
         }
 
         ImageSource update(InstancePort port, MaterialDemand.Row material, String problem) {
-            if (source == null || !Objects.equals(this.problem, problem)
+            Object revision = port.materialVisualRevision(material);
+            if (source == null || !Objects.equals(visualRevision, revision) || !Objects.equals(this.problem, problem)
                 || this.material != material && this.material.compareItem(material) != 0) {
                 source = problem.isEmpty() ? port.materialImage(material) : unavailable(material, problem);
             }
             this.material = material;
+            visualRevision = revision;
             this.problem = problem;
             return source;
         }
@@ -44,6 +47,7 @@ final class MaterialItemView {
             material = null;
             problem = null;
             source = null;
+            visualRevision = null;
         }
     }
 

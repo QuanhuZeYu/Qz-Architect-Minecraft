@@ -10,6 +10,7 @@ import club.heiqi.qz_architect.core.library.BlueprintIdentity;
 import club.heiqi.qz_architect.core.material.MaterialPreparation;
 import club.heiqi.qz_architect.core.tool.SingleplayerSession;
 import club.heiqi.qz_architect.platform.forge.ArchitectDiagnostics;
+import club.heiqi.qz_architect.platform.forge.MaterialPresentation;
 import club.heiqi.uilib.ui.reactive.Signal;
 import club.heiqi.uilib.ui.scene.edit.SceneEditState;
 import club.heiqi.uilib.ui.scene.host.ScenePageContext;
@@ -105,6 +106,7 @@ final class MaterialPreparationModel implements AutoCloseable {
             version++;
             subscription.close();
             subscription = SingleplayerSession.Query.NONE;
+            port.presentMaterials(null);
             inFlight = false;
             pending = true;
         }
@@ -219,6 +221,7 @@ final class MaterialPreparationModel implements AutoCloseable {
             }
         }
         if (clear) {
+            port.presentMaterials(null);
             rows.set(Collections.emptyList());
             snapshot.set(null);
             selected.set(null);
@@ -252,7 +255,7 @@ final class MaterialPreparationModel implements AutoCloseable {
         if (tracing != null) { tracing.dispatches++; tracing.sample("dispatch", snapshot.get()); }
         try {
             boolean totalReference = reference.get();
-            java.util.function.Consumer<SingleplayerSession.Outcome<MaterialPreparation.Page>> reply = outcome -> port.post(() -> {
+            java.util.function.Consumer<SingleplayerSession.Outcome<MaterialPresentation.Page>> reply = outcome -> port.post(() -> {
                     if (closed || !instance.current()) return;
                     instance.poll();
                     poll(active);
@@ -265,7 +268,8 @@ final class MaterialPreparationModel implements AutoCloseable {
                         traceFailure(outcome.error);
                         return;
                     }
-                    MaterialPreparation.Page page = outcome.value;
+                    MaterialPresentation.Page described = outcome.value;
+                    MaterialPreparation.Page page = described.page;
                     if (!totalReference && page.tracking != requestedTracking) {
                         request(null, 0, true);
                         return;
@@ -289,6 +293,8 @@ final class MaterialPreparationModel implements AutoCloseable {
                     }
                     boolean firstPage = partial[0] || page.resetPage;
                     cursor = firstPage ? null : pageCursor;
+                    // 数量与对应固定供应描述在同一状态域机会中接纳，迟到回执不会污染新页。
+                    port.presentMaterials(totalReference ? null : described);
                     rows.set(page.rows);
                     snapshot.set(page);
                     next.set(page.complete ? page.nextCursor : null);
@@ -321,8 +327,10 @@ final class MaterialPreparationModel implements AutoCloseable {
                     if (page.complete && !page.refreshing && page.unverified == 0
                         && page.rows.isEmpty() && index.get() > 0) request(null, 0, true);
                 });
-            subscription = totalReference ? MaterialReferenceQuery.open(session, instance.id, query, pageCursor, requestedTracking, reply)
-                : port.materialPreparation(instance.id, query, filter.get(), pageCursor, reply);
+            subscription = totalReference ? MaterialReferenceQuery.open(session, instance.id, query, pageCursor, requestedTracking,
+                result -> reply.accept(result.success() ? SingleplayerSession.Outcome.ok(MaterialPresentation.plain(result.value))
+                    : SingleplayerSession.Outcome.failed(result.error)))
+                : port.materialPreparationPresentation(instance.id, query, filter.get(), pageCursor, reply);
         } catch (IllegalArgumentException | IllegalStateException failure) {
             inFlight = false;
             loading.set(false);
@@ -409,6 +417,7 @@ final class MaterialPreparationModel implements AutoCloseable {
         version++;
         subscription.close();
         subscription = SingleplayerSession.Query.NONE;
+        port.presentMaterials(null);
         if (probe != null && ArchitectDiagnostics.debugEnabled()) probe.finish();
         rows.set(Collections.emptyList());
         snapshot.set(null);

@@ -938,11 +938,15 @@ public final class ServerRuntime implements SingleplayerSession.Backend {
     public SingleplayerSession.Query materialPreparation(UUID id, String query,
         club.heiqi.qz_architect.core.material.MaterialPreparation.Filter filter, String cursor,
         Consumer<Outcome<club.heiqi.qz_architect.core.material.MaterialPreparation.Page>> reply) {
+        return preparationQuery(id).read(query, filter, cursor, reply)::close;
+    }
+
+    private MaterialPreparationQuery preparationQuery(UUID id) {
         requireReady();
         InstanceFacts fixed = instance(id);
         authorize(fixed);
         ensureMaterials();
-        MaterialDemandService.Subscription subscription = new MaterialPreparationQuery(
+        return new MaterialPreparationQuery(
             materialDemands,
             materialSupply,
             () -> {
@@ -955,8 +959,51 @@ public final class ServerRuntime implements SingleplayerSession.Backend {
             library.file(fixed.content.id),
             () -> changing || constructionBusy(id),
             server.worldServerForDimension(fixed.dimension),
-            progressRoot).read(query, filter, cursor, reply);
-        return subscription::close;
+            progressRoot);
+    }
+
+    /** Host显示查询仍经既有服务器命令队列；不向Core或网络协议附加宿主描述。 */
+    public SingleplayerSession.Query queryMaterialPreparation(SingleplayerSession expected, UUID id, String query,
+        club.heiqi.qz_architect.core.material.MaterialPreparation.Filter filter, String cursor,
+        Consumer<Outcome<MaterialPresentation.Page>> reply) {
+        if (expected != session || !session.ready() || closed) throw new IllegalStateException("材料查询会话已变化");
+        PresentationRequest request = new PresentationRequest();
+        try {
+            command(() -> {
+                if (request.cancelled.get() || expected != session || !session.ready() || closed) return;
+                try {
+                    request.attach(preparationQuery(id).readPresentation(query, filter, cursor, result -> {
+                        if (!closed && session.active() && !request.cancelled.get()) reply.accept(result);
+                    })::close);
+                } catch (IllegalArgumentException | IllegalStateException failure) {
+                    if (!closed && session.active() && !request.cancelled.get()) reply.accept(Outcome.failed(failure.getMessage()));
+                }
+            });
+        } catch (RejectedExecutionException busy) {
+            request.close();
+            if (session.active()) reply.accept(Outcome.failed(busy.getMessage()));
+        }
+        return request;
+    }
+
+    /** 与Core PendingQuery相同的取消边界：未接纳可取消，已接纳的订阅归宿主线程释放。 */
+    private final class PresentationRequest implements SingleplayerSession.Query {
+        private final java.util.concurrent.atomic.AtomicBoolean cancelled = new java.util.concurrent.atomic.AtomicBoolean();
+        private final java.util.concurrent.atomic.AtomicReference<SingleplayerSession.Query> handle = new java.util.concurrent.atomic.AtomicReference<>();
+
+        void attach(SingleplayerSession.Query value) {
+            handle.set(java.util.Objects.requireNonNull(value));
+            if (cancelled.get()) {
+                SingleplayerSession.Query closing = handle.getAndSet(null);
+                if (closing != null) closing.close();
+            }
+        }
+
+        @Override public void close() {
+            if (!cancelled.compareAndSet(false, true)) return;
+            SingleplayerSession.Query closing = handle.getAndSet(null);
+            if (closing != null) post(closing::close);
+        }
     }
 
     @Override

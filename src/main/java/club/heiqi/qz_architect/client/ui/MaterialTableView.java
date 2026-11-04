@@ -43,6 +43,11 @@ final class MaterialTableView {
         List<SceneDataTable.Column<MaterialPreparation.Item, String>> columns = Arrays.asList(
             appearance.column("material", () -> Size.fill(1).bounds(PanelStyle.em(page) * 22, Integer.MAX_VALUE),
                 () -> text.text("materials_column_material"), this::material),
+            appearance.number("unit", () -> text.text("construction_material_unit"), item -> {
+                String unit = port.materialUnit(item.material);
+                return unit.isEmpty() ? text.text("construction_material_unit_unknown")
+                    : "item".equals(unit) ? text.text("construction_material_unit_item") : "mb".equals(unit) ? "mB" : unit;
+            }),
             appearance.number("demand", () -> text.text(model.reference.get() ? "materials_column_total" : "materials_column_demand"),
                 item -> (item.complete ? "" : "≥ ") + item.material.count),
             appearance.number("stored", () -> text.text("preparation_stored"),

@@ -33,6 +33,9 @@ final class MaterialPreparationQuery implements MaterialDemandService.Subscripti
     private InstanceDemandSelection selection;
     private MaterialDemandService.PreparedPage latest;
     private Consumer<Outcome<MaterialPreparation.Page>> reply;
+    private Consumer<Outcome<MaterialPresentation.Page>> presentationReply;
+    private MaterialPresentation.Page presentation;
+    private final String presentationScope = java.util.UUID.randomUUID().toString();
     private String query;
     private MaterialPreparation.Filter filter;
     private long containerRevision = -1, nextOverlay, nextInventoryCheck;
@@ -57,9 +60,19 @@ final class MaterialPreparationQuery implements MaterialDemandService.Subscripti
 
     MaterialDemandService.Subscription read(String query, MaterialPreparation.Filter filter, String cursor,
         Consumer<Outcome<MaterialPreparation.Page>> reply) {
+        this.reply = reply;
+        return start(query, filter, cursor);
+    }
+
+    MaterialDemandService.Subscription readPresentation(String query, MaterialPreparation.Filter filter, String cursor,
+        Consumer<Outcome<MaterialPresentation.Page>> reply) {
+        presentationReply = reply;
+        return start(query, filter, cursor);
+    }
+
+    private MaterialDemandService.Subscription start(String query, MaterialPreparation.Filter filter, String cursor) {
         this.query = query;
         this.filter = java.util.Objects.requireNonNull(filter);
-        this.reply = reply;
         if (!observing) { demands.observe(this); observing = true; }
         round(cursor);
         return this;
@@ -141,11 +154,14 @@ final class MaterialPreparationQuery implements MaterialDemandService.Subscripti
         boolean refreshing = demand.complete && (scanning || !current);
         List<MaterialPreparation.Item> rows = supply.preparation(facts, player, value, filter);
         nextOverlay = System.nanoTime() + OVERLAY_NANOS;
-        return new MaterialPreparation.Page(rows, containerRevision, demand.unresolved,
+        MaterialPreparation.Page result = new MaterialPreparation.Page(rows, containerRevision, demand.unresolved,
             locked.getAsBoolean() || !verified, demand.nextCursor, demand.complete, demands.publication(),
             demand.processedCells, demand.totalCells, demand.processedExtras, demand.totalExtras,
             demand.processedMergeRows, demand.tracking, demand.remaining, unverified, demand.unloaded,
             demand.conflicts, demand.unsupported, refreshing, firstPage);
+        if (presentationReply != null) presentation = MaterialPresentation.describe(result,
+            value.selection == null ? presentationScope : value.selection.key(), value.supplies, presentation);
+        return result;
     }
 
     void pump(long deadline) {
@@ -193,7 +209,8 @@ final class MaterialPreparationQuery implements MaterialDemandService.Subscripti
     private void publish(MaterialPreparation.Page page) {
         QueryProbe tracing = probe();
         if (tracing != null) { tracing.published++; tracing.sample("publish", page); }
-        reply.accept(Outcome.ok(page));
+        if (presentationReply != null) presentationReply.accept(Outcome.ok(presentation));
+        else reply.accept(Outcome.ok(page));
     }
 
     private QueryProbe probe() {
@@ -271,6 +288,7 @@ final class MaterialPreparationQuery implements MaterialDemandService.Subscripti
         if (selection != null) selection.retireHost();
         if (probe != null && MaterialDemandProbe.enabled(probe.debugRevision)) probe.finish();
         latest = null;
+        presentation = null;
     }
 
     private void fail(String problem) {
@@ -278,6 +296,7 @@ final class MaterialPreparationQuery implements MaterialDemandService.Subscripti
         QueryProbe tracing = probe();
         if (tracing != null) { tracing.failures++; tracing.failure = tracing.reason(problem); }
         close();
-        reply.accept(Outcome.failed(problem));
+        if (presentationReply != null) presentationReply.accept(Outcome.failed(problem));
+        else reply.accept(Outcome.failed(problem));
     }
 }

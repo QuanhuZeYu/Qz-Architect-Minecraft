@@ -18,6 +18,8 @@ import club.heiqi.qz_architect.core.instance.Materials;
 import club.heiqi.qz_architect.core.material.MaterialDemand;
 import club.heiqi.qz_architect.core.tool.SingleplayerSession;
 import club.heiqi.qz_architect.platform.forge.instance.ForgeStoredItems;
+import club.heiqi.qz_architect.platform.forge.MaterialPresentation;
+import club.heiqi.uilib.ui.reactive.Signal;
 import club.heiqi.uilib.host.client.image.MinecraftImageServices;
 import club.heiqi.uilib.host.client.image.MinecraftItemSource;
 import club.heiqi.uilib.ui.host.minecraft.MinecraftSceneScreen;
@@ -132,6 +134,7 @@ final class InstancePage {
         private final HorizontalFacing forward;
         private final Map<String, MaterialDisplay> materials = new LinkedHashMap<>(16, .75f, true);
         private long materialBytes;
+        private final Signal<MaterialPresentation.Page> presentation;
 
         GamePort(ClientRuntime client) {
             this.client = client;
@@ -140,6 +143,7 @@ final class InstancePage {
             player = mc.thePlayer;
             dimension = player.dimension;
             session = client.session();
+            presentation = client.uiDomain().signal(null);
             forward = HorizontalFacing.fromYaw(player.rotationYaw);
         }
 
@@ -180,8 +184,40 @@ final class InstancePage {
         }
 
         @Override
+        public SingleplayerSession.Query materialPreparationPresentation(UUID instance, String query,
+            club.heiqi.qz_architect.core.material.MaterialPreparation.Filter filter, String cursor,
+            java.util.function.Consumer<SingleplayerSession.Outcome<MaterialPresentation.Page>> reply) {
+            if (!current()) throw new IllegalStateException("材料查询页面所属世界已变化");
+            return club.heiqi.qz_architect.QzArchitect.proxy.materialPreparationPresentation(session, instance, query, filter, cursor, reply);
+        }
+
+        @Override
+        public void presentMaterials(MaterialPresentation.Page value) {
+            MaterialPresentation.Page previous = presentation.get();
+            if (previous == value) return;
+            // 数量叠合复用描述list，不因同页库存刷新丢弃图标；换页或供给代次则撤销旧显示缓存。
+            if (previous == null || value == null || previous.descriptors != value.descriptors) {
+                materials.clear();
+                materialBytes = 0;
+            }
+            presentation.set(value);
+        }
+
+        private MaterialPresentation.Descriptor descriptor(MaterialDemand.Row material) {
+            MaterialPresentation.Page current = presentation.get();
+            return current == null ? null : current.find(material);
+        }
+
+        @Override
+        public Object materialVisualRevision(MaterialDemand.Row material) {
+            return descriptor(material);
+        }
+
+        @Override
         public String materialName(MaterialDemand.Row material) {
             ToolText.track();
+            MaterialPresentation.Descriptor descriptor = descriptor(material);
+            if (descriptor != null && !"item".equals(descriptor.unit)) return descriptor.label;
             MaterialDisplay display = materialDisplay(material);
             if (display.stack == null) return display.problem.isEmpty() ? material.identity + ":" + material.damage
                 : MaterialItemView.fallbackName(material, display.problem);
@@ -195,6 +231,13 @@ final class InstancePage {
         @Override
         public String materialTooltip(MaterialDemand.Row material) {
             ToolText.track();
+            MaterialPresentation.Descriptor descriptor = descriptor(material);
+            if (descriptor != null && (!"item".equals(descriptor.unit) || !descriptor.problem.isEmpty())) {
+                String unit = descriptor.unit.isEmpty() ? ToolText.text("construction_material_unit_unknown")
+                    : "mb".equals(descriptor.unit) ? "mB" : descriptor.unit;
+                return descriptor.label + "\n" + ToolText.text("construction_material_unit") + "：" + unit
+                    + (descriptor.problem.isEmpty() ? "" : "\n" + descriptor.problem);
+            }
             MaterialDisplay display = materialDisplay(material);
             if (display.stack == null) return display.problem.isEmpty() ? material.identity + ":" + material.damage
                 : MaterialItemView.fallbackName(material, display.problem);
@@ -214,6 +257,8 @@ final class InstancePage {
 
         @Override
         public String materialUnit(MaterialDemand.Row material) {
+            MaterialPresentation.Descriptor descriptor = descriptor(material);
+            if (descriptor != null) return descriptor.unit;
             Object item = Item.itemRegistry.getObject(material.identity);
             return item instanceof Item && material.identity.equals(Item.itemRegistry.getNameForObject(item)) ? "item" : "";
         }
@@ -232,10 +277,14 @@ final class InstancePage {
             }
             MaterialDisplay display;
             try {
-                // 未注册物品的身份可能属于量化材料；保留精确身份，不构造虚拟ItemStack。
-                ItemStack stack = materialUnit(material).isEmpty() ? null : ForgeStoredItems.restore(material);
+                MaterialPresentation.Descriptor descriptor = descriptor(material);
+                // 描述只交付真实图标物品；没有displayItem的资源保持无图标，不按单位伪造容器。
+                MaterialDemand.Row icon = descriptor == null ? (materialUnit(material).isEmpty() ? null : material) : descriptor.displayItem;
+                ItemStack stack = icon == null ? null : ForgeStoredItems.restore(icon);
+                String problem = descriptor == null ? "" : descriptor.problem;
                 display = new MaterialDisplay(material, stack, stack == null
-                    ? MaterialItemView.unavailable(material, material.identity + ":" + material.damage) : new MinecraftItemSource(stack), "");
+                    ? MaterialItemView.unavailable(material, descriptor == null ? material.identity + ":" + material.damage : descriptor.label)
+                    : new MinecraftItemSource(stack), problem);
             } catch (IOException | RuntimeException failure) {
                 String problem = displayFailure(material, "物品资料恢复失败", failure);
                 display = new MaterialDisplay(material, null, MaterialItemView.unavailable(material, problem), problem);
