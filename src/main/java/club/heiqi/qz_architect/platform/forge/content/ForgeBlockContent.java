@@ -11,6 +11,7 @@ import net.minecraft.block.Block;
 import net.minecraft.item.Item;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.tileentity.TileEntity;
+import net.minecraft.world.World;
 
 import club.heiqi.qz_architect.content.vanilla.VanillaConstruction;
 import club.heiqi.qz_architect.content.vanilla.VanillaSpatialContracts;
@@ -39,6 +40,9 @@ public final class ForgeBlockContent {
         default java.util.List<ConstructionData.Material> materials(Interpretation value) throws IOException { return null; }
         default ConstructionData.Capability construction(ConstructionData.Capability delegate, ForgeBlockContent content) { return delegate; }
         default String installationProblem(Interpretation target, int metadata, boolean provider) { return provider == target.tileEntity ? "" : "目标附加状态与宿主安装能力不符"; }
+
+        /** 宿主线程只读目标态支撑；null沿既有支撑规则，非null替代其裁决。坐标只读，邻域须已由调用方持有。 */
+        default Boolean targetSupported(World world, int[] p, ConstructionData.Target target, ForgeBlockContent content) throws IOException { return null; }
         default boolean internalTileEntity() { return false; }
         default Interpretation observe(ForgeBlockContent content, String hostIdentity, int metadata, TileEntity tile, Interpretation target) throws IOException { return null; }
         default boolean configure(TileEntity tile, NBTTagCompound tag, SemanticValue state, int metadata) throws IOException { return false; }
@@ -246,6 +250,11 @@ public final class ForgeBlockContent {
         if (!configuration.isEmpty()) return configuration;
         Adapter adapter = registry.find(target.identity);
         return adapter == null ? provider == target.tileEntity ? "" : "目标附加状态与宿主安装能力不符" : adapter.installationProblem(target, metadata, provider);
+    }
+    /** 依目标正式身份分发，同一施工用途沿已取得的适配器快照判断现场支撑。 */
+    public Boolean targetSupported(World world, int[] p, ConstructionData.Target target) throws IOException {
+        Adapter adapter = target.interpretation == null ? null : registry.find(target.interpretation.identity);
+        return adapter == null ? null : adapter.targetSupported(world, p, target, this);
     }
     public boolean internalTileEntity(Interpretation target) { Adapter adapter = target == null ? null : registry.find(target.identity); return adapter != null && adapter.internalTileEntity(); }
     public boolean customInstallation(String identity) { Adapter adapter = registry.find(identity); return adapter != null && adapter.customInstallation(); }

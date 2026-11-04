@@ -12,13 +12,16 @@ import net.minecraftforge.common.util.ForgeDirection;
 import club.heiqi.qz_architect.content.vanilla.VanillaBlockState;
 import club.heiqi.qz_architect.core.construction.ConstructionData;
 import club.heiqi.qz_architect.core.content.SemanticValue;
+import club.heiqi.qz_architect.platform.forge.content.ForgeBlockContent;
 
 /** 只把共同解释声明的有限安装字段写入新实体；完整来源、库存和密码不属于生存安装。 */
 final class ForgeBlockInstallation {
 
     private ForgeBlockInstallation() {}
 
-    static boolean supported(World world, int[] p, ConstructionData.Target target) {
+    static boolean supported(ForgeBlockContent host, World world, int[] p, ConstructionData.Target target) throws IOException {
+        Boolean supported = host.targetSupported(world, p, target);
+        if (supported != null) return supported;
         ConstructionData.Interpretation content = target.interpretation;
         if (content == null || content.state == null) return true;
         String identity = content.identity, attachment = VanillaBlockState.text(content.state, "attachment");

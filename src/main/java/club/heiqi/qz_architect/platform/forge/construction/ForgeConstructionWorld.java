@@ -169,7 +169,7 @@ public final class ForgeConstructionWorld implements ConstructionCapability.Sour
         Block block = world.getBlock(p[0], p[1], p[2]);
         String name = (String) Block.blockRegistry.getNameForObject(block);
         if (name == null) throw new IOException("现场方块缺少注册身份");
-        boolean support = ForgeBlockInstallation.supported(world, p, target);
+        boolean support = ForgeBlockInstallation.supported(content, world, p, target);
         int sourceToken = world.getBlockMetadata(p[0], p[1], p[2]);
         boolean tileEntity = world.getTileEntity(p[0], p[1], p[2]) != null;
         Interpretation observed = content
@@ -392,6 +392,11 @@ public final class ForgeConstructionWorld implements ConstructionCapability.Sour
                         Collections.emptyList(),
                         "安装期间成员被改变，保留现场，已扣材料不退")
                     : unchanged("写入前现场已变化，未发起写入");
+            // 前一成员的回调可能移除支撑；所有模式都消费本次重新观察的目标态裁决。
+            if (!before.solidSupport) return accepted
+                ? new Outcome(Disposition.UNKNOWN, false, Collections.emptyList(), Collections.emptyList(),
+                    "安装期间目标支撑已变化，保留现场与已预扣材料")
+                : unchanged("写入前目标安装缺少支撑或放置条件，未发起写入");
             if (!survival && matches(before, member)) continue;
             // 创造配置保留当前 TE 与库存；组合安装完全部成员后统一通知，保护床的完整组成。
             boolean written;
