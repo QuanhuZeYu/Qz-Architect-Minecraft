@@ -15,6 +15,7 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
 import club.heiqi.qz_architect.core.material.InventoryMaterialDemand;
+import club.heiqi.qz_architect.platform.forge.instance.ForgeMaterialSupplies;
 import club.heiqi.qz_architect.core.library.BlueprintIdentity;
 import club.heiqi.qz_architect.core.material.MaterialDemand;
 import club.heiqi.qz_architect.core.material.MaterialDemandResolver;
@@ -40,6 +41,7 @@ final class MaterialDemandService implements AutoCloseable {
     private final List<Request<?>> requests = new ArrayList<>();
     private final Map<String, String> preparedKeys = new LinkedHashMap<>(32, 0.75f, true);
     private long readingRevision;
+    private volatile long supplyRevision = ForgeMaterialSupplies.revision();
     private int turn;
     private boolean invalidateAll, pumpQueued, deliveryQueued;
     private volatile boolean closed;
@@ -121,8 +123,10 @@ final class MaterialDemandService implements AutoCloseable {
     }
 
     private void refreshBlocks() {
-        if (blocks.current()) return;
-        blocks.refresh(resolver);
+        long nextSupplyRevision = ForgeMaterialSupplies.revision();
+        if (blocks.current() && supplyRevision == nextSupplyRevision) return;
+        if (!blocks.current()) blocks.refresh(resolver);
+        supplyRevision = nextSupplyRevision;
         synchronized (lock) {
             contentRevision.incrementAndGet();
             invalidations.clear();
@@ -153,7 +157,7 @@ final class MaterialDemandService implements AutoCloseable {
             identity,
             fixed -> cache.page(card, identity, fixed, query, cursor, false),
             false,
-            (page, keys) -> page,
+            (page, keys, supplies, selectionFacts) -> page,
             reply);
     }
 
@@ -162,12 +166,16 @@ final class MaterialDemandService implements AutoCloseable {
 
         final MaterialDemand.Page demand;
         final List<String> keys;
-        MaterialDemandResolver.Selection selection;
+        final ForgeMaterialSupplies.Snapshot supplies;
+        final MaterialDemandResolver.Selection selection;
 
-        boolean current() { return selection == null || !selection.invalid(); }
+        boolean current() { return supplies.current() && (selection == null || !selection.invalid()); }
 
-        PreparedPage(MaterialDemand.Page demand, List<String> keys) {
+        PreparedPage(MaterialDemand.Page demand, List<String> keys, ForgeMaterialSupplies.Snapshot supplies,
+            MaterialDemandResolver.Selection selection) {
             if (keys.size() != demand.rows.size()) throw new IllegalArgumentException("备料键与材料行数量不一致");
+            this.supplies = supplies;
+            this.selection = selection;
             this.demand = demand;
             this.keys = java.util.Collections.unmodifiableList(new ArrayList<>(keys));
         }
@@ -190,7 +198,7 @@ final class MaterialDemandService implements AutoCloseable {
         try {
             List<MaterialDemand.Row> snapshot = new ArrayList<>(candidates);
             return read(identity, fixed -> cache.matching(card, identity, fixed, snapshot, selection),
-                false, (page, keys) -> page, reply, selection);
+                false, (page, keys, supplies, selectionFacts) -> page, reply, selection);
         } catch (RuntimeException | Error failure) {
             if (selection instanceof InstanceDemandSelection) ((InstanceDemandSelection) selection).retireHost();
             throw failure;
@@ -204,7 +212,7 @@ final class MaterialDemandService implements AutoCloseable {
         DynamicInstanceDemandSelection checking = (DynamicInstanceDemandSelection) selection(facts, world, progressRoot, true);
         checking.scanKind("recheck");
         Subscription reading = read(facts.content, fixed -> cache.recheck(card, facts.content, fixed, checking), false,
-            (page, keys) -> !java.util.Arrays.equals(baseline.inventoryFingerprint(), checking.inventoryFingerprint()),
+            (page, keys, supplies, selectionFacts) -> !java.util.Arrays.equals(baseline.inventoryFingerprint(), checking.inventoryFingerprint()),
             outcome -> {
                 checking.invalidateHost();
                 reply.accept(outcome);
@@ -224,7 +232,8 @@ final class MaterialDemandService implements AutoCloseable {
 
     private interface Mapping<T> {
 
-        T apply(MaterialDemand.Page page, List<String> keys);
+        T apply(MaterialDemand.Page page, List<String> keys, ForgeMaterialSupplies.Snapshot supplies,
+            MaterialDemandResolver.Selection selection);
     }
 
     private <T> Subscription read(BlueprintIdentity identity, Query query, boolean prepared, Mapping<T> mapping,
@@ -272,6 +281,7 @@ final class MaterialDemandService implements AutoCloseable {
         final MaterialDemandResolver.Selection selection;
         final MaterialDemandResolver.Snapshot fixed;
         final long version;
+        final ForgeMaterialSupplies.Snapshot supplies;
         final Query query;
         final boolean prepared;
         final Mapping<T> mapping;
@@ -286,6 +296,8 @@ final class MaterialDemandService implements AutoCloseable {
             boolean prepared, Mapping<T> mapping, Consumer<Outcome<T>> reply,
             MaterialDemandResolver.Selection selection) {
             this.selection = selection;
+            this.supplies = selection instanceof InstanceDemandSelection ? ((InstanceDemandSelection) selection).supplies
+                : ForgeMaterialSupplies.snapshot();
             this.identity = identity;
             this.fixed = fixed;
             this.version = version;
@@ -296,7 +308,8 @@ final class MaterialDemandService implements AutoCloseable {
         }
 
         String invalidReason() {
-            if (!blocks.current() || fixed.revision != resolver.revision()) return "材料注册能力已变化，请刷新";
+            if (!blocks.current() || fixed.revision != resolver.revision()
+                || !supplies.current()) return "材料注册或供给能力已变化，请刷新";
             return version != contentRevision.get() ? "蓝图内容已变化，请刷新材料需求" : "";
         }
 
@@ -316,8 +329,7 @@ final class MaterialDemandService implements AutoCloseable {
                 if (keys.size() < preparing.rows.size()) return;
             }
             MaterialDemand.Page page = preparing;
-            T value = mapping.apply(page, keys);
-            if (value instanceof PreparedPage) ((PreparedPage) value).selection = reader.selection();
+            T value = mapping.apply(page, keys, supplies, reader.selection());
             preparing = null;
             keys.clear();
             if (page.complete) cleanup();

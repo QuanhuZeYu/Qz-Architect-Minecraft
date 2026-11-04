@@ -1037,48 +1037,20 @@ public final class ServerRuntime implements SingleplayerSession.Backend {
             createMaterials(id, fixed, key, amount, revision, reply);
             return;
         }
+        InstanceDemandSelection selection = materialDemands.selectionForSupply(fixed,
+            server.worldServerForDimension(fixed.dimension), progressRoot);
         try {
-            java.util.List<MaterialDemand.Row> candidates = materialSupply.candidates(owner());
-            InstanceDemandSelection selection = materialDemands.selectionForSupply(fixed,
-                server.worldServerForDimension(fixed.dimension), progressRoot);
-            materialDemands.matching(library.file(fixed.content.id), fixed.content, selection, candidates, outcome -> {
-                if (!outcome.success()) {
-                    selection.retireHost();
-                    reply.accept(Outcome.failed(outcome.error));
-                    return;
-                }
-                try {
-                    requireReady();
-                    InstanceFacts current = instance(id);
-                    EntityPlayerMP player = authorize(current);
-                    if (player.capabilities.isCreativeMode)
-                        throw new IllegalArgumentException("玩家模式已切换为创造，请重新补充材料");
-                    if (current.revision != fixed.revision || !current.content.equals(fixed.content)
-                        || !current.contentAvailable()) throw new IllegalArgumentException("实例已变化，请刷新后补充材料");
-                    if (selection.invalid() || outcome.value.unverified != 0 || outcome.value.unloaded != 0)
-                        throw new IllegalArgumentException("仍有待校验、未加载或已变化内容，请刷新后补料");
-                    reply.accept(
-                        Outcome.ok(
-                            materialSupply.replenish(
-                                current,
-                                player,
-                                revision,
-                                changing || constructionBusy(id),
-                                outcome.value,
-                                key,
-                                amount)));
-                } catch (IOException failure) {
-                    LOG.error("实例自动补充失败 instance=" + id, failure);
-                    reply.accept(Outcome.failed("实例自动补充失败：" + failure.getMessage()));
-                } catch (IllegalArgumentException failure) {
-                    reply.accept(Outcome.failed(failure.getMessage()));
-                } finally {
-                    selection.retireHost();
-                }
-            });
-        } catch (IOException failure) {
-            LOG.error("背包材料读取失败 instance=" + id, failure);
-            reply.accept(Outcome.failed("背包材料读取失败：" + failure.getMessage()));
+            materialSupply.replenish(materialDemands, scheduler, () -> {
+                requireReady();
+                InstanceFacts current = instance(id);
+                authorize(current);
+                if (owner().capabilities.isCreativeMode) throw new IllegalArgumentException("玩家模式已切换为创造，请重新补充材料");
+                if (changing || constructionBusy(id)) throw new IllegalArgumentException("请先停止实例建造并等待收尾再存取材料");
+                return current;
+            }, this::owner, library.file(fixed.content.id), selection, key, amount, revision, reply);
+        } catch (RuntimeException | Error failure) {
+            selection.invalidateHost();
+            throw failure;
         }
     }
 

@@ -28,6 +28,7 @@ abstract class InstanceDemandSelection implements MaterialDemandResolver.Selecti
     private final MaterialDemandResolver.Snapshot resolver;
     private final LongSupplier currentResolverRevision, currentContentRevision;
     private final long semanticRevision, contentRevision;
+    final club.heiqi.qz_architect.platform.forge.instance.ForgeMaterialSupplies.Snapshot supplies;
     private final String key = UUID.randomUUID().toString(), basis;
     private final ConstructionPreparation preparation = new ConstructionPreparation();
     protected boolean readingPreparation;
@@ -35,6 +36,7 @@ abstract class InstanceDemandSelection implements MaterialDemandResolver.Selecti
 
     InstanceDemandSelection(InstanceFacts facts, Path progressRoot, MaterialDemandResolver.Snapshot resolver,
         LongSupplier currentResolverRevision, LongSupplier currentContentRevision, Runnable wake) {
+        supplies = club.heiqi.qz_architect.platform.forge.instance.ForgeMaterialSupplies.snapshot();
         this.facts = facts;
         this.resolver = resolver;
         this.currentResolverRevision = currentResolverRevision;
@@ -54,7 +56,8 @@ abstract class InstanceDemandSelection implements MaterialDemandResolver.Selecti
     public final long unsupported() { return unsupported; }
     @Override
     public boolean invalid() {
-        return closed || changed || currentResolverRevision.getAsLong() != resolver.revision
+        return closed || changed || !supplies.current()
+            || currentResolverRevision.getAsLong() != resolver.revision
             || currentContentRevision.getAsLong() != contentRevision
             || semanticRevision != club.heiqi.qz_architect.core.content.ContentSemantics.currentRevision();
     }

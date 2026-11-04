@@ -6,6 +6,7 @@ import java.util.Collections;
 import java.util.List;
 
 import net.minecraft.block.Block;
+import club.heiqi.qz_architect.platform.forge.instance.ForgeMaterialSupplies;
 import net.minecraft.tileentity.TileEntityChest;
 import net.minecraft.world.WorldServer;
 
@@ -37,6 +38,7 @@ public final class ForgeConstructionWorld implements ConstructionCapability.Sour
     private final Thread host = Thread.currentThread();
     private final ForgeMetadataStorage metadataStorage = new ForgeMetadataStorage();
     private final club.heiqi.qz_architect.platform.forge.content.ForgeBlockContent content;
+    private final ForgeMaterialSupplies.Snapshot supplies;
     private final InstanceFacts fixed;
     private final Mode mode;
     private final WorldServer world;
@@ -58,7 +60,14 @@ public final class ForgeConstructionWorld implements ConstructionCapability.Sour
 
     public ForgeConstructionWorld(InstanceFacts fixed, WorldServer world, Mode mode,
         club.heiqi.qz_architect.platform.forge.content.ForgeBlockContent content, PlayerContext player) {
+        this(fixed, world, mode, content, player, ForgeMaterialSupplies.snapshot());
+    }
+
+    public ForgeConstructionWorld(InstanceFacts fixed, WorldServer world, Mode mode,
+        club.heiqi.qz_architect.platform.forge.content.ForgeBlockContent content, PlayerContext player,
+        ForgeMaterialSupplies.Snapshot supplies) {
         this.content = content;
+        this.supplies = java.util.Objects.requireNonNull(supplies);
         this.player = player;
         if (world == null || world.isRemote || world.provider.dimensionId != fixed.dimension)
             throw new IllegalArgumentException("建造实例世界不符");
@@ -193,10 +202,9 @@ public final class ForgeConstructionWorld implements ConstructionCapability.Sour
                     .installationProblem(target.interpretation, encoded, ((Block) available).hasTileEntity(encoded));
                 if (!installationProblem.isEmpty()) problem = installationProblem;
                 for (club.heiqi.qz_architect.core.construction.ConstructionData.Material material : content.materials(target.interpretation)) {
-                    Object item = net.minecraft.item.Item.itemRegistry.getObject(material.identity);
-                    if (!(item instanceof net.minecraft.item.Item)
-                        || !material.identity.equals(net.minecraft.item.Item.itemRegistry.getNameForObject(item))) {
-                        problem = "当前宿主缺少目标材料物品能力：" + material.identity;
+                    String supplyProblem = supplies.problem(material);
+                    if (!supplyProblem.isEmpty()) {
+                        problem = supplyProblem;
                         break;
                     }
                 }
@@ -304,6 +312,10 @@ public final class ForgeConstructionWorld implements ConstructionCapability.Sour
     public Outcome execute(Action action) throws IOException {
         requireHost();
         if (!live()) return unchanged("当前施工玩家授权已失效，未发起写入");
+        for (club.heiqi.qz_architect.core.construction.ConstructionData.Material material : action.materials) {
+            String problem = supplies.problem(material);
+            if (!problem.isEmpty()) return unchanged(problem);
+        }
         if (world.captureBlockSnapshots) return unchanged("世界正在捕获其他动作，未发起写入");
         if (action.operation == ConstructionCapability.Operation.ENTITY)
             return ForgeVehicleConstruction.accepts(action.target) ? ForgeVehicleConstruction.execute(world, action, chunks, this::live, vehicle, player == null ? null : player.profile)

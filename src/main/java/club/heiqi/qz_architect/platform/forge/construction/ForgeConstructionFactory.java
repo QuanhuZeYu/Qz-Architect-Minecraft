@@ -16,7 +16,7 @@ import club.heiqi.qz_architect.core.library.BlueprintLibrary;
 import club.heiqi.qz_architect.platform.forge.ArchitectDiagnostics;
 import club.heiqi.qz_architect.platform.forge.ForgeJobDriver;
 import club.heiqi.qz_architect.platform.forge.ServerRuntime;
-import club.heiqi.qz_architect.platform.forge.instance.ForgeMaterialItems;
+import club.heiqi.qz_architect.platform.forge.instance.ForgeMaterialSupplies;
 import club.heiqi.qz_architect.storage.construction.ConstructionBackend;
 
 /** 宿主线程装配内容贡献者与世界端口；单一活动作业复用共享后台、调度器和内存额度。 */
@@ -29,19 +29,15 @@ public final class ForgeConstructionFactory {
         SnapshotBudget budget, ForgeConstructionWorld.PlayerContext player, BuildJob.Listener listener) {
         club.heiqi.qz_architect.platform.forge.content.ForgeBlockContent content = club.heiqi.qz_architect.platform.forge.content.ForgeBlockContent
             .snapshot();
-        ConstructionMaterials stock = new ConstructionMaterials(
-            container,
-            material -> new MaterialContainer.Key(
-                ForgeMaterialItems.key(material.identity, material.damage, material.data()),
-                material.identity,
-                material.damage,
-                material.data()));
+        // 已受理建造沿固定内容与供给能力完成；注册重发只影响新需求和补料，玩家授权仍逐动作核对。
+        ForgeMaterialSupplies.Snapshot supplies = ForgeMaterialSupplies.snapshot();
+        ConstructionMaterials stock = new ConstructionMaterials(container, supplies::key);
         ForgeConstructionWorld source = new ForgeConstructionWorld(
             facts,
             world,
             club.heiqi.qz_architect.core.construction.ConstructionStatus.Mode.SURVIVAL,
             content,
-            java.util.Objects.requireNonNull(player));
+            java.util.Objects.requireNonNull(player), supplies);
         club.heiqi.qz_architect.core.content.ContentRegistry<club.heiqi.qz_architect.core.construction.ConstructionData.Capability> capabilities = content.construction(facts.transform);
         capabilities.register(club.heiqi.qz_architect.core.construction.InventoryConstruction.CONTRACT,
             "qz:inventory", null, new ForgeInventoryConstruction());

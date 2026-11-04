@@ -12,7 +12,7 @@ import club.heiqi.qz_architect.core.job.JobScheduler;
 import club.heiqi.qz_architect.core.job.JobStep;
 import club.heiqi.qz_architect.core.material.MaterialDemand;
 import club.heiqi.qz_architect.core.tool.SingleplayerSession.Outcome;
-import club.heiqi.qz_architect.platform.forge.instance.ForgeStoredItems;
+import club.heiqi.qz_architect.platform.forge.instance.ForgeMaterialSupplies;
 
 /**
  * 创造补料从服务端需求逐页生成精确库存，背包保持原值。
@@ -21,6 +21,7 @@ import club.heiqi.qz_architect.platform.forge.instance.ForgeStoredItems;
  */
 final class CreativeMaterialSupply implements JobScheduler.Job {
 
+    private final ForgeMaterialSupplies.Snapshot supplies;
     private final MaterialDemandService demands;
     private final InstanceMaterialData data;
     private final JobScheduler scheduler;
@@ -36,7 +37,7 @@ final class CreativeMaterialSupply implements JobScheduler.Job {
     private String cursor, problem = "";
     private long revision, moved, requested, unresolved;
     private int index;
-    private boolean waiting, finished, found, unavailable;
+    private boolean waiting, finished, found, unavailable, quantitative, changed;
 
     CreativeMaterialSupply(MaterialDemandService demands, InstanceMaterialData data, JobScheduler scheduler,
         Supplier<InstanceFacts> current, Path card, InstanceDemandSelection selection, String selected, long maximum, long revision,
@@ -47,6 +48,7 @@ final class CreativeMaterialSupply implements JobScheduler.Job {
         this.current = current;
         this.card = card;
         this.selection = selection;
+        this.supplies = selection.supplies;
         this.selected = selected;
         this.maximum = maximum;
         this.revision = revision;
@@ -63,6 +65,7 @@ final class CreativeMaterialSupply implements JobScheduler.Job {
     }
 
     private MaterialContainer validate() {
+        if (!supplies.current()) throw new IllegalArgumentException("材料供给能力已变化，请重新创造补料");
         InstanceFacts facts = current.get();
         if (facts.revision != fixed.revision || !facts.content.equals(fixed.content) || !facts.contentAvailable())
             throw new IllegalArgumentException("实例或蓝图内容已变化，请刷新后创造补料");
@@ -107,6 +110,9 @@ final class CreativeMaterialSupply implements JobScheduler.Job {
             return finish(failure.getMessage());
         } catch (ArithmeticException failure) {
             return finish("材料总量或库存版本超出可表示范围");
+        } catch (RuntimeException failure) {
+            ServerRuntime.LOG.error("创造供给异常 instance=" + fixed.id, failure);
+            return finish("创造供给异常，保留已入账量：" + failure);
         }
     }
 
@@ -118,10 +124,8 @@ final class CreativeMaterialSupply implements JobScheduler.Job {
                 waiting = false;
                 reading = null;
                 if (outcome.success()) {
-                    if (!outcome.value.demand.complete) throw new IllegalStateException("创造补料收到未完成材料需求");
-                    page = outcome.value;
-                    index = 0;
-                    unresolved = page.demand.unresolved;
+                    if (!outcome.value.demand.complete) problem = "创造补料收到未完成材料需求";
+                    else { page = outcome.value; index = 0; unresolved = page.demand.unresolved; }
                 } else problem = outcome.error;
                 scheduler.wake(this);
             });
@@ -133,16 +137,18 @@ final class CreativeMaterialSupply implements JobScheduler.Job {
         MaterialContainer.Entry stored = container.entry(key);
         long need = Math.min(maximum, Math.max(0, row.count - (stored == null ? 0 : stored.count)));
         if (need == 0) return;
-        long nextRequested = Math.addExact(requested, need);
-        MaterialContainer.Key item = new MaterialContainer.Key(key, row.identity, row.damage, row.data());
-        // 与取回和生存消耗共用完整来源重建，防止只生成注册名相同而标签不同的物品。
-        if (ForgeStoredItems.restore(item, 1) == null) {
+        boolean itemUnits = "item".equals(supplies.unit(row));
+        quantitative |= !itemUnits;
+        long nextRequested = itemUnits ? Math.addExact(requested, need) : requested;
+        MaterialContainer.Key item = supplies.key(row);
+        if (!supplies.creativeProblem(row).isEmpty()) {
             requested = nextRequested;
             unavailable = true;
             return;
         }
-        long nextMoved = Math.addExact(moved, need);
+        long nextMoved = itemUnits ? Math.addExact(moved, need) : moved;
         container.add(item, need);
+        changed = true;
         data.markDirty();
         revision = container.revision();
         moved = nextMoved;
@@ -151,13 +157,16 @@ final class CreativeMaterialSupply implements JobScheduler.Job {
 
     private JobStep finish(String failure) {
         finished = true;
-        selection.retireHost();
+        if (failure.isEmpty()) selection.retireHost(); else selection.invalidateHost();
         page = null;
         if (reading != null) {
             reading.close();
             reading = null;
         }
-        if (!failure.isEmpty() && moved == 0) {
+        boolean successful = failure.isEmpty() && !unavailable && unresolved == 0;
+        if (quantitative) failure = failure.isEmpty() ? "数量按各材料单位入账，本次不合计件数"
+            : failure + "；数量按各材料单位入账，本次不合计件数";
+        if (!failure.isEmpty() && !changed && !quantitative) {
             reply.accept(Outcome.failed(failure));
             return JobStep.DONE;
         }
@@ -165,9 +174,9 @@ final class CreativeMaterialSupply implements JobScheduler.Job {
             Outcome.ok(
                 new Materials.Result(
                     fixed.id,
-                    failure.isEmpty() && !unavailable && unresolved == 0 ? Materials.Code.OK : Materials.Code.PARTIAL,
-                    moved,
-                    requested,
+                    successful ? Materials.Code.OK : Materials.Code.PARTIAL,
+                    quantitative ? 0 : moved,
+                    quantitative ? 0 : requested,
                     data.container(fixed.id)
                         .revision(),
                     unresolved,
