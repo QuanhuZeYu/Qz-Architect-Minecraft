@@ -117,6 +117,7 @@ final class ForgeBlockInstallation {
         }
         if (adapter != null) changed |= adapter.configure(tile, fresh, state, metadata);
         if (changed) {
+            Object token = adapter == null ? null : adapter.prepareConfiguration(tile, state, metadata);
             World world = tile.getWorldObj();
             tile.getBlockType();
             tile.setWorldObj(null);
@@ -125,7 +126,9 @@ final class ForgeBlockInstallation {
             } finally {
                 tile.setWorldObj(world);
             }
+            // 只在原生读取成功、世界引用恢复后处理派生状态；后置失败仍保留已变更NBT，异常交原执行边界。
             tile.markDirty();
+            if (adapter != null) adapter.afterConfiguration(tile, state, metadata, token);
         }
     }
 

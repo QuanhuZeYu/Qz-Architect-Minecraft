@@ -49,7 +49,12 @@ public final class ForgeBlockContent {
         default Boolean targetSupported(World world, int[] p, ConstructionData.Target target, ForgeBlockContent content) throws IOException { return null; }
         default boolean internalTileEntity() { return false; }
         default Interpretation observe(ForgeBlockContent content, String hostIdentity, int metadata, TileEntity tile, Interpretation target) throws IOException { return null; }
+        /** 只将正式配置写入本次fresh NBT；原生运行状态在读取成功后由afterConfiguration处理。 */
         default boolean configure(TileEntity tile, NBTTagCompound tag, SemanticValue state, int metadata) throws IOException { return false; }
+        /** 宿主线程内只读预检原主体；返回仅供本次调用的凭据，原生读取可能重建内部对象，不持有跨动作资源。 */
+        default Object prepareConfiguration(TileEntity tile, SemanticValue state, int metadata) throws IOException { return null; }
+        /** 原生读取成功且世界引用恢复后刷新本主体派生状态；异常直接传播，不能声明配置已完成。 */
+        default void afterConfiguration(TileEntity tile, SemanticValue state, int metadata, Object token) throws IOException {}
         default void clearProjected(NBTTagCompound tag, Interpretation value) {}
         default void writeTag(ForgeBlockContent content, Interpretation value, NBTTagCompound tag, SpatialTransform transform, long x, long y, long z) throws IOException {}
         default boolean customInstallation() { return false; }
