@@ -64,6 +64,8 @@ public final class ForgeBlockContent {
     private static boolean installed;
     private final ContentRegistry<Adapter> registry;
     private final ContentSemantics semantics;
+    private final ContentRegistry<club.heiqi.qz_architect.platform.forge.construction.ForgeEntityHosts.Adapter> entityHosts = club.heiqi.qz_architect.platform.forge.construction.ForgeEntityHosts.snapshot();
+    private final long entityRevision = club.heiqi.qz_architect.platform.forge.construction.ForgeEntityHosts.revision();
     private final ContentRegistry<String> hostIdentities;
 
     private ForgeBlockContent(ContentRegistry<Adapter> registry, ContentSemantics semantics) {
@@ -80,7 +82,7 @@ public final class ForgeBlockContent {
 
     public static synchronized long currentRevision() {
         install();
-        return Math.addExact(Math.addExact(LIVE.revision(), HOST_IDENTITIES.revision()), ContentSemantics.currentRevision());
+        return Math.addExact(Math.addExact(Math.addExact(LIVE.revision(), HOST_IDENTITIES.revision()), club.heiqi.qz_architect.platform.forge.construction.ForgeEntityHosts.revision()), ContentSemantics.currentRevision());
     }
 
     public static synchronized ForgeBlockContent snapshot() {
@@ -89,7 +91,10 @@ public final class ForgeBlockContent {
     }
 
     public Adapter adapter(String identity) { return registry.find(identity); }
+    public club.heiqi.qz_architect.platform.forge.construction.ForgeEntityHosts.Adapter entityAdapter(String identity) { return entityHosts.find(identity); }
     public java.util.List<ConstructionData.Material> materials(Interpretation content) throws IOException {
+        club.heiqi.qz_architect.platform.forge.construction.ForgeEntityHosts.Adapter entity = entityHosts.find(content.identity);
+        if (entity != null) return entity.materials(content);
         Adapter adapter = registry.find(content.identity);
         java.util.List<ConstructionData.Material> materials = adapter == null ? null : adapter.materials(content);
         return materials == null ? club.heiqi.qz_architect.platform.forge.construction.ForgeChestNames.materials(content) : materials;
@@ -100,7 +105,7 @@ public final class ForgeBlockContent {
     }
 
     public long revision() {
-        return Math.addExact(Math.addExact(registry.revision(), hostIdentities.revision()), semantics.revision());
+        return Math.addExact(Math.addExact(Math.addExact(registry.revision(), hostIdentities.revision()), entityRevision), semantics.revision());
     }
 
     public Set<String> identities() {
@@ -128,9 +133,11 @@ public final class ForgeBlockContent {
             result.register(identity, "qz:forge-chest", result.provider(identity), new club.heiqi.qz_architect.platform.forge.construction.ForgeChestNames(
                 (club.heiqi.qz_architect.core.construction.ConstructionCapability) result.find(identity)));
         for (String identity : club.heiqi.qz_architect.content.vanilla.VanillaPlaceableEntities.IDENTITIES)
-            result.register(identity, "qz:entity", result.provider(identity), new club.heiqi.qz_architect.platform.forge.construction.ForgeEntityConstruction());
+            result.register(identity, "qz:entity", result.provider(identity), new club.heiqi.qz_architect.platform.forge.construction.ForgeEntityConstruction(entityHosts));
         for (String identity : club.heiqi.qz_architect.platform.forge.construction.ForgeVehicleHosts.identities())
-            result.register(identity, "qz:entity", result.provider(identity), new club.heiqi.qz_architect.platform.forge.construction.ForgeEntityConstruction());
+            result.register(identity, "qz:entity", result.provider(identity), new club.heiqi.qz_architect.platform.forge.construction.ForgeEntityConstruction(entityHosts));
+        for (String identity : semantics.identities()) if (entityHosts.find(identity) != null)
+            result.register(identity, "qz:entity", result.provider(identity), new club.heiqi.qz_architect.platform.forge.construction.ForgeEntityConstruction(entityHosts));
         for (String identity : semantics.identities()) {
             Adapter adapter = registry.find(identity);
             if (adapter != null && result.find(identity) != null) {
@@ -294,6 +301,8 @@ public final class ForgeBlockContent {
     /** 已经变换的正式实体姿态回写；roll、反射和未知行为由宿主缺口反馈。 */
     public NBTTagCompound encodeEntity(Interpretation value, NBTTagCompound source) throws IOException {
         if (!value.semanticComplete) throw new HostEncodingGap(value.problem);
+        club.heiqi.qz_architect.platform.forge.construction.ForgeEntityHosts.Adapter entity = entityHosts.find(value.identity);
+        if (entity != null) return entity.encode(value);
         NBTTagCompound extended = club.heiqi.qz_architect.platform.forge.construction.ForgeVehicleHosts.encode(value);
         if (extended != null) return extended;
         if (club.heiqi.qz_architect.content.vanilla.VanillaVehicles.IDENTITIES.contains(value.identity)) return ForgeVehicleInput.encode(value);

@@ -340,6 +340,7 @@ public final class ForgeCaptureSource implements CaptureJob.Source {
             float yaw = entity.rotationYaw, pitch = entity.rotationPitch;
             NBTTagCompound tag = new NBTTagCompound();
             entity.writeToNBT(tag);
+            club.heiqi.qz_architect.platform.forge.construction.ForgeEntityHosts.capture(entity, identity, request, tag);
             LimitedBytes bytes = new LimitedBytes(maximum);
             try {
                 CompressedStreamTools.write(tag, new DataOutputStream(bytes));

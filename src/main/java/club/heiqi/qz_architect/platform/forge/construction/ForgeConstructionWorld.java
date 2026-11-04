@@ -119,7 +119,7 @@ public final class ForgeConstructionWorld implements ConstructionCapability.Sour
             if (!placement.flush(deadline)) return false;
             preparationProblem = "";
             try {
-                boolean ready = ForgeEntityConstruction.prepare(world, target, chunks, deadline);
+                boolean ready = ForgeEntityConstruction.prepare(world, target, chunks, deadline, content);
                 preparingWindow = !ready;
                 return ready;
             } catch (club.heiqi.qz_architect.platform.forge.content.ForgeBlockContent.HostEncodingGap | ForgeConstructionChunks.CapacityGap gap) {
@@ -221,7 +221,7 @@ public final class ForgeConstructionWorld implements ConstructionCapability.Sour
             if (!preparationProblem.isEmpty()) return new Actual(target, "qz:unknown_entity",
                 club.heiqi.qz_architect.core.content.SemanticValue.properties(), 0, false, false, Collections.emptyList(), false, preparationProblem);
             return ForgeVehicleConstruction.accepts(target) ? ForgeVehicleConstruction.observe(world, target, chunks, false, vehicle)
-                : ForgeEntityConstruction.observe(world, target, chunks, false);
+                : ForgeEntityConstruction.observe(world, target, chunks, false, content);
         }
         if (preparing == target && !preparationProblem.isEmpty())
             return new Actual(target, "", null, 0, false, false, Collections.emptyList(), false, preparationProblem);
@@ -248,7 +248,7 @@ public final class ForgeConstructionWorld implements ConstructionCapability.Sour
         requireHost();
         if (club.heiqi.qz_architect.core.content.ContentRecord.ENTITY.equals(target.ref.partition))
             return ForgeVehicleConstruction.accepts(target) ? ForgeVehicleConstruction.observe(world, target, chunks, true, vehicle)
-                : ForgeEntityConstruction.observe(world, target, chunks, true);
+                : ForgeEntityConstruction.observe(world, target, chunks, true, content);
         List<Target> members = new ArrayList<>();
         members.add(target);
         members.addAll(target.members);
@@ -298,7 +298,7 @@ public final class ForgeConstructionWorld implements ConstructionCapability.Sour
         if (world.captureBlockSnapshots) return unchanged("世界正在捕获其他动作，未发起写入");
         if (action.operation == ConstructionCapability.Operation.ENTITY)
             return ForgeVehicleConstruction.accepts(action.target) ? ForgeVehicleConstruction.execute(world, action, chunks, this::live, vehicle, player == null ? null : player.profile)
-                : ForgeEntityConstruction.execute(world, action, chunks, this::live);
+                : ForgeEntityConstruction.execute(world, action, chunks, this::live, content);
         if (action.operation == ConstructionCapability.Operation.INVENTORY
             && club.heiqi.qz_architect.core.content.ContentRecord.ENTITY.equals(action.target.ref.partition))
             return ForgeVehicleConstruction.execute(world, action, chunks, this::live, vehicle, player == null ? null : player.profile);

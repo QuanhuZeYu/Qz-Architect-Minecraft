@@ -53,8 +53,7 @@ public final class VanillaGhostTextures {
     private static final int MAX_IMAGE_SIDE = 2048;
     private static final int MAX_PNG_BYTES = 32 * 1024 * 1024;
     private static final String SPRITE_PREFIX = "qz_architect:ghost/vanilla/";
-    private static final Set<String> RESOURCE_PATHS = Collections.unmodifiableSet(
-        new LinkedHashSet<>(
+    private static final Set<String> RESOURCE_PATHS = new LinkedHashSet<>(
             Arrays.asList(
                 "minecraft:textures/entity/chest/normal.png",
                 "minecraft:textures/entity/chest/normal_double.png",
@@ -71,10 +70,22 @@ public final class VanillaGhostTextures {
                 "minecraft:textures/entity/skeleton/wither_skeleton.png",
                 "minecraft:textures/entity/zombie/zombie.png",
                 "minecraft:textures/entity/steve.png",
-                "minecraft:textures/entity/creeper/creeper.png")));
+                "minecraft:textures/entity/creeper/creeper.png"));
 
     private static Map<String, PngSprite> sprites = Collections.emptyMap();
     private static TextureMap blockAtlas;
+
+    private static long revision;
+
+    /** 客户端初始化声明，下一轮方块stitch生效；相同路径幂等，不在绘制过程中注册。 */
+    public static synchronized void registerResource(String resourcePath) {
+        Objects.requireNonNull(resourcePath, "resourcePath");
+        if (!resourcePath.matches("[a-z0-9_.-]+:textures/[A-Za-z0-9_./-]+[.]png")
+            || resourcePath.contains("..") || resourcePath.contains("//") || resourcePath.contains("/./"))
+            throw new IllegalArgumentException("ghost纹理须为精确namespace与PNG资源路径：" + resourcePath);
+        if (RESOURCE_PATHS.add(resourcePath)) revision = Math.incrementExact(revision);
+    }
+    public static synchronized long revision() { return revision; }
 
     private VanillaGhostTextures() {}
 
@@ -86,7 +97,7 @@ public final class VanillaGhostTextures {
      * 同轮重复注册或命名冲突时抛出异常。
      * </p>
      */
-    public static void register(TextureMap map) {
+    public static synchronized void register(TextureMap map) {
         Objects.requireNonNull(map, "map");
         if (map.getTextureType() != 0) return;
         sprites = Collections.emptyMap();
@@ -94,7 +105,8 @@ public final class VanillaGhostTextures {
         Map<String, PngSprite> replacement = new LinkedHashMap<>();
         for (String resourcePath : RESOURCE_PATHS) {
             ResourceLocation source = new ResourceLocation(resourcePath);
-            String spriteName = SPRITE_PREFIX + source.getResourcePath();
+            String spriteName = "minecraft".equals(source.getResourceDomain()) ? SPRITE_PREFIX + source.getResourcePath()
+                : "qz_architect:ghost/external/" + source.getResourceDomain() + "/" + source.getResourcePath();
             PngSprite sprite = new PngSprite(spriteName, source);
             if (!map.setTextureEntry(spriteName, sprite)) {
                 throw new IllegalStateException("原版 ghost 纹理重复注册: " + resourcePath);
@@ -103,17 +115,18 @@ public final class VanillaGhostTextures {
         }
         sprites = replacement;
         blockAtlas = map;
+        revision = Math.incrementExact(revision);
     }
 
     /**
      * 返回本轮成功加载并上传的原图 icon；失败或图集身份变化时抛出异常。
      *
-     * @throws IllegalArgumentException key 超出固定白名单，包括省略域名、char.png 或任意外部资源
+     * @throws IllegalArgumentException key 未经内容提供者在客户端初始化阶段声明
      * @throws IllegalStateException    尚未注册、未完成 stitch、资源读取／解码失败或图集注册身份改变
      */
     public static IIcon icon(String resourcePath) {
         if (!RESOURCE_PATHS.contains(resourcePath)) {
-            throw new IllegalArgumentException("未列入原版 ghost 纹理白名单: " + resourcePath);
+            throw new IllegalArgumentException("ghost纹理尚未声明: " + resourcePath);
         }
         PngSprite sprite = sprites.get(resourcePath);
         if (sprite == null || blockAtlas == null) {

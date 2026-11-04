@@ -159,12 +159,18 @@ public final class PreviewPart {
         public final double x, y, z;
         public final float yaw, pitch;
         public final String item;
+        public final String identity;
+        public final club.heiqi.qz_architect.client.appearance.EntityAppearance.Renderer renderer;
+        public final club.heiqi.qz_architect.core.content.SemanticValue state;
         public final boolean droppedItem;
         public final club.heiqi.qz_architect.core.content.SemanticValue pose;
         public final String problem;
 
         public EntityMark(long id, double x, double y, double z, float yaw, float pitch, boolean droppedItem,
             String item) {
+            this.renderer = null;
+            this.identity = null;
+            this.state = null;
             this.id = id;
             this.x = x;
             this.y = y;
@@ -184,6 +190,15 @@ public final class PreviewPart {
 
         EntityMark(long id, club.heiqi.qz_architect.core.content.SemanticValue pose, boolean droppedItem, String item,
             String problem) throws java.io.IOException {
+            this(id, pose, droppedItem, item, problem, null, null, null);
+        }
+
+        EntityMark(long id, club.heiqi.qz_architect.core.content.SemanticValue pose, boolean droppedItem, String item,
+            String problem, String identity, club.heiqi.qz_architect.core.content.SemanticValue state,
+            club.heiqi.qz_architect.client.appearance.EntityAppearance.Renderer renderer) throws java.io.IOException {
+            this.renderer = renderer;
+            this.identity = identity;
+            this.state = state;
             this.id = id;
             this.pose = pose;
             this.problem = problem;
@@ -198,6 +213,13 @@ public final class PreviewPart {
             pitch = angles == null ? 0 : angles[1];
             if (item != null && item.length() > 256) throw new IllegalArgumentException("物品外观身份过长");
         }
+    }
+
+    static long entityBytes(EntityMark entity) {
+        long bytes = 224L + entity.pose.memoryBytes();
+        if (entity.state != null) bytes = Math.addExact(bytes, entity.state.memoryBytes());
+        for (String text : new String[] { entity.identity, entity.item, entity.problem }) if (text != null) bytes = Math.addExact(bytes, 48L + text.length() * 2L);
+        return bytes;
     }
 
     public static final class Cell {

@@ -93,7 +93,8 @@ final class PreviewOrientation {
                     club.heiqi.qz_architect.core.space.EntityPose.transform(entity.pose, orientation),
                     entity.droppedItem,
                     entity.item,
-                    entity.problem));
+                    entity.problem, entity.identity, entity.state == null || entity.renderer == null ? null
+                        : entity.renderer.transform(entity.state, orientation), entity.renderer));
         } catch (java.io.IOException error) {
             throw new IllegalArgumentException("实体共同姿态解释失败 entity=" + entity.id, error);
         }

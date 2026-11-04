@@ -31,7 +31,7 @@ public final class AppearanceSnapshots {
                 club.heiqi.qz_architect.platform.forge.content.ForgeBlockContent.currentRevision()),
             Math.addExact(
                 REGISTRY.revision(),
-                Math.addExact(AppearanceStates.revision(), AppearanceTransforms.revision())));
+                Math.addExact(Math.addExact(AppearanceStates.revision(), AppearanceTransforms.revision()), EntityAppearance.revision())));
     }
 
     public static ContentRegistry<Capability> snapshot() {

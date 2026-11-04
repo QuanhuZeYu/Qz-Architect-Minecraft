@@ -36,9 +36,20 @@ public final class VanillaBlockAppearance {
         }
     }
 
+    /** 当前共同面预算不足；工作集扩额后允许重新编译，资源缺失仍用Unavailable。 */
+    public static final class BudgetUnavailable extends Unavailable {
+        private static final long serialVersionUID = 1L;
+        public BudgetUnavailable(String message) { super(message); }
+    }
+
     public interface Renderer {
 
         AppearanceMesh compile(PreviewPart part, PreviewPart.Cell cell, boolean terrain);
+
+        /** 复杂模型在分配网格前核对当前剩余额度；既有有界模型沿原入口。 */
+        default AppearanceMesh compile(PreviewPart part, PreviewPart.Cell cell, boolean terrain, int maximumFaces) {
+            return compile(part, cell, terrain);
+        }
     }
 
     private final club.heiqi.qz_architect.core.content.ContentRegistry<Renderer> registry = new club.heiqi.qz_architect.core.content.ContentRegistry<>(
@@ -77,13 +88,17 @@ public final class VanillaBlockAppearance {
 
     /** 客户端线程编译模型；模型对共享 Block bounds 的临时调整在 finally 中恢复。 */
     public AppearanceMesh compile(PreviewPart part, PreviewPart.Cell cell, boolean terrain) {
+        return compile(part, cell, terrain, Integer.MAX_VALUE);
+    }
+
+    public AppearanceMesh compile(PreviewPart part, PreviewPart.Cell cell, boolean terrain, int maximumFaces) {
         String identity = identity(cell.record);
         Renderer renderer = identity == null ? null : registry.find(identity);
         if (renderer == null && part.blockContent.supports(cell.record)
             && part.blockContent.installationIdentity(cell.record)
                 .startsWith("minecraft:"))
             renderer = this::vanilla;
-        return renderer == null ? null : renderer.compile(part, cell, terrain);
+        return renderer == null ? null : renderer.compile(part, cell, terrain, maximumFaces);
     }
 
     /** 外观分发与占位诊断共用来源身份，保留完整来源中的真实注册名。 */

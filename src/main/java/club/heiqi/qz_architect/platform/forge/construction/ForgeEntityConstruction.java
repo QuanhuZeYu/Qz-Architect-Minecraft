@@ -38,12 +38,20 @@ import club.heiqi.qz_architect.platform.forge.content.ForgePlaceableEntityInput;
 public final class ForgeEntityConstruction implements ConstructionCapability {
     /** 宿主单项观察的明确访问额度；超过后反馈UNKNOWN，防密集实体区阻塞tick，不裁剪成空现场。 */
     private static final int MAX_ENTITY_VISITS = 1024;
+    private final club.heiqi.qz_architect.core.content.ContentRegistry<ForgeEntityHosts.Adapter> entities;
+    public ForgeEntityConstruction() { this(ForgeEntityHosts.snapshot()); }
+    public ForgeEntityConstruction(club.heiqi.qz_architect.core.content.ContentRegistry<ForgeEntityHosts.Adapter> entities) { this.entities = entities.snapshot(); }
     @Override public Result compare(ContentRecord target, Actual actual, Mode mode) { return plan(target, actual, mode, false).result; }
     @Override public Plan planStatic(ContentRecord target, Actual actual, Mode mode, boolean force) { return plan(target, actual, mode, force); }
     @Override public Plan plan(ContentRecord record, Actual actual, Mode mode, boolean force) {
         Interpretation value = actual.target.interpretation;
         if (value == null || !value.semanticComplete || value.problem != null && !value.problem.isEmpty())
             return new Plan(Result.of(Status.UNSUPPORTED, value == null ? "实体缺少正式解释" : value.problem), null);
+        ForgeEntityHosts.Adapter adapter = entities.find(value.identity);
+        if (adapter != null) try {
+            String problem = adapter.installationProblem(value);
+            if (!problem.isEmpty()) return new Plan(Result.of(Status.UNSUPPORTED, problem), null);
+        } catch (IOException gap) { return new Plan(Result.of(Status.UNSUPPORTED, gap.getMessage()), null); }
         if (!actual.problem.isEmpty()) return new Plan(Result.of(Status.UNSUPPORTED, actual.problem), null);
         if (value.comparisonState().equals(SemanticFields.get(actual.state, "entity")))
             return new Plan(Result.of(Status.SATISFIED, "现场实体完整匹配"), null);
@@ -54,7 +62,7 @@ public final class ForgeEntityConstruction implements ConstructionCapability {
             String hostProblem = ForgeVehicleHosts.accepts(actual.target) ? ForgeVehicleHosts.adapter(value.identity).problem(value.identity) : "";
             if (!hostProblem.isEmpty()) return new Plan(Result.of(Status.UNSUPPORTED, hostProblem), null);
             Action action = new Action(Operation.ENTITY, Collections.singletonList(new Placement(actual.target,
-                value.identity, value.state, false, actual)), false, ForgeVehicleConstruction.accepts(actual.target)
+                value.identity, value.state, false, actual)), false, adapter != null ? adapter.materials(value) : ForgeVehicleConstruction.accepts(actual.target)
                     ? club.heiqi.qz_architect.platform.forge.content.ForgeVehicleInput.materials(value) : ForgePlaceableEntityInput.materials(value), Collections.emptyList());
             return new Plan(Result.of(Status.NEEDED, "安装可生存实体"), action);
         } catch (IOException gap) {
@@ -106,20 +114,43 @@ public final class ForgeEntityConstruction implements ConstructionCapability {
         return entity;
     }
 
+    private static Entity candidate(WorldServer world, Target target, ForgeEntityHosts.Adapter adapter) throws IOException {
+        if (adapter == null) return create(world, target);
+        String problem = adapter.installationProblem(target.interpretation);
+        if (!problem.isEmpty()) throw new ForgeBlockContent.HostEncodingGap(problem);
+        Entity entity = adapter.create(world, target);
+        if (entity == null || entity.worldObj != world || entity.addedToChunk || entity.isDead)
+            throw new IOException("实体候选违反未入世界的构造合同：" + target.interpretation.identity);
+        double[] point = EntityPose.position(SemanticFields.get(target.interpretation.state, "pose"));
+        if (entity.posX != point[0] || entity.posY != point[1] || entity.posZ != point[2])
+            throw new IOException("实体候选位置与正式目标不符：" + target.interpretation.identity);
+        AxisAlignedBB box = entity.boundingBox;
+        if (box == null || !Double.isFinite(box.minX) || !Double.isFinite(box.maxX) || !Double.isFinite(box.minY)
+            || !Double.isFinite(box.maxY) || !Double.isFinite(box.minZ) || !Double.isFinite(box.maxZ)
+            || box.minX < -30000000 || box.maxX >= 30000000 || box.minZ < -30000000 || box.maxZ >= 30000000
+            || box.minY < 0 || box.maxY >= world.getHeight() || box.maxX - box.minX > 16
+            || box.maxY - box.minY > 16 || box.maxZ - box.minZ > 16)
+            throw new ForgeBlockContent.HostEncodingGap("实体候选边界超出宿主范围或局部观察额度");
+        return entity;
+    }
+
     static int[] region(Entity entity) {
         AxisAlignedBB box = entity.boundingBox;
         // 查询直接遍历已持有Chunk中的分段列表；覆盖MAX_ENTITY_RADIUS，避免漏掉跨chunk大实体。
         double radius = Math.max(1, net.minecraft.world.World.MAX_ENTITY_RADIUS);
-        return new int[] { MathHelper.floor_double(Math.min(box.minX, box.maxX) - radius) >> 4,
+        int[] area = new int[] { MathHelper.floor_double(Math.min(box.minX, box.maxX) - radius) >> 4,
             MathHelper.floor_double(Math.min(box.minZ, box.maxZ) - radius) >> 4,
             MathHelper.floor_double(Math.max(box.minX, box.maxX) + radius) >> 4,
             MathHelper.floor_double(Math.max(box.minZ, box.maxZ) + radius) >> 4 };
+        if ((long) (area[2] - area[0] + 1) * (area[3] - area[1] + 1) > 64)
+            throw new IllegalArgumentException("实体局部区块工作集超过64");
+        return area;
     }
 
-    static boolean prepare(WorldServer world, Target target, ForgeConstructionChunks chunks, long deadline) throws IOException {
+    static boolean prepare(WorldServer world, Target target, ForgeConstructionChunks chunks, long deadline, ForgeBlockContent content) throws IOException {
         if (ForgeVehicleConstruction.accepts(target)) return ForgeVehicleConstruction.prepare(world, target, chunks, deadline);
         if (target.interpretation == null || !target.interpretation.semanticComplete) return true;
-        return chunks.retainRegions(Collections.singletonList(region(create(world, target))), deadline);
+        return chunks.retainRegions(Collections.singletonList(region(candidate(world, target, content.entityAdapter(target.interpretation.identity)))), deadline);
     }
 
     private static final java.lang.reflect.Field DROP_CHANCE = field(EntityItemFrame.class, "itemDropChance", "field_82337_e"),
@@ -197,12 +228,13 @@ public final class ForgeEntityConstruction implements ConstructionCapability {
     }
 
     /** 观察只消费已存在区块；数量超过限额保持未知，不创建整世界实体列表。 */
-    static Actual observe(WorldServer world, Target target, ForgeConstructionChunks chunks, boolean loadedOnly) throws IOException {
+    static Actual observe(WorldServer world, Target target, ForgeConstructionChunks chunks, boolean loadedOnly, ForgeBlockContent content) throws IOException {
         if (ForgeVehicleConstruction.accepts(target)) return ForgeVehicleConstruction.observe(world, target, chunks, loadedOnly);
         if (target.interpretation == null || !target.interpretation.semanticComplete) return new Actual(target, "qz:unknown_entity",
             SemanticValue.properties(), 0, false, false, Collections.emptyList(), false,
             target.interpretation == null ? "实体缺少正式解释" : target.interpretation.problem);
-        EntityHanging wanted = create(world, target);
+        ForgeEntityHosts.Adapter adapter = content.entityAdapter(target.interpretation.identity);
+        Entity wanted = candidate(world, target, adapter);
         int[] region = region(wanted);
         for (int x = region[0]; x <= region[2]; x++) for (int z = region[1]; z <= region[3]; z++) {
             if (loadedOnly && !world.getChunkProvider().chunkExists(x, z)) return null;
@@ -227,12 +259,13 @@ public final class ForgeEntityConstruction implements ConstructionCapability {
                 if (entity.isDead || !intersects(entity.boundingBox, nearby)) continue;
                 AxisAlignedBB otherBox = entity.getBoundingBox(), collisionBox = wanted.getCollisionBox(entity);
                 if (intersects(otherBox, box) || intersects(collisionBox, box)) collision = true;
-                if (!(entity instanceof EntityHanging) || !intersects(entity.boundingBox, box)) continue;
+                if (adapter == null && !(entity instanceof EntityHanging) || !intersects(entity.boundingBox, box)) continue;
                 intersecting++;
                 if (intersecting > 1) return new Actual(target, "qz:entity_conflict",
                     SemanticValue.properties(SemanticValue.property("overlap", SemanticValue.bool(true))), 0, false,
                     true, Collections.emptyList(), false);
-                SemanticValue state = observeEntity((EntityHanging) entity, target.interpretation);
+                SemanticValue state = adapter == null ? observeEntity((EntityHanging) entity, target.interpretation)
+                    : adapter.matches(entity, target.interpretation) ? target.interpretation.comparisonState() : null;
                 observed.add(SemanticValue.properties(SemanticValue.property("uuid", SemanticValue.text(entity.getUniqueID().toString())),
                     SemanticValue.property("state", state == null ? SemanticValue.text(entity.getClass().getName()) : state)));
                 if (state != null && state.equals(target.interpretation.comparisonState())) matched = state;
@@ -248,17 +281,20 @@ public final class ForgeEntityConstruction implements ConstructionCapability {
                     if (!boxes.isEmpty()) collision = true;
                     boxes.clear();
                 }
-        int width = Math.max(1, wanted.getWidthPixels() / 16), height = Math.max(1, wanted.getHeightPixels() / 16);
-        int sx = MathHelper.floor_double(wanted.posX - wanted.getWidthPixels() / 32F), sy = MathHelper.floor_double(wanted.posY - wanted.getHeightPixels() / 32F),
-            sz = MathHelper.floor_double(wanted.posZ - wanted.getWidthPixels() / 32F);
         boolean supported = true;
+        if (wanted instanceof EntityHanging) {
+        EntityHanging hanging = (EntityHanging) wanted;
+        int width = Math.max(1, hanging.getWidthPixels() / 16), height = Math.max(1, hanging.getHeightPixels() / 16);
+        int sx = MathHelper.floor_double(wanted.posX - hanging.getWidthPixels() / 32F), sy = MathHelper.floor_double(wanted.posY - hanging.getHeightPixels() / 32F),
+            sz = MathHelper.floor_double(wanted.posZ - hanging.getWidthPixels() / 32F);
         for (int u = 0; u < width; u++) for (int v = 0; v < height; v++) {
-            int x = wanted.hangingDirection == 0 || wanted.hangingDirection == 2 ? sx + u : wanted.field_146063_b,
-                y = sy + v, z = wanted.hangingDirection == 0 || wanted.hangingDirection == 2 ? wanted.field_146062_d : sz + u;
+            int x = hanging.hangingDirection == 0 || hanging.hangingDirection == 2 ? sx + u : hanging.field_146063_b,
+                y = sy + v, z = hanging.hangingDirection == 0 || hanging.hangingDirection == 2 ? hanging.field_146062_d : sz + u;
             if (y < 0 || y >= world.getHeight()) { supported = false; continue; }
             Block block = world.getBlock(x, y, z);
             supported &= block.getMaterial().isSolid();
             support.add(SemanticValue.text(x + "," + y + "," + z + ":" + Block.blockRegistry.getNameForObject(block) + ":" + world.getBlockMetadata(x, y, z)));
+        }
         }
         SemanticValue snapshot = SemanticValue.properties(SemanticValue.property("occupants", SemanticValue.list(observed)),
             SemanticValue.property("supports", SemanticValue.list(support)), SemanticValue.property("collision", SemanticValue.bool(collision)));
@@ -281,13 +317,14 @@ public final class ForgeEntityConstruction implements ConstructionCapability {
     }
 
     static Outcome execute(WorldServer world, Action action, ForgeConstructionChunks chunks,
-        java.util.function.BooleanSupplier live) throws IOException {
+        java.util.function.BooleanSupplier live, ForgeBlockContent content) throws IOException {
         if (ForgeVehicleConstruction.accepts(action.target)) return ForgeVehicleConstruction.execute(world, action, chunks, live);
-        Actual current = observe(world, action.target, chunks, false);
+        Actual current = observe(world, action.target, chunks, false, content);
         if (!current.problem.isEmpty() || !current.replaceable || !current.solidSupport
             || !Objects.equals(current.state, action.expected.state))
             return new Outcome(Disposition.UNCHANGED, false, Collections.emptyList(), Collections.emptyList(), "实体现场已变化，保留现场");
-        EntityHanging entity = create(world, action.target);
+        ForgeEntityHosts.Adapter adapter = content.entityAdapter(action.target.interpretation.identity);
+        Entity entity = candidate(world, action.target, adapter);
         if (!usable(entity, chunks, live)) return lostOwnership();
         if (entity instanceof EntityItemFrame) {
             EntityItemFrame frame = (EntityItemFrame) entity;
@@ -307,7 +344,8 @@ public final class ForgeEntityConstruction implements ConstructionCapability {
             return new Outcome(Disposition.UNKNOWN, false, Collections.emptyList(), Collections.emptyList(),
                 "宿主未确认实体安装，事件已触达，保留预扣待核对");
         }
-        SemanticValue after = observeEntity(entity, action.target.interpretation);
+        SemanticValue after = adapter == null ? observeEntity((EntityHanging) entity, action.target.interpretation)
+            : adapter.matches(entity, action.target.interpretation) ? action.target.interpretation.comparisonState() : null;
         boolean complete = !entity.isDead && world.getEntityByID(entity.getEntityId()) == entity && action.target.interpretation.comparisonState().equals(after);
         if (!complete) return new Outcome(Disposition.UNKNOWN, false, Collections.emptyList(), Collections.emptyList(),
             "实体受理后的身份或完整状态未获确认，保留预扣待核对");

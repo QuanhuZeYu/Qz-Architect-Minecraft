@@ -111,6 +111,8 @@ public final class PreviewPlanner {
         PreviewPart found = cache.get(ck);
         if (found != null && lease.valid()) return found;
         ContentRegistry<AppearanceSnapshots.Capability> snapshots = AppearanceSnapshots.snapshot();
+        ContentRegistry<club.heiqi.qz_architect.client.appearance.EntityAppearance.Renderer> entityModels =
+            club.heiqi.qz_architect.client.appearance.EntityAppearance.snapshot();
         PreviewPart result = lease.read(reader -> {
             long x = key.x * edge, y = key.y * edge, z = key.z * edge;
             long ex = x + Math.min(edge, reader.sizeX() - x) - 1;
@@ -165,6 +167,7 @@ public final class PreviewPlanner {
             AppearanceNeighborhood
                 .extend(snapshots, reader, halo, appearanceData, appearanceProblems, host, content, contentStates);
             List<PreviewPart.EntityMark> entities = new ArrayList<>();
+            long[] entityBytes = { 0 };
             // 实体按小区域查询，每次查询使用独立数量和索引访问预算。
             boolean complete = true;
             for (long ix = x; ix <= ex; ix += PreviewPart.ENTITY_EDGE)
@@ -179,7 +182,17 @@ public final class PreviewPlanner {
                         PreviewPart.MAX_ENTITIES,
                         4096,
                         record -> {
-                            entities.add(entity(record, content));
+                            if (entityBytes[0] >= 1024 * 1024) return false;
+                            PreviewPart.EntityMark mark = entity(record, content, entityModels);
+                            long bytes = PreviewPart.entityBytes(mark);
+                            if (bytes > 1024 * 1024 - entityBytes[0]) {
+                                mark = new PreviewPart.EntityMark(mark.id, mark.pose, mark.droppedItem, mark.item,
+                                    "实体视觉资料超过当前分区1MiB额度，保留姿态标记", mark.identity, null, null);
+                                bytes = PreviewPart.entityBytes(mark);
+                                if (bytes > 1024 * 1024 - entityBytes[0]) { entityBytes[0] = 1024 * 1024; return false; }
+                            }
+                            entityBytes[0] += bytes;
+                            entities.add(mark);
                             return true;
                         });
             return new PreviewPart(
@@ -188,7 +201,7 @@ public final class PreviewPlanner {
                 cells,
                 halo,
                 entities,
-                complete ? null : "该局部实体外观达到数量或索引访问预算，部分实体尚未显示",
+                complete ? null : "该局部实体外观达到数量、索引访问或1MiB资料预算，部分实体尚未显示",
                 appearanceData,
                 appearanceProblems,
                 host,
@@ -245,7 +258,8 @@ public final class PreviewPlanner {
     }
 
     private static PreviewPart.EntityMark entity(ContentRecord record,
-        club.heiqi.qz_architect.core.content.ContentSemantics semantics) throws IOException {
+        club.heiqi.qz_architect.core.content.ContentSemantics semantics,
+        ContentRegistry<club.heiqi.qz_architect.client.appearance.EntityAppearance.Renderer> models) throws IOException {
         Map<String, SemanticValue> fields = record.value.propertyValues();
         club.heiqi.qz_architect.core.construction.ConstructionData.Interpretation content = semantics
             .interpret(record, club.heiqi.qz_architect.core.space.SpatialTransform.identity(1, 1, 1));
@@ -265,7 +279,17 @@ public final class PreviewPlanner {
                     item = identity.text();
             }
         }
-        return new PreviewPart.EntityMark(record.ref.id, pose, dropped, item, content.problem);
+        club.heiqi.qz_architect.client.appearance.EntityAppearance.Renderer renderer = models.find(content.identity);
+        SemanticValue visual = null;
+        String problem = content.problem;
+        if (renderer != null) try { visual = renderer.visualState(content); }
+        catch (IOException | club.heiqi.qz_architect.client.appearance.VanillaBlockAppearance.Unavailable gap) {
+            renderer = null; problem = "实体视觉资料投影无法完成：" + gap.getMessage();
+        }
+        if (visual != null && visual.memoryBytes() > 65536) {
+            renderer = null; visual = null; problem = "实体视觉投影超过64KiB单项资料额度";
+        }
+        return new PreviewPart.EntityMark(record.ref.id, pose, dropped, item, problem, content.identity, visual, renderer);
     }
 
     public void clear() {

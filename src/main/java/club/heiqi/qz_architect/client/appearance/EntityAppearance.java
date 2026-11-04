@@ -8,6 +8,30 @@ import club.heiqi.qz_architect.client.PreviewPart;
  */
 public final class EntityAppearance {
 
+    public interface Renderer {
+        /** 输出以正式pose为原点的局部网格，实际面数计入预览共同预算；资源缺口抛出Unavailable后沿既有标记反馈。 */
+        AppearanceMesh compile(PreviewPart.EntityMark entity, int maximumFaces);
+        /** 后台只投影模型必需的正式视觉字段；默认无额外状态。 */
+        default club.heiqi.qz_architect.core.content.SemanticValue visualState(club.heiqi.qz_architect.core.construction.ConstructionData.Interpretation content) throws java.io.IOException {
+            return club.heiqi.qz_architect.core.content.SemanticValue.properties();
+        }
+        /** 局部视觉字段随共同pose移动；绝对位置字段由贡献者显式变换。 */
+        default club.heiqi.qz_architect.core.content.SemanticValue transform(club.heiqi.qz_architect.core.content.SemanticValue state,
+            club.heiqi.qz_architect.core.space.SpatialTransform transform) throws java.io.IOException { return state; }
+    }
+    private static final club.heiqi.qz_architect.core.content.ContentRegistry<Renderer> RENDERERS =
+        new club.heiqi.qz_architect.core.content.ContentRegistry<>("appearance:entity");
+    public static void register(String identity, String provider, String replaces, Renderer renderer) {
+        RENDERERS.register(identity, provider, replaces, renderer);
+    }
+    public static long revision() { return RENDERERS.revision(); }
+    public static club.heiqi.qz_architect.core.content.ContentRegistry<Renderer> snapshot() { return RENDERERS.snapshot(); }
+    public static AppearanceMesh compile(PreviewPart.EntityMark entity, int maximumFaces) {
+        Renderer renderer = entity.renderer;
+        if (renderer == null) return null;
+        AppearanceMesh mesh = renderer.compile(entity, maximumFaces);
+        return mesh;
+    }
     private EntityAppearance() {}
 
     public static double[] direction(float yaw, float pitch) {

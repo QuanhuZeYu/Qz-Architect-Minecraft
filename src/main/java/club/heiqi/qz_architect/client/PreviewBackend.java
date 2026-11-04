@@ -38,7 +38,9 @@ public final class PreviewBackend {
                 .revision(),
             Math.addExact(
                 club.heiqi.qz_architect.client.appearance.AppearanceSnapshots.revision(),
-                club.heiqi.qz_architect.client.extension.ArchitectClientExtensions.revision()));
+                Math.addExact(club.heiqi.qz_architect.client.extension.ArchitectClientExtensions.revision(),
+                    Math.addExact(club.heiqi.qz_architect.client.appearance.EntityAppearance.revision(),
+                        club.heiqi.qz_architect.client.appearance.VanillaGhostTextures.revision()))));
     }
 
     Builder begin(PreviewOrientation part, PreviewSession session) {
@@ -175,9 +177,48 @@ public final class PreviewBackend {
         }
 
         private void entity(PreviewPart.EntityMark entity) {
+            String modelProblem = null;
+            try {
+                int remaining = faceLimit - faces.size() - pendingPlaceholderFaces - (entityCapacity - emittedEntities - 1) * PreviewPart.ENTITY_FACES;
+                club.heiqi.qz_architect.client.appearance.AppearanceMesh mesh = club.heiqi.qz_architect.client.appearance.EntityAppearance.compile(entity, remaining);
+                if (mesh != null && mesh.getQuadCount() > remaining) {
+                    limited = true;
+                    throw new club.heiqi.qz_architect.client.appearance.VanillaBlockAppearance.BudgetUnavailable("实体外观超过当前共享面预算，保留姿态标记");
+                }
+                if (mesh != null) {
+                    double[] right = club.heiqi.qz_architect.core.space.EntityPose.right(entity.pose),
+                        up = club.heiqi.qz_architect.core.space.EntityPose.up(entity.pose),
+                        forward = club.heiqi.qz_architect.core.space.EntityPose.forward(entity.pose);
+                    boolean reflected = right[0] * (up[1] * forward[2] - up[2] * forward[1])
+                        + right[1] * (up[2] * forward[0] - up[0] * forward[2])
+                        + right[2] * (up[0] * forward[1] - up[1] * forward[0]) < 0;
+                    // 分区绘制统一处理实例反射，网格这里只修来源pose自身手性。
+                    reflected ^= orientation.reflected;
+                    for (int first = 0; first < mesh.getVertexCount(); first += 4) {
+                        double[] vertices = new double[12];
+                        float[] uv = new float[8], colors = new float[16];
+                        for (int i = 0; i < 4; i++) {
+                            int vertex = first + (reflected ? 3 - i : i);
+                            double[] point = club.heiqi.qz_architect.core.space.EntityPose.vertex(entity.pose,
+                                mesh.get(vertex, 0), mesh.get(vertex, 1), mesh.get(vertex, 2));
+                            for (int axis = 0; axis < 3; axis++) vertices[i * 3 + axis] = point[axis];
+                            uv[i * 2] = mesh.get(vertex, 3); uv[i * 2 + 1] = mesh.get(vertex, 4);
+                            for (int c = 0; c < 4; c++) colors[i * 4 + c] = mesh.get(vertex, 5 + c);
+                        }
+                        orientation.sourceEntityVertex(vertices);
+                        faces.add(new Face(vertices, uv, colors, null, entity.id));
+                    }
+                    return;
+                }
+            } catch (club.heiqi.qz_architect.client.appearance.VanillaBlockAppearance.Unavailable gap) {
+                if (gap instanceof club.heiqi.qz_architect.client.appearance.VanillaBlockAppearance.BudgetUnavailable) limited = true;
+                modelProblem = gap.getMessage();
+            } catch (java.io.IOException error) {
+                throw new IllegalArgumentException("实体外观姿态无效 entity=" + entity.id, error);
+            }
             String key = entity.droppedItem ? (entity.item == null ? "item-unknown" : "minecraft:item")
                 : "entity-unknown";
-            String reason = club.heiqi.qz_architect.client.appearance.EntityAppearance.reason(entity);
+            String reason = modelProblem == null ? club.heiqi.qz_architect.client.appearance.EntityAppearance.reason(entity) : modelProblem;
             reasons.putIfAbsent(
                 Problem.key(key, "entity", reason),
                 new Problem(key, "entity", reason, "entity=" + entity.id));
@@ -203,13 +244,14 @@ public final class PreviewBackend {
             }
             if (problem == null) try {
                 // 分层时先保留模型内部面，再按可见主体及 halo 统一裁剪剖面。
-                model = appearance.compile(orientation.target, target, terrain && (session.view == null || !session.view.layered));
+                model = appearance.compile(orientation.target, target, terrain && (session.view == null || !session.view.layered), Math.max(0, maximum - faces.size()));
                 if (model != null && model.getQuadCount() > maximum - faces.size()) {
                     limited = true;
                     model = null;
                     problem = "单格外观超过当前图形工作集容量，保留语义并显示占位";
                 }
             } catch (club.heiqi.qz_architect.client.appearance.VanillaBlockAppearance.Unavailable unavailable) {
+                if (unavailable instanceof club.heiqi.qz_architect.client.appearance.VanillaBlockAppearance.BudgetUnavailable) limited = true;
                 problem = unavailable.getMessage();
             } catch (RuntimeException | LinkageError error) {
                 throw new IllegalStateException(
