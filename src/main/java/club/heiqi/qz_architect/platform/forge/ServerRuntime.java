@@ -28,6 +28,7 @@ import org.apache.logging.log4j.Logger;
 import club.heiqi.qz_architect.core.capture.CaptureJob;
 import club.heiqi.qz_architect.core.capture.CaptureRequest;
 import club.heiqi.qz_architect.core.capture.SnapshotBudget;
+import club.heiqi.qz_architect.core.construction.ConstructionStatus;
 import club.heiqi.qz_architect.core.instance.InstanceFacts;
 import club.heiqi.qz_architect.core.job.JobScheduler;
 import club.heiqi.qz_architect.core.library.BlueprintIdentity;
@@ -975,6 +976,32 @@ public final class ServerRuntime implements SingleplayerSession.Backend {
                     request.attach(preparationQuery(id).readPresentation(query, filter, cursor, result -> {
                         if (!closed && session.active() && !request.cancelled.get()) reply.accept(result);
                     })::close);
+                } catch (IllegalArgumentException | IllegalStateException failure) {
+                    if (!closed && session.active() && !request.cancelled.get()) reply.accept(Outcome.failed(failure.getMessage()));
+                }
+            });
+        } catch (RejectedExecutionException busy) {
+            request.close();
+            if (session.active()) reply.accept(Outcome.failed(busy.getMessage()));
+        }
+        return request;
+    }
+
+    /** 只描述会话实际发布的当前作业页，调用方不能提交任意材料列表。 */
+    public SingleplayerSession.Query queryConstructionPresentation(SingleplayerSession expectedSession, UUID id,
+        ConstructionStatus expectedStatus, int firstRow, Consumer<Outcome<MaterialPresentation.UsagePage>> reply) {
+        if (expectedSession != session || !session.ready() || closed) throw new IllegalStateException("材料查询会话已变化");
+        PresentationRequest request = new PresentationRequest();
+        try {
+            command(() -> {
+                if (request.cancelled.get() || closed || expectedSession != session || !session.ready()) return;
+                try {
+                    requireReady();
+                    authorize(instance(id));
+                    if (survival == null) throw new IllegalArgumentException("实例没有可查询的生存作业");
+                    MaterialPresentation.UsagePage result = survival.materialPresentation(id, expectedStatus, firstRow);
+                    request.attach(SingleplayerSession.Query.NONE);
+                    if (!closed && session.active() && !request.cancelled.get()) reply.accept(Outcome.ok(result));
                 } catch (IllegalArgumentException | IllegalStateException failure) {
                     if (!closed && session.active() && !request.cancelled.get()) reply.accept(Outcome.failed(failure.getMessage()));
                 }

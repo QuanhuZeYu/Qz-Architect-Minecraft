@@ -10,6 +10,8 @@ import club.heiqi.qz_architect.core.construction.ConstructionStatus;
 import club.heiqi.qz_architect.core.construction.MaterialUsage;
 import club.heiqi.qz_architect.core.material.MaterialDemand;
 import club.heiqi.qz_architect.core.instance.InstanceFacts;
+import club.heiqi.qz_architect.core.tool.SingleplayerSession;
+import club.heiqi.qz_architect.platform.forge.MaterialPresentation;
 import club.heiqi.qz_architect.core.space.SpatialTransform.Axis;
 import club.heiqi.uilib.ui.reactive.Owner;
 import club.heiqi.uilib.ui.reactive.ReadableSignal;
@@ -105,7 +107,7 @@ final class InstanceConstructionView {
     }
 
     private static MaterialUsage.Snapshot usage(InstanceInteraction model) {
-        ConstructionStatus status = model.construction.get();
+        ConstructionStatus status = model.constructionSource();
         return status == null ? MaterialUsage.Snapshot.EMPTY : status.statistics.materialUsage;
     }
 
@@ -129,27 +131,31 @@ final class InstanceConstructionView {
         ui.text(detail, () -> usage(model).limited ? text.text("construction_material_limited") : "", true);
         ui.text(detail, () -> usage(model).overflow ? text.text("construction_material_overflow") : "", true);
         Signal<Integer> index = page.domain().signal(0);
-        UsageWindow window = new UsageWindow();
-        owner.own(window::clear);
+        InstancePort display = port.materialScope(model::constructionSource);
+        UsageWindow window = new UsageWindow(model, display, page.domain().signal(""));
+        owner.own(window::close);
+        ui.text(detail, () -> window.problem.get(), true);
+        detail.bind(NodeBinding.value(() -> new UsageSelection(model.constructionSource(),
+            usagePage(usage(model), index.get()) * MaterialDemand.MAX_ROWS), (node, selection) -> window.request(selection)));
         ReadableSignal<List<UsageRow>> rows = page.domain().computed(owner, () -> window.rows(usage(model), index.get()));
         SceneTableAppearance<UsageRow> appearance = new SceneTableAppearance<>(page, rows, page.theme(), row -> false, row -> {});
         List<SceneDataTable.Column<UsageRow, String>> columns = Arrays.asList(
             appearance.column("material", () -> Size.fill(1).bounds(PanelStyle.em(page) * 22, Integer.MAX_VALUE),
                 () -> text.text("materials_column_material"), row -> {
                     SceneNode cell = PanelStyle.row(6);
-                    cell.add(port.materialIcon(page, () -> row.get().material).bind(NodeBinding.value(
+                    cell.add(display.materialIcon(page, () -> row.get().material).bind(NodeBinding.value(
                         () -> Math.max(1, PanelStyle.em(page) * 3 / 2),
                         (self, size) -> self.size(Size.fixed(size), Size.fixed(size)))));
-                    ui.ellipsis(cell, () -> port.materialName(row.get().material), false).size(Size.fill(1), Size.natural());
-                    SceneTooltip.attach(page, cell, () -> SceneTooltip.Content.text(port.materialTooltip(row.get().material)
+                    ui.ellipsis(cell, () -> display.materialName(row.get().material), false).size(Size.fill(1), Size.natural());
+                    SceneTooltip.attach(page, cell, () -> SceneTooltip.Content.text(display.materialTooltip(row.get().material)
                         + "\n" + row.get().material.identity + "\n" + MaterialBackpackView.details(text,
                             row.get().material.damage, row.get().material.dataBytes() > 0, row.get().material.key())));
                     return cell;
                 }),
             appearance.number("unit", () -> text.text("construction_material_unit"), row -> {
-                String unit = port.materialUnit(row.material);
+                String unit = display.materialUnit(row.material);
                 return unit.isEmpty() ? text.text("construction_material_unit_unknown")
-                    : "item".equals(unit) ? text.text("construction_material_unit_item") : unit;
+                    : "item".equals(unit) ? text.text("construction_material_unit_item") : "mb".equals(unit) ? "mB" : unit;
             }),
             appearance.number("used", () -> text.text("construction_material_used"), row -> Long.toString(row.usage.used)),
             appearance.number("returned", () -> text.text("construction_material_returned"), row -> Long.toString(row.usage.returned)),
@@ -189,10 +195,70 @@ final class InstanceConstructionView {
         }
     }
 
-    private static final class UsageWindow {
+    private static final class UsageSelection {
+        final ConstructionStatus source;
+        final int firstRow;
+
+        UsageSelection(ConstructionStatus source, int firstRow) { this.source = source; this.firstRow = firstRow; }
+
+        @Override public boolean equals(Object value) {
+            return value instanceof UsageSelection && ((UsageSelection) value).source == source
+                && ((UsageSelection) value).firstRow == firstRow;
+        }
+
+        @Override public int hashCode() { return 31 * System.identityHashCode(source) + firstRow; }
+    }
+
+    private static final class UsageWindow implements AutoCloseable {
+        private final InstanceInteraction model;
+        private final InstancePort port;
+        final Signal<String> problem;
+        private SingleplayerSession.Query query = SingleplayerSession.Query.NONE;
+        private UsageSelection requested;
+        private long version;
+        private boolean closed;
         private MaterialUsage.Snapshot snapshot;
         private int index = -1;
         private List<UsageRow> visible = Collections.emptyList();
+
+        UsageWindow(InstanceInteraction model, InstancePort port, Signal<String> problem) {
+            this.model = model; this.port = port; this.problem = problem;
+        }
+
+        void request(UsageSelection selection) {
+            if (closed || selection.equals(requested)) return;
+            requested = selection;
+            long expectedVersion = ++version;
+            query.close();
+            query = SingleplayerSession.Query.NONE;
+            // 请求和回执都归现有UI队列；绑定计算只交接意图，不在computed中写Signal。
+            port.post(() -> {
+                if (!current(selection, expectedVersion)) return;
+                port.presentMaterials(null);
+                problem.set("");
+                if (selection.source == null || selection.source.mode != ConstructionStatus.Mode.SURVIVAL
+                    || selection.source.statistics.materialUsage.rows == 0) return;
+                try {
+                    query = port.constructionPresentation(model.id, selection.source, selection.firstRow, outcome -> port.post(() -> {
+                        if (!current(selection, expectedVersion)) return;
+                        if (!outcome.success()) { problem.set(outcome.error); return; }
+                        MaterialPresentation.UsagePage page = outcome.value;
+                        if (!page.matches(selection.source, selection.firstRow)) {
+                            problem.set("施工材料描述与当前统计页不符");
+                            return;
+                        }
+                        problem.set(page.problem);
+                        port.presentMaterials(page);
+                    }));
+                } catch (IllegalArgumentException | IllegalStateException failure) {
+                    problem.set(failure.getMessage());
+                }
+            });
+        }
+
+        private boolean current(UsageSelection selection, long expectedVersion) {
+            return !closed && version == expectedVersion && model.current() && model.constructionSource() == selection.source;
+        }
 
         List<UsageRow> rows(MaterialUsage.Snapshot current, int requested) {
             int selected = usagePage(current, requested);
@@ -205,7 +271,17 @@ final class InstanceConstructionView {
             return visible;
         }
 
-        void clear() { snapshot = null; visible = Collections.emptyList(); }
+        @Override public void close() {
+            if (closed) return;
+            closed = true;
+            version++;
+            query.close();
+            query = SingleplayerSession.Query.NONE;
+            requested = null;
+            snapshot = null;
+            visible = Collections.emptyList();
+            port.presentMaterials(null);
+        }
     }
 
     private static Direction direction(InstanceFacts facts) {

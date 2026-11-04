@@ -31,8 +31,10 @@ interface InstancePort {
 
     default Object materialVisualRevision(MaterialDemand.Row material) { return null; }
 
-    /** 仅当前备料工作面接纳描述；清空时不向参考总需或历史施工作业借用当前供应。 */
-    default void presentMaterials(MaterialPresentation.Page page) {}
+    /** 描述归所属工作面的窗口；准备页与施工页不共享可变显示缓存。 */
+    default void presentMaterials(MaterialPresentation.Window page) {}
+
+    default InstancePort materialScope(ReadableSignal<club.heiqi.qz_architect.core.construction.ConstructionStatus> source) { return this; }
 
     default String materialTooltip(MaterialDemand.Row material) {
         return materialName(material);
@@ -59,6 +61,13 @@ interface InstancePort {
         java.util.function.Consumer<SingleplayerSession.Outcome<MaterialPresentation.Page>> reply) {
         return materialPreparation(instance, query, filter, cursor, result -> reply.accept(result.success()
             ? SingleplayerSession.Outcome.ok(MaterialPresentation.plain(result.value)) : SingleplayerSession.Outcome.failed(result.error)));
+    }
+
+    default SingleplayerSession.Query constructionPresentation(UUID instance,
+        club.heiqi.qz_architect.core.construction.ConstructionStatus source, int firstRow,
+        java.util.function.Consumer<SingleplayerSession.Outcome<MaterialPresentation.UsagePage>> reply) {
+        reply.accept(SingleplayerSession.Outcome.ok(MaterialPresentation.plainUsage(source, firstRow)));
+        return SingleplayerSession.Query.NONE;
     }
 
     default HorizontalFacing forward() {

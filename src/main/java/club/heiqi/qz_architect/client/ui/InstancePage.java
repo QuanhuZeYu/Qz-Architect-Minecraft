@@ -134,7 +134,8 @@ final class InstancePage {
         private final HorizontalFacing forward;
         private final Map<String, MaterialDisplay> materials = new LinkedHashMap<>(16, .75f, true);
         private long materialBytes;
-        private final Signal<MaterialPresentation.Page> presentation;
+        private final Signal<MaterialPresentation.Window> presentation;
+        private final club.heiqi.uilib.ui.reactive.ReadableSignal<club.heiqi.qz_architect.core.construction.ConstructionStatus> constructionSource;
 
         GamePort(ClientRuntime client) {
             this.client = client;
@@ -144,7 +145,22 @@ final class InstancePage {
             dimension = player.dimension;
             session = client.session();
             presentation = client.uiDomain().signal(null);
+            constructionSource = null;
             forward = HorizontalFacing.fromYaw(player.rotationYaw);
+        }
+
+        private GamePort(GamePort parent,
+            club.heiqi.uilib.ui.reactive.ReadableSignal<club.heiqi.qz_architect.core.construction.ConstructionStatus> source) {
+            client = parent.client; session = parent.session; world = parent.world; player = parent.player;
+            dimension = parent.dimension; forward = parent.forward;
+            presentation = client.uiDomain().signal(null);
+            constructionSource = source;
+        }
+
+        @Override
+        public InstancePort materialScope(
+            club.heiqi.uilib.ui.reactive.ReadableSignal<club.heiqi.qz_architect.core.construction.ConstructionStatus> source) {
+            return new GamePort(this, source);
         }
 
         @Override
@@ -192,11 +208,19 @@ final class InstancePage {
         }
 
         @Override
-        public void presentMaterials(MaterialPresentation.Page value) {
-            MaterialPresentation.Page previous = presentation.get();
+        public SingleplayerSession.Query constructionPresentation(UUID instance,
+            club.heiqi.qz_architect.core.construction.ConstructionStatus source, int firstRow,
+            java.util.function.Consumer<SingleplayerSession.Outcome<MaterialPresentation.UsagePage>> reply) {
+            if (!current()) throw new IllegalStateException("材料查询页面所属世界已变化");
+            return club.heiqi.qz_architect.QzArchitect.proxy.constructionPresentation(session, instance, source, firstRow, reply);
+        }
+
+        @Override
+        public void presentMaterials(MaterialPresentation.Window value) {
+            MaterialPresentation.Window previous = presentation.get();
             if (previous == value) return;
             // 数量叠合复用描述list，不因同页库存刷新丢弃图标；换页或供给代次则撤销旧显示缓存。
-            if (previous == null || value == null || previous.descriptors != value.descriptors) {
+            if (previous == null || value == null || previous.descriptors() != value.descriptors()) {
                 materials.clear();
                 materialBytes = 0;
             }
@@ -204,7 +228,9 @@ final class InstancePage {
         }
 
         private MaterialPresentation.Descriptor descriptor(MaterialDemand.Row material) {
-            MaterialPresentation.Page current = presentation.get();
+            MaterialPresentation.Window current = presentation.get();
+            if (constructionSource != null && current instanceof MaterialPresentation.UsagePage
+                && ((MaterialPresentation.UsagePage) current).source != constructionSource.get()) return null;
             return current == null ? null : current.find(material);
         }
 
@@ -266,8 +292,10 @@ final class InstancePage {
         /** 只缓存精确物品，不缓存语言文字；工作集有界，数量与语言更新复用宿主栈。 */
         private MaterialDisplay materialDisplay(MaterialDemand.Row material) {
             String key = material.key();
+            MaterialPresentation.Descriptor descriptor = descriptor(material);
             MaterialDisplay existing = materials.get(key);
-            if (existing != null && (existing.material == material || existing.material.compareItem(material) == 0)) {
+            if (existing != null && existing.descriptor == descriptor
+                && (existing.material == material || existing.material.compareItem(material) == 0)) {
                 existing.material = material;
                 return existing;
             }
@@ -277,7 +305,6 @@ final class InstancePage {
             }
             MaterialDisplay display;
             try {
-                MaterialPresentation.Descriptor descriptor = descriptor(material);
                 // 描述只交付真实图标物品；没有displayItem的资源保持无图标，不按单位伪造容器。
                 MaterialDemand.Row icon = descriptor == null ? (materialUnit(material).isEmpty() ? null : material) : descriptor.displayItem;
                 ItemStack stack = icon == null ? null : ForgeStoredItems.restore(icon);
@@ -289,6 +316,7 @@ final class InstancePage {
                 String problem = displayFailure(material, "物品资料恢复失败", failure);
                 display = new MaterialDisplay(material, null, MaterialItemView.unavailable(material, problem), problem);
             }
+            display.descriptor = descriptor;
             Iterator<MaterialDisplay> oldest = materials.values()
                 .iterator();
             int limit = MaterialDemand.MAX_ROWS + Materials.MAX_ROWS + Materials.MAX_SOURCES + 1;
@@ -318,6 +346,7 @@ final class InstancePage {
         private static final class MaterialDisplay {
 
             MaterialDemand.Row material;
+            MaterialPresentation.Descriptor descriptor;
             final ItemStack stack;
             final ImageSource image;
             final String problem;

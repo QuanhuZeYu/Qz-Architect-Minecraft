@@ -27,10 +27,18 @@ public final class ForgeConstructionFactory {
     public static BuildJob start(InstanceFacts facts, WorldServer world, BlueprintLibrary library,
         java.nio.file.Path progressRoot, MaterialContainer container, RoundProgress progress, ExecutorService worker, JobScheduler scheduler,
         SnapshotBudget budget, ForgeConstructionWorld.PlayerContext player, BuildJob.Listener listener) {
+        return start(facts, world, library, progressRoot, container, progress, worker, scheduler, budget, player,
+            ForgeMaterialSupplies.snapshot(), listener);
+    }
+
+    /** 受理方同时持有此供应快照，施工结算与完成后的显示始终消费同一份事实。 */
+    public static BuildJob start(InstanceFacts facts, WorldServer world, BlueprintLibrary library,
+        java.nio.file.Path progressRoot, MaterialContainer container, RoundProgress progress, ExecutorService worker, JobScheduler scheduler,
+        SnapshotBudget budget, ForgeConstructionWorld.PlayerContext player, ForgeMaterialSupplies.Snapshot supplies, BuildJob.Listener listener) {
+        java.util.Objects.requireNonNull(supplies);
         club.heiqi.qz_architect.platform.forge.content.ForgeBlockContent content = club.heiqi.qz_architect.platform.forge.content.ForgeBlockContent
             .snapshot();
         // 已受理建造沿固定内容与供给能力完成；注册重发只影响新需求和补料，玩家授权仍逐动作核对。
-        ForgeMaterialSupplies.Snapshot supplies = ForgeMaterialSupplies.snapshot();
         ConstructionMaterials stock = new ConstructionMaterials(container, supplies::key);
         ForgeConstructionWorld source = new ForgeConstructionWorld(
             facts,

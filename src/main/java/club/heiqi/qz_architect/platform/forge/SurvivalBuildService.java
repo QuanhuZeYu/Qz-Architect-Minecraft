@@ -23,6 +23,7 @@ import club.heiqi.qz_architect.core.job.JobScheduler;
 import club.heiqi.qz_architect.core.library.BlueprintLibrary;
 import club.heiqi.qz_architect.core.tool.SingleplayerSession;
 import club.heiqi.qz_architect.platform.forge.construction.ForgeConstructionFactory;
+import club.heiqi.qz_architect.platform.forge.instance.ForgeMaterialSupplies;
 
 /** 服务端拥有生存作业；宿主结算世界与材料，后台解释内容并整理执行顺序。 */
 final class SurvivalBuildService {
@@ -35,7 +36,20 @@ final class SurvivalBuildService {
     private final SnapshotBudget budget;
     private final InstanceMaterialData data;
     private final java.nio.file.Path progressRoot;
-    private final Map<UUID, BuildJob> jobs = new LinkedHashMap<>();
+    private final Map<UUID, JobEntry> jobs = new LinkedHashMap<>();
+
+    private static final class JobEntry {
+        final BuildJob job;
+        final UUID round;
+        final ForgeMaterialSupplies.Snapshot supplies;
+        ConstructionStatus publishedStatus;
+
+        JobEntry(BuildJob job, ForgeMaterialSupplies.Snapshot supplies) {
+            this.job = job;
+            this.round = job.progress.snapshot().round;
+            this.supplies = supplies;
+        }
+    }
     private UUID active;
     private final Set<UUID> dirty = new LinkedHashSet<>();
 
@@ -53,7 +67,8 @@ final class SurvivalBuildService {
     }
 
     boolean busy(UUID id) {
-        BuildJob job = jobs.get(id);
+        JobEntry entry = jobs.get(id);
+        BuildJob job = entry == null ? null : entry.job;
         return job != null && job.state()
             .busy();
     }
@@ -67,6 +82,7 @@ final class SurvivalBuildService {
         net.minecraft.world.WorldServer world = server.worldServerForDimension(facts.dimension);
         if (busy()) throw new IllegalArgumentException("已有生存建造正在运行或收尾");
         if (!facts.contentAvailable()) throw new IllegalArgumentException("实例蓝图不可用：" + facts.contentProblem);
+        ForgeMaterialSupplies.Snapshot supplies = ForgeMaterialSupplies.snapshot();
         BuildJob job = ForgeConstructionFactory.start(
             facts,
             world,
@@ -78,6 +94,7 @@ final class SurvivalBuildService {
             scheduler,
             budget,
             playerContext(facts, world, player),
+            supplies,
             new BuildJob.Listener() {
 
                 private boolean reported;
@@ -114,7 +131,9 @@ final class SurvivalBuildService {
                         error);
                 }
             });
-        jobs.put(facts.id, job);
+        jobs.put(facts.id, new JobEntry(job, supplies));
+        // Core按值抑制等值发布；新一轮须先撤去旧状态，不能沿用上一轮的来源引用。
+        session.removeConstruction(facts.id, ConstructionStatus.Mode.SURVIVAL);
         active = facts.id;
         job.build();
         scheduler.add(job);
@@ -146,7 +165,8 @@ final class SurvivalBuildService {
         if (!player.getUniqueID()
             .equals(facts.owner) || player.dimension != facts.dimension)
             throw new IllegalArgumentException("请由实例所有者在同一维度操作");
-        BuildJob job = jobs.get(facts.id);
+        JobEntry entry = jobs.get(facts.id);
+        BuildJob job = entry == null ? null : entry.job;
         if (job == null || !job.state()
             .canStop()) throw new IllegalArgumentException("实例没有运行中的生存建造");
         job.stop();
@@ -163,7 +183,7 @@ final class SurvivalBuildService {
 
     void pump() {
         if (busy()) {
-            BuildJob job = jobs.get(active);
+            BuildJob job = jobs.get(active).job;
             job.refreshMeasurement();
             InstanceFacts facts = session.instances()
                 .find(active);
@@ -179,10 +199,28 @@ final class SurvivalBuildService {
 
     private void publish() {
         for (UUID id : dirty) {
-            BuildJob job = jobs.get(id);
-            if (job != null) session.publishConstruction(job.status());
+            JobEntry entry = jobs.get(id);
+            BuildJob job = entry == null ? null : entry.job;
+            if (job != null) {
+                ConstructionStatus status = job.status();
+                // 只在语义变化时换引用；每tick新建的等值status不能反复取消可见页查询。
+                if (entry.publishedStatus == null || !entry.publishedStatus.equals(status)) {
+                    entry.publishedStatus = status;
+                    session.publishConstruction(status);
+                }
+            }
         }
         dirty.clear();
+    }
+
+    MaterialPresentation.UsagePage materialPresentation(UUID instance, ConstructionStatus expected, int firstRow) {
+        JobEntry entry = jobs.get(instance);
+        if (expected == null || entry == null || entry.publishedStatus != expected || session.constructions().get(instance) != expected
+            || expected.mode != ConstructionStatus.Mode.SURVIVAL || !instance.equals(expected.instance))
+            throw new IllegalArgumentException("施工材料描述所属作业已变化");
+        if (!entry.round.equals(entry.job.progress.snapshot().round)) throw new IllegalStateException("施工作业轮次发生变化");
+        // 完成作业也保留受理时的供应；注册重发不使旧统计转用当前provider。
+        return MaterialPresentation.describeUsage(expected, entry.round, firstRow, entry.supplies);
     }
 
     private static void reportResult(UUID instance, BuildJob job) {
@@ -217,15 +255,18 @@ final class SurvivalBuildService {
     }
 
     void checkpoint(net.minecraft.world.WorldServer world) {
-        for (BuildJob job : jobs.values()) if (!job.settled() && job.facts.dimension == world.provider.dimensionId
-            && job.facts.construction.tracking == club.heiqi.qz_architect.core.construction.ConstructionConfig.Tracking.STATIC)
-            job.checkpoint();
+        for (JobEntry entry : jobs.values()) {
+            BuildJob job = entry.job;
+            if (!job.settled() && job.facts.dimension == world.provider.dimensionId
+                && job.facts.construction.tracking == club.heiqi.qz_architect.core.construction.ConstructionConfig.Tracking.STATIC)
+                job.checkpoint();
+        }
     }
 
     CompletableFuture<Void> close() {
         List<CompletableFuture<Void>> closing = new ArrayList<>();
-        for (Map.Entry<UUID, BuildJob> entry : jobs.entrySet()) {
-            BuildJob job = entry.getValue();
+        for (Map.Entry<UUID, JobEntry> entry : jobs.entrySet()) {
+            BuildJob job = entry.getValue().job;
             boolean unfinished = !job.settled();
             CompletableFuture<Void> ended = job.shutdown();
             // 退出后的后台排尾只发布日志，UI 与世界数据仍由宿主关闭流程维护。

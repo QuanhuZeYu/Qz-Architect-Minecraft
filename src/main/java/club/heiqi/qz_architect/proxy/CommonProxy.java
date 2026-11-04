@@ -59,6 +59,17 @@ public class CommonProxy {
         return current.queryMaterialPreparation(expected, instance, query, filter, cursor, reply);
     }
 
+    public SingleplayerSession.Query constructionPresentation(SingleplayerSession expectedSession, java.util.UUID instance,
+        club.heiqi.qz_architect.core.construction.ConstructionStatus expectedStatus, int firstRow,
+        java.util.function.Consumer<SingleplayerSession.Outcome<club.heiqi.qz_architect.platform.forge.MaterialPresentation.UsagePage>> reply) {
+        ServerRuntime current = runtime;
+        if (current == null || current.session() != expectedSession) {
+            reply.accept(SingleplayerSession.Outcome.failed("材料查询会话已变化"));
+            return SingleplayerSession.Query.NONE;
+        }
+        return current.queryConstructionPresentation(expectedSession, instance, expectedStatus, firstRow, reply);
+    }
+
     public void starting(FMLServerStartingEvent event) {
         MinecraftServer server = event.getServer();
         if (!server.isSinglePlayer() || !privateSingleplayer(server)) return;

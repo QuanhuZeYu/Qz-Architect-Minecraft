@@ -34,6 +34,8 @@ final class InstanceInteraction implements AutoCloseable {
     private final int dimension;
     private List<InstanceFacts> instanceSnapshot;
     private Map<UUID, ConstructionStatus> constructionSnapshot;
+    private ConstructionStatus sourceStatus;
+    private final Signal<Long> constructionSourceVersion;
     private boolean closed;
 
     InstanceInteraction(ScenePageContext page, InstancePort port, UUID id, PanelText text) {
@@ -47,6 +49,7 @@ final class InstanceInteraction implements AutoCloseable {
             .signal(null);
         construction = page.domain()
             .signal(null);
+        constructionSourceVersion = page.domain().signal(0L);
         ready = page.domain()
             .signal(false);
         creative = page.domain()
@@ -99,6 +102,10 @@ final class InstanceInteraction implements AutoCloseable {
         if (constructionSnapshot != statuses) {
             constructionSnapshot = statuses;
             ConstructionStatus next = statuses.get(id);
+            if (sourceStatus != next) {
+                sourceStatus = next;
+                constructionSourceVersion.set(constructionSourceVersion.get() + 1);
+            }
             if (!Objects.equals(construction.get(), next)) {
                 construction.set(next);
                 cancelConfirm();
@@ -106,6 +113,12 @@ final class InstanceInteraction implements AutoCloseable {
         }
         if (!canStart()) confirm.set(false);
         if (!canRemove()) removeConfirm.set(false);
+    }
+
+    /** 数字仍按值发布；仅显示查询另行跟踪原状态引用，识别统计相同的新作业。 */
+    ConstructionStatus constructionSource() {
+        constructionSourceVersion.get();
+        return sourceStatus;
     }
 
     boolean running() {
