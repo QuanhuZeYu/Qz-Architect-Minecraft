@@ -746,6 +746,14 @@ public final class ClientRuntime {
     }
 
     public String inspect(int id) {
+        // 客户端命令不自动进入状态域；现有direct域同步执行整段按需诊断。
+        String[] result = new String[1];
+        uiDomain.execute(() -> result[0] = inspectInDomain(id));
+        return java.util.Objects.requireNonNull(result[0], "预览诊断未在所属状态域同步完成");
+    }
+
+    private String inspectInDomain(int id) {
+        uiDomain.checkAccess();
         PreviewSession s = session(id);
         return s.id + " "
             + s.status
