@@ -66,7 +66,7 @@ public final class InventoryCapture {
             int slot = stack.getInteger(slotName);
             if (slot < 0 || slot >= slots || !occupied.add(slot)) return null;
             stack.removeTag(slotName);
-            SemanticValue item = item(stack);
+            SemanticValue item = item(stack, true);
             if (item == null) return null;
             items.add(
                 SemanticValue.properties(
@@ -84,10 +84,17 @@ public final class InventoryCapture {
      * damage 和内嵌数字引用保留来源表示，跨版本解释由所属内容适配器提供。
      */
     public static SemanticValue item(NBTTagCompound stack) throws IOException {
-        if (!stack.hasKey("id", 2) || !stack.hasKey("Count", 1) || !stack.hasKey("Damage", 2)) return null;
+        return item(stack, false);
+    }
+
+    /** 适配器明确声明的整数数量库存；零数量配置槽由对应内容语义独立解释。 */
+    public static SemanticValue item(NBTTagCompound stack, boolean integerCount) throws IOException {
+        if (!stack.hasKey("id", 2) || !(stack.hasKey("Count", 1) || integerCount && stack.hasKey("Count", 3))
+            || !stack.hasKey("Damage", 2)) return null;
         Item item = Item.getItemById(stack.getShort("id"));
         String identity = item == null ? null : (String) Item.itemRegistry.getNameForObject(item);
-        int count = stack.getByte("Count"), damage = stack.getShort("Damage");
+        int count = stack.hasKey("Count", 3) ? stack.getInteger("Count") : stack.getByte("Count"),
+            damage = stack.getShort("Damage");
         if (identity == null || count <= 0 || damage < 0) return null;
         return SemanticValue.properties(
             SemanticValue.property("identity", SemanticValue.text(identity)),

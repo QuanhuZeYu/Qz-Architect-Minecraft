@@ -131,30 +131,46 @@ public final class ForgeInventoryConstruction implements ConstructionCapability 
         }
     }
 
+    /** 单格库存的实际槽能力；不承担材料扣除、权限或施工完成判定。 */
+    public interface Access {
+        int size();
+        ItemStack get(int slot);
+        boolean accepts(int slot, ItemStack item);
+        int limit(int slot, ItemStack item);
+        void set(int slot, ItemStack item);
+    }
+
     /** 只访问本格 TileEntity 的本地槽，双箱两半按捕获归属各执行一次。 */
-    private static final class Access {
+    private static final class DefaultAccess implements Access {
         final IInventory inventory;
         final TileEntityJukebox jukebox;
-        Access(Object tile) {
+        DefaultAccess(Object tile) {
             inventory = tile instanceof IInventory ? (IInventory) tile : null;
             jukebox = tile instanceof TileEntityJukebox ? (TileEntityJukebox) tile : null;
         }
-        int size() { return inventory != null ? inventory.getSizeInventory() : jukebox != null ? 1 : -1; }
-        ItemStack get(int slot) { return inventory != null ? inventory.getStackInSlot(slot) : jukebox.func_145856_a(); }
-        boolean accepts(int slot, ItemStack item) {
+        public int size() { return inventory != null ? inventory.getSizeInventory() : jukebox != null ? 1 : -1; }
+        public ItemStack get(int slot) { return inventory != null ? inventory.getStackInSlot(slot) : jukebox.func_145856_a(); }
+        public boolean accepts(int slot, ItemStack item) {
             return inventory != null ? inventory.isItemValidForSlot(slot, item) : item.getItem() instanceof net.minecraft.item.ItemRecord;
         }
-        int limit(ItemStack item) { return Math.min(item.getMaxStackSize(), inventory == null ? 1 : inventory.getInventoryStackLimit()); }
-        void set(int slot, ItemStack item) {
+        public int limit(int slot, ItemStack item) { return Math.min(item.getMaxStackSize(), inventory == null ? 1 : inventory.getInventoryStackLimit()); }
+        public void set(int slot, ItemStack item) {
             if (inventory != null) inventory.setInventorySlotContents(slot, item);
             else jukebox.func_145857_a(item);
         }
     }
 
+    private static Access access(TileEntity tile, Target target, ForgeBlockContent content) {
+        ConstructionData.Interpretation owner = target.interpretation;
+        ForgeBlockContent.Adapter adapter = owner == null ? null : content.adapter(owner.identity);
+        Access access = adapter == null ? null : adapter.inventory(tile, owner);
+        return access == null ? new DefaultAccess(tile) : access;
+    }
+
     static Actual read(WorldServer world, int[] p, Target target, ForgeBlockContent content, java.util.UUID actor) throws IOException {
         String identity = (String) Block.blockRegistry.getNameForObject(world.getBlock(p[0], p[1], p[2]));
         TileEntity tile = world.getTileEntity(p[0], p[1], p[2]);
-        Access access = new Access(tile);
+        Access access = access(tile, target, content);
         ConstructionData.Interpretation observed = content.observeContent(identity,
             world.getBlockMetadata(p[0], p[1], p[2]), tile, target.interpretation);
         String problem = observed.semanticComplete ? observed.problem : "宿主内容身份无法完整解释";
@@ -174,7 +190,7 @@ public final class ForgeInventoryConstruction implements ConstructionCapability 
     }
 
     static Actual readInventory(Target target, String identity, int token, IInventory inventory, String problem) throws IOException {
-        return inspect(target, identity, token, false, new Access(inventory), problem);
+        return inspect(target, identity, token, false, new DefaultAccess(inventory), problem);
     }
 
     private static Actual inspect(Target target, String identity, int token, boolean tileEntity, Access access, String problem) throws IOException {
@@ -189,8 +205,8 @@ public final class ForgeInventoryConstruction implements ConstructionCapability 
                 if (slot >= access.size()) { problem = "目标库存槽位超出宿主范围"; break; }
                 SemanticValue desiredItem = SemanticFields.get(entry, "item");
                 MaterialDemand.Row key = ForgeInventoryMaterialItems.resolve(desiredItem);
-                ItemStack desired = ItemStack.loadItemStackFromNBT(ForgeInventoryCodec.itemTag(desiredItem));
-                if (key == null || desired == null || desired.stackSize > access.limit(desired)) {
+                ItemStack desired = ForgeInventoryCodec.stack(desiredItem);
+                if (key == null || desired == null || desired.stackSize > access.limit(slot, desired)) {
                     problem = "目标物品无法编码或数量超过宿主槽位上限"; break;
                 }
                 MaterialContainer.Key encoded = ForgeStoredItems.key(desired);
@@ -222,12 +238,12 @@ public final class ForgeInventoryConstruction implements ConstructionCapability 
     @FunctionalInterface interface Observation { Actual read() throws IOException; }
 
     static Outcome executeInventory(Action action, IInventory inventory, Observation observation, java.util.function.BooleanSupplier live) throws IOException {
-        return fill(action, () -> new Access(inventory), observation, live, changed -> inventory.markDirty());
+        return fill(action, () -> new DefaultAccess(inventory), observation, live, changed -> inventory.markDirty());
     }
 
     static Outcome execute(WorldServer world, int[] p, Action action, ForgeBlockContent content, java.util.UUID actor, java.util.function.BooleanSupplier active) throws IOException {
         TileEntity owner = world.getTileEntity(p[0], p[1], p[2]);
-        return fill(action, () -> new Access(world.getTileEntity(p[0], p[1], p[2])), () -> read(world, p, action.target, content, actor),
+        return fill(action, () -> access(world.getTileEntity(p[0], p[1], p[2]), action.target, content), () -> read(world, p, action.target, content, actor),
             () -> active.getAsBoolean() && liveOwner(world, p, action.target, content, actor, owner)
                 && ForgeChestNames.ownerMatches(action.target, owner)
                 && (action.target.interpretation == null
@@ -272,7 +288,7 @@ public final class ForgeInventoryConstruction implements ConstructionCapability 
             ItemStack old = access.get(slot);
             long count = old == null ? 0 : old.stackSize;
             if (count >= desired.count) continue;
-            ItemStack next = ItemStack.loadItemStackFromNBT(ForgeInventoryCodec.itemTag(SemanticFields.get(entry, "item")));
+            ItemStack next = ForgeInventoryCodec.stack(SemanticFields.get(entry, "item"));
             if (old != null && !matches(next, old))
                 return new Outcome(Disposition.UNKNOWN, false, Collections.emptyList(), Collections.emptyList(), "宿主槽在填充过程中已变化，内容需动态核对");
             if (!live.getAsBoolean()) return lost();

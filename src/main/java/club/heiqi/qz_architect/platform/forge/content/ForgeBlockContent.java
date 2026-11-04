@@ -48,6 +48,10 @@ public final class ForgeBlockContent {
         default club.heiqi.qz_architect.core.construction.ConstructionCapability.Outcome install(net.minecraft.world.WorldServer world, int[] p, club.heiqi.qz_architect.core.construction.ConstructionCapability.Action action, ForgeBlockContent content, java.util.UUID actor, java.util.function.BooleanSupplier live) throws IOException { throw new UnsupportedOperationException(); }
         default boolean ownerMatches(net.minecraft.world.WorldServer world, int[] p, ConstructionData.Target target, ForgeBlockContent content, java.util.UUID actor) throws IOException { return true; }
 
+        /** 仅声明本格实际槽访问；所属主体、材料与写后回执仍由库存施工统一裁决。 */
+        default club.heiqi.qz_architect.platform.forge.construction.ForgeInventoryConstruction.Access inventory(
+            TileEntity tile, Interpretation owner) { return null; }
+
         default long maximumStateBytes() {
             return 65536;
         }

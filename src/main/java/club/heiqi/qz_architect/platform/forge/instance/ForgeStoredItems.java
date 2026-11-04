@@ -24,7 +24,10 @@ public final class ForgeStoredItems {
     public static MaterialContainer.Key key(ItemStack stack) throws IOException {
         if (stack == null || stack.stackSize <= 0) return null;
         NBTTagCompound root = new NBTTagCompound();
-        stack.writeToNBT(root);
+        // 身份不含数量；按单件序列化，避免宿主 BYTE Count 截断整数堆叠。
+        ItemStack identity = stack.copy();
+        identity.stackSize = 1;
+        identity.writeToNBT(root);
         MaterialDemand.Row item = ForgeInventoryMaterialItems.resolve(InventoryCapture.item(root));
         if (item == null) return null;
         byte[] data = item.data();
