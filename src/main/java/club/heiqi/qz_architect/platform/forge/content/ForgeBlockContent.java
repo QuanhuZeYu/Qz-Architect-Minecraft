@@ -17,6 +17,7 @@ import club.heiqi.qz_architect.content.vanilla.VanillaConstruction;
 import club.heiqi.qz_architect.content.vanilla.VanillaSpatialContracts;
 import club.heiqi.qz_architect.core.construction.ConstructionData;
 import club.heiqi.qz_architect.core.construction.ConstructionData.Interpretation;
+import club.heiqi.qz_architect.core.construction.ConstructionStatus.Mode;
 import club.heiqi.qz_architect.core.content.ContentRecord;
 import club.heiqi.qz_architect.core.content.ContentRegistry;
 import club.heiqi.qz_architect.core.content.ContentSemantics;
@@ -52,6 +53,10 @@ public final class ForgeBlockContent {
         default void clearProjected(NBTTagCompound tag, Interpretation value) {}
         default void writeTag(ForgeBlockContent content, Interpretation value, NBTTagCompound tag, SpatialTransform transform, long x, long y, long z) throws IOException {}
         default boolean customInstallation() { return false; }
+        default boolean customInstallation(Mode mode) { return customInstallation(); }
+
+        /** 只读固定现场与正式目标，声明既存所属主体配置；不能替换主体或绕过共同预检，安装器写前仍须重核确切主体。 */
+        default boolean canConfigure(ConstructionData.Actual before, Mode mode, ForgeBlockContent content) { return false; }
         default club.heiqi.qz_architect.core.construction.ConstructionCapability.Outcome install(net.minecraft.world.WorldServer world, int[] p, club.heiqi.qz_architect.core.construction.ConstructionCapability.Action action, ForgeBlockContent content, java.util.UUID actor, java.util.function.BooleanSupplier live) throws IOException { throw new UnsupportedOperationException(); }
         default boolean ownerMatches(net.minecraft.world.WorldServer world, int[] p, ConstructionData.Target target, ForgeBlockContent content, java.util.UUID actor) throws IOException { return true; }
 
@@ -281,6 +286,11 @@ public final class ForgeBlockContent {
     }
     public boolean internalTileEntity(Interpretation target) { Adapter adapter = target == null ? null : adapters.get(target.identity); return adapter != null && adapter.internalTileEntity(); }
     public boolean customInstallation(String identity) { Adapter adapter = adapters.get(identity); return adapter != null && adapter.customInstallation(); }
+    public boolean customInstallation(String identity, Mode mode) { Adapter adapter = adapters.get(identity); return adapter != null && adapter.customInstallation(mode); }
+    public boolean canConfigure(ConstructionData.Actual before, Mode mode) {
+        Adapter adapter = before.target.interpretation == null ? null : adapters.get(before.target.interpretation.identity);
+        return adapter != null && adapter.canConfigure(before, mode, this);
+    }
     public club.heiqi.qz_architect.core.construction.ConstructionCapability.Outcome install(net.minecraft.world.WorldServer world, int[] p, club.heiqi.qz_architect.core.construction.ConstructionCapability.Action action, java.util.UUID actor, java.util.function.BooleanSupplier live) throws IOException { return adapters.get(action.identity).install(world, p, action, this, actor, live); }
     public boolean ownerMatches(net.minecraft.world.WorldServer world, int[] p, ConstructionData.Target target, java.util.UUID actor) throws IOException { Adapter adapter = target.interpretation == null ? null : adapters.get(target.interpretation.identity); return adapter == null || adapter.ownerMatches(world, p, target, this, actor); }
 

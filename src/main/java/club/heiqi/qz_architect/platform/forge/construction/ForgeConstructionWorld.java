@@ -285,6 +285,15 @@ public final class ForgeConstructionWorld implements ConstructionCapability.Sour
             && value.tileEntity == target.tileEntity;
     }
 
+    /** 仅单格既存所属主体可声明配置；每次都以当前固定观测重判，不成为替换通行证。 */
+    private boolean canConfigure(Action action, Placement member, Actual before, Mode mode) {
+        return action.placements.size() == 1
+            && (mode == Mode.CREATIVE || content.customInstallation(action.identity, mode))
+            && member.identity.equals(action.identity) && before.identity.equals(member.identity)
+            && (before.tileEntity || content.internalTileEntity(member.target.interpretation))
+            && content.canConfigure(before, mode);
+    }
+
     private boolean live() { return !closed && (player == null || player.valid.getAsBoolean()); }
 
     private static Outcome unchanged(String reason) {
@@ -325,7 +334,6 @@ public final class ForgeConstructionWorld implements ConstructionCapability.Sour
             if (!chunks.holds(p[0], p[2])) throw new IOException("动作必需区块未持有占用");
             Actual before = at(member.target, p);
             if (!same(before, member.expected)) return unchanged("现场已变化，未发起写入");
-            allAir &= before.replaceable;
             if (survival && member.identity.equals("minecraft:air") && !matches(before, member))
                 return unchanged("生存建造保留目标空气格现场，未发起写入");
             Interpretation intent = member.target.interpretation;
@@ -341,6 +349,8 @@ public final class ForgeConstructionWorld implements ConstructionCapability.Sour
                 ? target.hasTileEntity(encoded) == member.tileEntity ? "" : "目标附加状态与宿主安装能力不符"
                 : content.installationProblem(intent, encoded, target.hasTileEntity(encoded));
             if (!installationProblem.isEmpty()) return unchanged(installationProblem);
+            boolean configuring = canConfigure(action, member, before, mode);
+            allAir &= before.replaceable || configuring;
             boolean chest = member.identity.equals("minecraft:chest")
                 || member.identity.equals("minecraft:trapped_chest");
             if (survival && chest) {
@@ -364,14 +374,14 @@ public final class ForgeConstructionWorld implements ConstructionCapability.Sour
                     && world.getBlock(p[0], p[1], p[2]) == target && world.getTileEntity(p[0], p[1], p[2]) != null);
             if (!survival && !action.force && !matches(before, member) && !configuration && !air(before))
                 return unchanged("现场主体冲突，未发起写入");
-            if (!before.solidSupport) return unchanged("目标安装缺少支撑或放置条件，未发起写入");
+            if (!configuring && !before.solidSupport) return unchanged("目标安装缺少支撑或放置条件，未发起写入");
             blocks.add(target);
         }
-        // 宿主的可替换判定包含高草等正常放置空间；旧箱体和不可替换方块仍由整组保留。
+        // 可替换空间或明确声明的单格既存配置才能受理；其它不可替换主体继续保留。
         if (survival) {
             if (!allAir) return unchanged("生存安装组包含不可替换方块，保留整组现场");
         }
-        if (content.customInstallation(action.identity)) {
+        if (content.customInstallation(action.identity, mode)) {
             int[] p = positions.get(0);
             // 物品安装由内容适配器负责；成功、半写或回调异常都保留同一个更新归属。
             placement.configured(p[0], p[1], p[2]);
@@ -392,8 +402,9 @@ public final class ForgeConstructionWorld implements ConstructionCapability.Sour
                         Collections.emptyList(),
                         "安装期间成员被改变，保留现场，已扣材料不退")
                     : unchanged("写入前现场已变化，未发起写入");
-            // 前一成员的回调可能移除支撑；所有模式都消费本次重新观察的目标态裁决。
-            if (!before.solidSupport) return accepted
+            // 前一成员的回调可能改变主体或支撑；重新确认既存配置资格，其余动作复核目标支撑。
+            boolean freshConfiguring = canConfigure(action, member, before, mode);
+            if (!freshConfiguring && !before.solidSupport) return accepted
                 ? new Outcome(Disposition.UNKNOWN, false, Collections.emptyList(), Collections.emptyList(),
                     "安装期间目标支撑已变化，保留现场与已预扣材料")
                 : unchanged("写入前目标安装缺少支撑或放置条件，未发起写入");
