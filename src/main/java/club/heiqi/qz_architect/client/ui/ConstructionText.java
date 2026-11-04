@@ -27,11 +27,7 @@ final class ConstructionText {
                 text.text(
                     "construction_build_statistics",
                     stats.placedActions,
-                    stats.satisfiedOnCheck,
-                    stats.usedMaterials,
-                    stats.returnedMaterials));
-            if (stats.uncertainMaterials > 0)
-                append(result, text.text("construction_uncertain_materials", stats.uncertainMaterials));
+                    stats.satisfiedOnCheck));
             if (stats.missing > 0 || stats.conflicts > 0 || stats.unsupported > 0 || stats.errors > 0) append(
                 result,
                 text.text("construction_skipped", stats.missing, stats.conflicts, stats.unsupported, stats.errors));

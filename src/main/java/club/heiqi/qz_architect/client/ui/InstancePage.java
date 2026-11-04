@@ -9,6 +9,7 @@ import java.util.UUID;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiScreen;
 import net.minecraft.entity.player.EntityPlayer;
+import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.world.World;
 
@@ -182,7 +183,8 @@ final class InstancePage {
         public String materialName(MaterialDemand.Row material) {
             ToolText.track();
             MaterialDisplay display = materialDisplay(material);
-            if (display.stack == null) return MaterialItemView.fallbackName(material, display.problem);
+            if (display.stack == null) return display.problem.isEmpty() ? material.identity + ":" + material.damage
+                : MaterialItemView.fallbackName(material, display.problem);
             try {
                 return display.stack.getDisplayName();
             } catch (RuntimeException failure) {
@@ -194,7 +196,8 @@ final class InstancePage {
         public String materialTooltip(MaterialDemand.Row material) {
             ToolText.track();
             MaterialDisplay display = materialDisplay(material);
-            if (display.stack == null) return MaterialItemView.fallbackName(material, display.problem);
+            if (display.stack == null) return display.problem.isEmpty() ? material.identity + ":" + material.damage
+                : MaterialItemView.fallbackName(material, display.problem);
             try {
                 Minecraft mc = Minecraft.getMinecraft();
                 StringBuilder text = new StringBuilder();
@@ -207,6 +210,12 @@ final class InstancePage {
             } catch (RuntimeException failure) {
                 return MaterialItemView.fallbackName(material, displayFailure(material, "物品提示读取失败", failure));
             }
+        }
+
+        @Override
+        public String materialUnit(MaterialDemand.Row material) {
+            Object item = Item.itemRegistry.getObject(material.identity);
+            return item instanceof Item && material.identity.equals(Item.itemRegistry.getNameForObject(item)) ? "item" : "";
         }
 
         /** 只缓存精确物品，不缓存语言文字；工作集有界，数量与语言更新复用宿主栈。 */
@@ -223,8 +232,10 @@ final class InstancePage {
             }
             MaterialDisplay display;
             try {
-                ItemStack stack = ForgeStoredItems.restore(material);
-                display = new MaterialDisplay(material, stack, new MinecraftItemSource(stack), "");
+                // 未注册物品的身份可能属于量化材料；保留精确身份，不构造虚拟ItemStack。
+                ItemStack stack = materialUnit(material).isEmpty() ? null : ForgeStoredItems.restore(material);
+                display = new MaterialDisplay(material, stack, stack == null
+                    ? MaterialItemView.unavailable(material, material.identity + ":" + material.damage) : new MinecraftItemSource(stack), "");
             } catch (IOException | RuntimeException failure) {
                 String problem = displayFailure(material, "物品资料恢复失败", failure);
                 display = new MaterialDisplay(material, null, MaterialItemView.unavailable(material, problem), problem);

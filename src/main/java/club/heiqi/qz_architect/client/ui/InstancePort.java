@@ -25,6 +25,9 @@ interface InstancePort {
 
     String materialName(MaterialDemand.Row material);
 
+    /** 空字符串表示宿主尚未声明单位；页面不能从身份字符串猜测资源量纲。 */
+    default String materialUnit(MaterialDemand.Row material) { return ""; }
+
     default String materialTooltip(MaterialDemand.Row material) {
         return materialName(material);
     }

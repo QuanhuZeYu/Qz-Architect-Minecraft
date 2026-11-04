@@ -1,13 +1,25 @@
 package club.heiqi.qz_architect.client.ui;
 
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 
 import club.heiqi.qz_architect.core.construction.ConstructionStatus;
+import club.heiqi.qz_architect.core.construction.MaterialUsage;
+import club.heiqi.qz_architect.core.material.MaterialDemand;
 import club.heiqi.qz_architect.core.instance.InstanceFacts;
 import club.heiqi.qz_architect.core.space.SpatialTransform.Axis;
+import club.heiqi.uilib.ui.reactive.Owner;
+import club.heiqi.uilib.ui.reactive.ReadableSignal;
+import club.heiqi.uilib.ui.reactive.Signal;
 import club.heiqi.uilib.ui.scene.control.SceneCommand;
+import club.heiqi.uilib.ui.scene.control.SceneControlMetrics;
+import club.heiqi.uilib.ui.scene.control.SceneDataTable;
+import club.heiqi.uilib.ui.scene.control.ScenePagination;
+import club.heiqi.uilib.ui.scene.control.SceneTableAppearance;
+import club.heiqi.uilib.ui.scene.control.SceneTooltip;
 import club.heiqi.uilib.ui.scene.control.SceneSelect;
 import club.heiqi.uilib.ui.scene.host.ScenePageContext;
 import club.heiqi.uilib.ui.scene.layout.Size;
@@ -80,6 +92,7 @@ final class InstanceConstructionView {
         }, true);
         ui.text(result, () -> model.constructionBusy() ? text.text("workspace_progress_hint") : "", true);
         ui.text(result, () -> ConstructionText.detail(text, model.construction.get()), true);
+        materialUsage(page, result, ui, text, model, port);
 
         SceneNode preview = ui.card(body);
         preview.bind(NodeBinding.value(() -> !port.previewProblem(model.id).isEmpty(), SceneNode::visible));
@@ -89,6 +102,110 @@ final class InstanceConstructionView {
             SceneCommand.of(() -> model.current() && port.previewFailed(model.id), () -> port.retryPreview(model.id)))
             .bind(NodeBinding.value(() -> port.previewFailed(model.id), SceneNode::visible));
         return container;
+    }
+
+    private static MaterialUsage.Snapshot usage(InstanceInteraction model) {
+        ConstructionStatus status = model.construction.get();
+        return status == null ? MaterialUsage.Snapshot.EMPTY : status.statistics.materialUsage;
+    }
+
+    private static int usagePage(MaterialUsage.Snapshot snapshot, int requested) {
+        return Math.max(0, Math.min(requested, Math.max(0, snapshot.rows - 1) / MaterialDemand.MAX_ROWS));
+    }
+
+    /** 每次只物化可见页；表格继续由UILib虚拟行管理，不复制整份统计或按显示名称归并。 */
+    private static void materialUsage(ScenePageContext page, SceneNode parent, PanelStyle ui, PanelText text,
+        InstanceInteraction model, InstancePort port) {
+        Owner owner = page.scope().child();
+        // 建造Tab卸载即关闭computed和当前页缓存，不让整页持有历次Tab的统计快照。
+        SceneNode detail = PanelStyle.column().own(owner);
+        parent.add(detail);
+        detail.bind(NodeBinding.value(() -> {
+            ConstructionStatus status = model.construction.get();
+            return status != null && status.mode == ConstructionStatus.Mode.SURVIVAL;
+        }, SceneNode::visible));
+        ui.heading(detail, "construction_material_usage");
+        ui.text(detail, () -> usage(model).rows == 0 ? text.text("construction_material_empty") : "", true);
+        ui.text(detail, () -> usage(model).limited ? text.text("construction_material_limited") : "", true);
+        ui.text(detail, () -> usage(model).overflow ? text.text("construction_material_overflow") : "", true);
+        Signal<Integer> index = page.domain().signal(0);
+        UsageWindow window = new UsageWindow();
+        owner.own(window::clear);
+        ReadableSignal<List<UsageRow>> rows = page.domain().computed(owner, () -> window.rows(usage(model), index.get()));
+        SceneTableAppearance<UsageRow> appearance = new SceneTableAppearance<>(page, rows, page.theme(), row -> false, row -> {});
+        List<SceneDataTable.Column<UsageRow, String>> columns = Arrays.asList(
+            appearance.column("material", () -> Size.fill(1).bounds(PanelStyle.em(page) * 22, Integer.MAX_VALUE),
+                () -> text.text("materials_column_material"), row -> {
+                    SceneNode cell = PanelStyle.row(6);
+                    cell.add(port.materialIcon(page, () -> row.get().material).bind(NodeBinding.value(
+                        () -> Math.max(1, PanelStyle.em(page) * 3 / 2),
+                        (self, size) -> self.size(Size.fixed(size), Size.fixed(size)))));
+                    ui.ellipsis(cell, () -> port.materialName(row.get().material), false).size(Size.fill(1), Size.natural());
+                    SceneTooltip.attach(page, cell, () -> SceneTooltip.Content.text(port.materialTooltip(row.get().material)
+                        + "\n" + row.get().material.identity + "\n" + MaterialBackpackView.details(text,
+                            row.get().material.damage, row.get().material.dataBytes() > 0, row.get().material.key())));
+                    return cell;
+                }),
+            appearance.number("unit", () -> text.text("construction_material_unit"), row -> {
+                String unit = port.materialUnit(row.material);
+                return unit.isEmpty() ? text.text("construction_material_unit_unknown")
+                    : "item".equals(unit) ? text.text("construction_material_unit_item") : unit;
+            }),
+            appearance.number("used", () -> text.text("construction_material_used"), row -> Long.toString(row.usage.used)),
+            appearance.number("returned", () -> text.text("construction_material_returned"), row -> Long.toString(row.usage.returned)),
+            appearance.number("uncertain", () -> text.text("construction_material_uncertain"), row -> Long.toString(row.usage.uncertain)),
+            appearance.column("status", () -> Size.fixed(PanelStyle.em(page) * 14),
+                () -> text.text("materials_column_status"), row -> {
+                    SceneNode cell = PanelStyle.column();
+                    ui.text(cell, () -> row.get().usage.overflow ? text.text("construction_material_row_overflow") : "", true);
+                    return cell;
+                }));
+        // 索引只绑定本页虚拟控件；材料身份仍由Core完整identity/damage/data行裁决。
+        SceneNode table = appearance.create(row -> row.index, () -> columns).node();
+        detail.add(table);
+        table.bind(NodeBinding.value(() -> usage(model).rows > 0, SceneNode::visible));
+        table.bind(NodeBinding.value(() -> {
+            SceneControlMetrics metrics = page.theme().get().metrics(SceneControlMetrics.Kind.TABLE);
+            return metrics.rowHeightEstimate * 7 + metrics.scrollbarThickness;
+        }, (node, height) -> node.size(Size.fill(1), Size.fixed(height))));
+        detail.add(ScenePagination.create(page, page.theme(), () -> text.text("page", usagePage(usage(model), index.get()) + 1),
+            () -> text.text("first_page"), SceneCommand.of(() -> model.current() && usagePage(usage(model), index.get()) > 0,
+                () -> index.set(0)),
+            () -> text.text("next_page"), SceneCommand.of(() -> model.current()
+                && (usagePage(usage(model), index.get()) + 1) * MaterialDemand.MAX_ROWS < usage(model).rows,
+                () -> index.set(usagePage(usage(model), index.get()) + 1)))
+            .bind(NodeBinding.value(() -> usage(model).rows > MaterialDemand.MAX_ROWS, SceneNode::visible)));
+    }
+
+    private static final class UsageRow {
+        final int index;
+        final MaterialUsage.Row usage;
+        final MaterialDemand.Row material;
+
+        UsageRow(int index, MaterialUsage.Row usage) {
+            this.index = index; this.usage = usage;
+            // count只供物品显示持有单件身份；三个真实long量从usage分别读取。
+            material = new MaterialDemand.Row(usage.keyMaterial.identity, usage.keyMaterial.damage, 1, usage.keyMaterial.data());
+        }
+    }
+
+    private static final class UsageWindow {
+        private MaterialUsage.Snapshot snapshot;
+        private int index = -1;
+        private List<UsageRow> visible = Collections.emptyList();
+
+        List<UsageRow> rows(MaterialUsage.Snapshot current, int requested) {
+            int selected = usagePage(current, requested);
+            if (snapshot == current && index == selected) return visible;
+            int start = selected * MaterialDemand.MAX_ROWS, end = Math.min(current.rows, start + MaterialDemand.MAX_ROWS);
+            List<UsageRow> next = new ArrayList<>(end - start);
+            for (int row = start; row < end; row++) next.add(new UsageRow(row, current.valueAt(row)));
+            snapshot = current; index = selected;
+            visible = Collections.unmodifiableList(next);
+            return visible;
+        }
+
+        void clear() { snapshot = null; visible = Collections.emptyList(); }
     }
 
     private static Direction direction(InstanceFacts facts) {
