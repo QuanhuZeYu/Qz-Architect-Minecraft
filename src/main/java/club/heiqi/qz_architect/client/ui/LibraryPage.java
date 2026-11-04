@@ -39,7 +39,7 @@ final class LibraryPage {
 
     static void open(ClientRuntime client, long[] target, double[] look, boolean instances) {
         Minecraft mc = Minecraft.getMinecraft();
-        if (mc.theWorld == null || mc.thePlayer == null) return;
+        if (mc.theWorld == null || mc.thePlayer == null || !mc.thePlayer.isEntityAlive()) return;
         GuiScreen origin = mc.currentScreen;
         World world = mc.theWorld;
         EntityPlayer player = mc.thePlayer;
@@ -50,6 +50,7 @@ final class LibraryPage {
         client.enqueueUi(() -> {
             if (mc.currentScreen != origin || mc.theWorld != world
                 || mc.thePlayer != player
+                || !player.isEntityAlive()
                 || player.dimension != dimension
                 || client.session() != session) return;
             mc.displayGuiScreen(null);
@@ -74,6 +75,7 @@ final class LibraryPage {
 
         @Override
         public void updateScreen() {
+            if (ToolPanels.leaveDeadScreen(this)) return;
             super.updateScreen();
             client.post(() -> { if (surface[0] != null) surface[0].poll(); });
         }

@@ -1,5 +1,8 @@
 package club.heiqi.qz_architect.client.ui;
 
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiScreen;
+
 import club.heiqi.qz_architect.client.ClientRuntime;
 import club.heiqi.qz_architect.client.ToolController;
 
@@ -7,6 +10,15 @@ import club.heiqi.qz_architect.client.ToolController;
 public final class ToolPanels {
 
     private ToolPanels() {}
+
+    /** 当前工具页在客户端屏幕tick退出死亡玩家，正常关屏负责退休输入和页面scope。 */
+    static boolean leaveDeadScreen(GuiScreen owner) {
+        Minecraft mc = Minecraft.getMinecraft();
+        if (mc.currentScreen != owner || mc.theWorld == null || mc.thePlayer == null
+            || mc.thePlayer.isEntityAlive()) return false;
+        mc.displayGuiScreen(null);
+        return true;
+    }
 
     public static void openSelection(ClientRuntime client, ToolController controller) {
         CapturePage.open(client, controller);

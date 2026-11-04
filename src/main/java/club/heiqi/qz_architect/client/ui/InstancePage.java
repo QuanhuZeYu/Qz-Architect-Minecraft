@@ -30,7 +30,7 @@ final class InstancePage {
 
     static void open(ClientRuntime client, UUID instance, String feedback) {
         Minecraft mc = Minecraft.getMinecraft();
-        if (mc.theWorld == null || mc.thePlayer == null) return;
+        if (mc.theWorld == null || mc.thePlayer == null || !mc.thePlayer.isEntityAlive()) return;
         GuiScreen origin = mc.currentScreen;
         World world = mc.theWorld;
         EntityPlayer player = mc.thePlayer;
@@ -39,6 +39,7 @@ final class InstancePage {
         client.enqueueUi(() -> {
             if (mc.currentScreen != origin || mc.theWorld != world
                 || mc.thePlayer != player
+                || !player.isEntityAlive()
                 || player.dimension != dimension
                 || client.session() != session
                 || session == null
@@ -70,6 +71,7 @@ final class InstancePage {
 
         @Override
         public void updateScreen() {
+            if (ToolPanels.leaveDeadScreen(this)) return;
             super.updateScreen();
             client.post(() -> { if (surface[0] != null) surface[0].poll(); });
         }
