@@ -30,6 +30,9 @@ public final class ForgeBlockContent {
 
     public interface Adapter {
 
+        /** 仅按传入的固定语义组合不可变宿主能力；null表示该组合缺少能力，不读取实时注册表或修改世界。 */
+        default Adapter snapshot(String identity, ContentSemantics semantics) { return this; }
+
         int encode(SemanticValue state);
 
         SemanticValue observe(int metadata, NBTTagCompound data);
@@ -67,6 +70,7 @@ public final class ForgeBlockContent {
     private static final Set<String> NAMES = new LinkedHashSet<>();
     private static boolean installed;
     private final ContentRegistry<Adapter> registry;
+    private final Map<String, Adapter> adapters;
     private final ContentSemantics semantics;
     private final ContentRegistry<club.heiqi.qz_architect.platform.forge.construction.ForgeEntityHosts.Adapter> entityHosts = club.heiqi.qz_architect.platform.forge.construction.ForgeEntityHosts.snapshot();
     private final long entityRevision = club.heiqi.qz_architect.platform.forge.construction.ForgeEntityHosts.revision();
@@ -75,6 +79,19 @@ public final class ForgeBlockContent {
     private ForgeBlockContent(ContentRegistry<Adapter> registry, ContentSemantics semantics) {
         this.registry = registry;
         this.semantics = semantics;
+        Map<String, Adapter> values = new java.util.LinkedHashMap<>();
+        for (String identity : new LinkedHashSet<>(NAMES)) {
+            Adapter source = registry.find(identity);
+            if (source == null) continue;
+            try {
+                Adapter frozen = source.snapshot(identity, semantics);
+                if (frozen != null) values.put(identity, frozen);
+            } catch (RuntimeException | LinkageError failure) {
+                throw new IllegalStateException("宿主内容快照装配失败：" + identity + "，provider="
+                    + registry.provider(identity) + "，semantics=" + semantics.revision(), failure);
+            }
+        }
+        this.adapters = java.util.Collections.unmodifiableMap(values);
         this.hostIdentities = HOST_IDENTITIES.snapshot();
     }
 
@@ -82,6 +99,12 @@ public final class ForgeBlockContent {
         install();
         LIVE.register(identity, provider, replaces, adapter);
         NAMES.add(identity);
+    }
+
+    /** 重发布前观察职责所有者；调用方在同一类锁内预验完整组合。 */
+    public static synchronized String provider(String identity) {
+        install();
+        return LIVE.provider(identity);
     }
 
     public static synchronized long currentRevision() {
@@ -94,12 +117,12 @@ public final class ForgeBlockContent {
         return new ForgeBlockContent(LIVE.snapshot(), ContentSemantics.snapshot());
     }
 
-    public Adapter adapter(String identity) { return registry.find(identity); }
+    public Adapter adapter(String identity) { return adapters.get(identity); }
     public club.heiqi.qz_architect.platform.forge.construction.ForgeEntityHosts.Adapter entityAdapter(String identity) { return entityHosts.find(identity); }
     public java.util.List<ConstructionData.Material> materials(Interpretation content) throws IOException {
         club.heiqi.qz_architect.platform.forge.construction.ForgeEntityHosts.Adapter entity = entityHosts.find(content.identity);
         if (entity != null) return entity.materials(content);
-        Adapter adapter = registry.find(content.identity);
+        Adapter adapter = adapters.get(content.identity);
         java.util.List<ConstructionData.Material> materials = adapter == null ? null : adapter.materials(content);
         return materials == null ? club.heiqi.qz_architect.platform.forge.construction.ForgeChestNames.materials(content) : materials;
     }
@@ -119,7 +142,7 @@ public final class ForgeBlockContent {
     public long maximumStateBytes() {
         long maximum = 65536;
         for (String identity : semantics.identities()) {
-            Adapter adapter = registry.find(identity);
+            Adapter adapter = adapters.get(identity);
             if (adapter != null) maximum = Math.max(maximum, adapter.maximumStateBytes());
         }
         return maximum;
@@ -143,7 +166,7 @@ public final class ForgeBlockContent {
         for (String identity : semantics.identities()) if (entityHosts.find(identity) != null)
             result.register(identity, "qz:entity", result.provider(identity), new club.heiqi.qz_architect.platform.forge.construction.ForgeEntityConstruction(entityHosts));
         for (String identity : semantics.identities()) {
-            Adapter adapter = registry.find(identity);
+            Adapter adapter = adapters.get(identity);
             if (adapter != null && result.find(identity) != null) {
                 ConstructionData.Capability capability = adapter.construction(result.find(identity), this);
                 if (capability != result.find(identity)) result.register(identity, "qz:host-content", result.provider(identity), capability);
@@ -202,7 +225,7 @@ public final class ForgeBlockContent {
     public static void registerHostIdentity(String hostIdentity, String provider, String replaces, String semanticIdentity) { HOST_IDENTITIES.register(hostIdentity, provider, replaces, semanticIdentity); HOST_NAMES.add(hostIdentity); }
     public Set<String> hostAliases() { return java.util.Collections.unmodifiableSet(new LinkedHashSet<>(HOST_NAMES)); }
     public String semanticIdentity(String hostIdentity) { String identity = hostIdentities.find(hostIdentity); return identity == null ? hostIdentity : identity; }
-    public String installationIdentity(String identity) { Adapter adapter = registry.find(identity); return adapter == null ? identity : adapter.installationIdentity(identity); }
+    public String installationIdentity(String identity) { Adapter adapter = adapters.get(identity); return adapter == null ? identity : adapter.installationIdentity(identity); }
     public String installationIdentity(Interpretation value) { return installationIdentity(value.identity); }
     public String installationIdentity(ContentRecord record) { return installationIdentity(identity(record)); }
 
@@ -229,12 +252,12 @@ public final class ForgeBlockContent {
             return nested == null ? -1
                 : encode(SemanticFields.text(nested, "identity"), SemanticFields.get(nested, "state"));
         }
-        Adapter adapter = registry.find(identity);
+        Adapter adapter = adapters.get(identity);
         return adapter == null ? -1 : adapter.encode(state);
     }
 
     public String configurationProblem(String identity, SemanticValue state) {
-        Adapter adapter = registry.find(identity);
+        Adapter adapter = adapters.get(identity);
         String problem = adapter == null ? "" : adapter.problem(state);
         if (!problem.isEmpty()) return problem;
         if (club.heiqi.qz_architect.content.vanilla.VanillaChestNames.supports(identity))
@@ -248,18 +271,18 @@ public final class ForgeBlockContent {
     public String installationProblem(Interpretation target, int metadata, boolean provider) {
         String configuration = configurationProblem(target.identity, target.state);
         if (!configuration.isEmpty()) return configuration;
-        Adapter adapter = registry.find(target.identity);
+        Adapter adapter = adapters.get(target.identity);
         return adapter == null ? provider == target.tileEntity ? "" : "目标附加状态与宿主安装能力不符" : adapter.installationProblem(target, metadata, provider);
     }
     /** 依目标正式身份分发，同一施工用途沿已取得的适配器快照判断现场支撑。 */
     public Boolean targetSupported(World world, int[] p, ConstructionData.Target target) throws IOException {
-        Adapter adapter = target.interpretation == null ? null : registry.find(target.interpretation.identity);
+        Adapter adapter = target.interpretation == null ? null : adapters.get(target.interpretation.identity);
         return adapter == null ? null : adapter.targetSupported(world, p, target, this);
     }
-    public boolean internalTileEntity(Interpretation target) { Adapter adapter = target == null ? null : registry.find(target.identity); return adapter != null && adapter.internalTileEntity(); }
-    public boolean customInstallation(String identity) { Adapter adapter = registry.find(identity); return adapter != null && adapter.customInstallation(); }
-    public club.heiqi.qz_architect.core.construction.ConstructionCapability.Outcome install(net.minecraft.world.WorldServer world, int[] p, club.heiqi.qz_architect.core.construction.ConstructionCapability.Action action, java.util.UUID actor, java.util.function.BooleanSupplier live) throws IOException { return registry.find(action.identity).install(world, p, action, this, actor, live); }
-    public boolean ownerMatches(net.minecraft.world.WorldServer world, int[] p, ConstructionData.Target target, java.util.UUID actor) throws IOException { Adapter adapter = target.interpretation == null ? null : registry.find(target.interpretation.identity); return adapter == null || adapter.ownerMatches(world, p, target, this, actor); }
+    public boolean internalTileEntity(Interpretation target) { Adapter adapter = target == null ? null : adapters.get(target.identity); return adapter != null && adapter.internalTileEntity(); }
+    public boolean customInstallation(String identity) { Adapter adapter = adapters.get(identity); return adapter != null && adapter.customInstallation(); }
+    public club.heiqi.qz_architect.core.construction.ConstructionCapability.Outcome install(net.minecraft.world.WorldServer world, int[] p, club.heiqi.qz_architect.core.construction.ConstructionCapability.Action action, java.util.UUID actor, java.util.function.BooleanSupplier live) throws IOException { return adapters.get(action.identity).install(world, p, action, this, actor, live); }
+    public boolean ownerMatches(net.minecraft.world.WorldServer world, int[] p, ConstructionData.Target target, java.util.UUID actor) throws IOException { Adapter adapter = target.interpretation == null ? null : adapters.get(target.interpretation.identity); return adapter == null || adapter.ownerMatches(world, p, target, this, actor); }
 
     public int metadata(ContentRecord record) throws IOException {
         return encode(semantics.interpret(record, SpatialTransform.identity(1, 1, 1)));
@@ -273,7 +296,7 @@ public final class ForgeBlockContent {
     public Interpretation observeContent(String hostIdentity, int metadata, TileEntity tile, Interpretation target)
         throws IOException {
         String identity = semanticIdentity(hostIdentity);
-        Adapter adapter = target != null && hostIdentity.equals(installationIdentity(target)) ? registry.find(target.identity) : registry.find(identity);
+        Adapter adapter = target != null && hostIdentity.equals(installationIdentity(target)) ? adapters.get(target.identity) : adapters.get(identity);
         if (adapter != null) {
             Interpretation observed = adapter.observe(this, hostIdentity, metadata, tile, target);
             if (observed != null) return observed;
@@ -430,7 +453,7 @@ public final class ForgeBlockContent {
                         throw new HostEncodingGap("宿主缺少流体：" + name);
                     tag.setTag(fluid.getKey(), encoded);
                 }
-        Adapter adapter = registry.find(value.identity);
+        Adapter adapter = adapters.get(value.identity);
         if (adapter != null) adapter.writeTag(this, value, tag, transform, localX, localY, localZ);
         String type = vanillaTile(installationIdentity(value));
         if (type != null) tag.setString("id", type);
@@ -442,7 +465,7 @@ public final class ForgeBlockContent {
     private void clearProjected(NBTTagCompound tag, Interpretation value) {
         SemanticValue state = value.state;
         String identity = value.identity;
-        Adapter adapter = registry.find(identity);
+        Adapter adapter = adapters.get(identity);
         if (adapter != null) adapter.clearProjected(tag, value);
         if (ForgeSourceInput.ordinarySlots(identity) >= 0 || SemanticFields.get(state, "ordinary_inventory") != null)
             remove(tag, "Items");
