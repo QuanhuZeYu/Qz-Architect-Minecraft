@@ -1,0 +1,27 @@
+def targetGtnhVersion = providers.gradleProperty("gtnhVersion").get()
+
+dependencies {
+    def uilibHostVersion = project.findProperty("uilibHostVersion") ?: providers.gradleProperty("uilibVersion").get()
+    elytraModpackVersion {
+        setGtnhVersion(targetGtnhVersion)
+    }
+
+    // 同版 Core、Minecraft 宿主与共享适配包按独立依赖消费。
+    def uilibVersion = providers.gradleProperty("uilibVersion").get()
+    if (uilibVersion.contains("-miner-ui") && !project.hasProperty("uilibRepository")) {
+        throw new GradleException("当前 UILib ${uilibVersion} 尚未发布，须在 addon.local.gradle 配置 uilibRepository，或传入 -PuilibRepository=<Maven URI>。")
+    }
+    def core = "asia.quanhuzeyu.uilib:core:${uilibVersion}:java8"
+    def host = project.hasProperty("uilibRepository")
+        ? "asia.quanhuzeyu.uilib:minecraft-host:${uilibHostVersion}:development-java8"
+        : rfg.deobf("qz-uilib-release:qz_uilib:${uilibHostVersion}")
+    devOnlyNonPublishable(core) { transitive = false }
+    testImplementation(core) { transitive = false }
+    devOnlyNonPublishable(host) { transitive = false }
+    testImplementation(host) { transitive = false }
+    devOnlyNonPublishable("asia.quanhuzeyu.uilib:gl-renderer:${uilibVersion}:java8") { transitive = false }
+    devOnlyNonPublishable("asia.quanhuzeyu.uilib:font-adapter:${uilibVersion}:java8") { transitive = false }
+    runtimeOnlyNonPublishable("asia.quanhuzeyu.uilib:font-adapter:${uilibVersion}:java8") { transitive = false }
+
+    testImplementation("junit:junit:4.13.2")
+}

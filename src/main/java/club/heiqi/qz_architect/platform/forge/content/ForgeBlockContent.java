@@ -1,0 +1,548 @@
+package club.heiqi.qz_architect.platform.forge.content;
+
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import net.minecraft.block.Block;
+import net.minecraft.item.Item;
+import net.minecraft.nbt.NBTTagCompound;
+import net.minecraft.tileentity.TileEntity;
+
+import club.heiqi.qz_architect.content.vanilla.VanillaConstruction;
+import club.heiqi.qz_architect.content.vanilla.VanillaSpatialContracts;
+import club.heiqi.qz_architect.core.construction.ConstructionData;
+import club.heiqi.qz_architect.core.construction.ConstructionData.Interpretation;
+import club.heiqi.qz_architect.core.content.ContentRecord;
+import club.heiqi.qz_architect.core.content.ContentRegistry;
+import club.heiqi.qz_architect.core.content.ContentSemantics;
+import club.heiqi.qz_architect.core.content.RecordRef;
+import club.heiqi.qz_architect.core.content.SemanticFields;
+import club.heiqi.qz_architect.core.content.SemanticValue;
+import club.heiqi.qz_architect.core.space.SpatialTransform;
+
+/** 宿主输入、编码与可用性。蓝图解释由 ContentSemantics 唯一负责。 */
+public final class ForgeBlockContent {
+
+    public interface Adapter {
+
+        int encode(SemanticValue state);
+
+        SemanticValue observe(int metadata, NBTTagCompound data);
+
+
+        default String installationIdentity(String identity) { return identity; }
+        default String problem(SemanticValue state) { return ""; }
+        default java.util.List<ConstructionData.Material> materials(Interpretation value) throws IOException { return null; }
+        default ConstructionData.Capability construction(ConstructionData.Capability delegate, ForgeBlockContent content) { return delegate; }
+        default String installationProblem(Interpretation target, int metadata, boolean provider) { return provider == target.tileEntity ? "" : "目标附加状态与宿主安装能力不符"; }
+        default boolean internalTileEntity() { return false; }
+        default Interpretation observe(ForgeBlockContent content, String hostIdentity, int metadata, TileEntity tile, Interpretation target) throws IOException { return null; }
+        default boolean configure(TileEntity tile, NBTTagCompound tag, SemanticValue state, int metadata) throws IOException { return false; }
+        default void clearProjected(NBTTagCompound tag, Interpretation value) {}
+        default void writeTag(ForgeBlockContent content, Interpretation value, NBTTagCompound tag, SpatialTransform transform, long x, long y, long z) throws IOException {}
+        default boolean customInstallation() { return false; }
+        default club.heiqi.qz_architect.core.construction.ConstructionCapability.Outcome install(net.minecraft.world.WorldServer world, int[] p, club.heiqi.qz_architect.core.construction.ConstructionCapability.Action action, ForgeBlockContent content, java.util.UUID actor, java.util.function.BooleanSupplier live) throws IOException { throw new UnsupportedOperationException(); }
+        default boolean ownerMatches(net.minecraft.world.WorldServer world, int[] p, ConstructionData.Target target, ForgeBlockContent content, java.util.UUID actor) throws IOException { return true; }
+
+        default long maximumStateBytes() {
+            return 65536;
+        }
+    }
+
+    private static final ContentRegistry<Adapter> LIVE = new ContentRegistry<>("host:block");
+    private static final ContentRegistry<String> HOST_IDENTITIES = new ContentRegistry<>("host:block-identity");
+    private static final Set<String> HOST_NAMES = new LinkedHashSet<>();
+    private static final Set<String> NAMES = new LinkedHashSet<>();
+    private static boolean installed;
+    private final ContentRegistry<Adapter> registry;
+    private final ContentSemantics semantics;
+    private final ContentRegistry<String> hostIdentities;
+
+    private ForgeBlockContent(ContentRegistry<Adapter> registry, ContentSemantics semantics) {
+        this.registry = registry;
+        this.semantics = semantics;
+        this.hostIdentities = HOST_IDENTITIES.snapshot();
+    }
+
+    public static synchronized void register(String identity, String provider, String replaces, Adapter adapter) {
+        install();
+        LIVE.register(identity, provider, replaces, adapter);
+        NAMES.add(identity);
+    }
+
+    public static synchronized long currentRevision() {
+        install();
+        return Math.addExact(Math.addExact(LIVE.revision(), HOST_IDENTITIES.revision()), ContentSemantics.currentRevision());
+    }
+
+    public static synchronized ForgeBlockContent snapshot() {
+        install();
+        return new ForgeBlockContent(LIVE.snapshot(), ContentSemantics.snapshot());
+    }
+
+    public Adapter adapter(String identity) { return registry.find(identity); }
+    public java.util.List<ConstructionData.Material> materials(Interpretation content) throws IOException {
+        Adapter adapter = registry.find(content.identity);
+        java.util.List<ConstructionData.Material> materials = adapter == null ? null : adapter.materials(content);
+        return materials == null ? club.heiqi.qz_architect.platform.forge.construction.ForgeChestNames.materials(content) : materials;
+    }
+
+    public ContentSemantics semantics() {
+        return semantics;
+    }
+
+    public long revision() {
+        return Math.addExact(Math.addExact(registry.revision(), hostIdentities.revision()), semantics.revision());
+    }
+
+    public Set<String> identities() {
+        return semantics.identities();
+    }
+
+    public long maximumStateBytes() {
+        long maximum = 65536;
+        for (String identity : semantics.identities()) {
+            Adapter adapter = registry.find(identity);
+            if (adapter != null) maximum = Math.max(maximum, adapter.maximumStateBytes());
+        }
+        return maximum;
+    }
+
+    public boolean supports(ContentRecord record) {
+        String identity = identity(record);
+        return identity != null && semantics.identities()
+            .contains(identity);
+    }
+
+    public ContentRegistry<ConstructionData.Capability> construction(SpatialTransform transform) {
+        ContentRegistry<ConstructionData.Capability> result = VanillaConstruction.registry(semantics, semantics.identities(), transform);
+        for (String identity : new String[] { "minecraft:chest", "minecraft:trapped_chest" })
+            result.register(identity, "qz:forge-chest", result.provider(identity), new club.heiqi.qz_architect.platform.forge.construction.ForgeChestNames(
+                (club.heiqi.qz_architect.core.construction.ConstructionCapability) result.find(identity)));
+        for (String identity : club.heiqi.qz_architect.content.vanilla.VanillaPlaceableEntities.IDENTITIES)
+            result.register(identity, "qz:entity", result.provider(identity), new club.heiqi.qz_architect.platform.forge.construction.ForgeEntityConstruction());
+        for (String identity : club.heiqi.qz_architect.platform.forge.construction.ForgeVehicleHosts.identities())
+            result.register(identity, "qz:entity", result.provider(identity), new club.heiqi.qz_architect.platform.forge.construction.ForgeEntityConstruction());
+        for (String identity : semantics.identities()) {
+            Adapter adapter = registry.find(identity);
+            if (adapter != null && result.find(identity) != null) {
+                ConstructionData.Capability capability = adapter.construction(result.find(identity), this);
+                if (capability != result.find(identity)) result.register(identity, "qz:host-content", result.provider(identity), capability);
+            }
+        }
+        return result;
+    }
+
+    private static void install() {
+        if (installed) return;
+        installed = true;
+        ContentSemantics.registerInput("forge:1.7.10", "qz:forge", null, new ForgeSourceInput());
+        ContentSemantics.registerInput("forge:entity:1.7.10", "qz:forge", null, new ForgePlaceableEntityInput());
+        ContentSemantics.registerInput("forge:vehicle:1.7.10", "qz:forge", null, new ForgeVehicleInput());
+        ContentSemantics.registerInput("forge:unknown-entity", "qz:forge", null, new ContentSemantics.InputMapper() {
+            public boolean accepts(ContentRecord record) { return ContentRecord.ENTITY.equals(record.ref.partition) && "forge:entity_source".equals(record.contract); }
+            public ContentRecord project(ContentRecord record, ContentRecord context) {
+                SemanticValue data = SemanticFields.get(record.value, "data");
+                if (data == null) data = SemanticValue.properties();
+                data = SemanticFields.with(data, "semantic_gap", SemanticValue.text("旧实体来源尚未声明独立行为语义"));
+                return new ContentRecord(record.ref, record.contract, SemanticFields.with(record.value, "data", data));
+            }
+        });
+        for (String identity : VanillaSpatialContracts.identities()
+            .keySet()) {
+            Block block = registered(identity);
+            if (block == null) continue;
+            add(identity, new HostCodec(identity));
+        }
+    }
+
+    private static void add(String contract, Adapter adapter) {
+        LIVE.register(contract, "qz:forge", null, adapter);
+        NAMES.add(contract);
+    }
+
+    private static Block registered(String identity) {
+        Block block = (Block) Block.blockRegistry.getObject(identity);
+        return block != null && identity.equals(Block.blockRegistry.getNameForObject(block)) ? block : null;
+    }
+
+    public static String identity(ContentRecord record) {
+        if (record == null) return null;
+        return ContentRecord.ENTRY.equals(record.ref.partition) ? record.contract
+            : SemanticFields.text(source(record), "identity");
+    }
+
+    public static SemanticValue source(ContentRecord record) {
+        return ForgeSourceInput.source(record);
+    }
+
+    public static ContentRecord project(ContentRecord record, ContentRecord sourceContext) throws IOException {
+        return ContentSemantics.snapshot().project(record, sourceContext);
+    }
+
+    public static void registerHostIdentity(String hostIdentity, String provider, String replaces, String semanticIdentity) { HOST_IDENTITIES.register(hostIdentity, provider, replaces, semanticIdentity); HOST_NAMES.add(hostIdentity); }
+    public Set<String> hostAliases() { return java.util.Collections.unmodifiableSet(new LinkedHashSet<>(HOST_NAMES)); }
+    public String semanticIdentity(String hostIdentity) { String identity = hostIdentities.find(hostIdentity); return identity == null ? hostIdentity : identity; }
+    public String installationIdentity(String identity) { Adapter adapter = registry.find(identity); return adapter == null ? identity : adapter.installationIdentity(identity); }
+    public String installationIdentity(Interpretation value) { return installationIdentity(value.identity); }
+    public String installationIdentity(ContentRecord record) { return installationIdentity(identity(record)); }
+
+    public int encode(Interpretation value) {
+        return value == null || !value.semanticComplete ? -1 : encode(value.identity, value.state);
+    }
+
+    public int encode(String identity, SemanticValue state) {
+        if (state == null || !configurationProblem(identity, state).isEmpty() || SemanticFields.get(state, "local_basis") != null
+            || SemanticFields.get(state, "semantic_gap") != null) return -1;
+        for (Map.Entry<String, SemanticValue> field : state.propertyValues()
+            .entrySet())
+            if (field.getKey()
+                .startsWith("material_")
+                || field.getKey()
+                    .startsWith("moving_")) {
+                        String nested = SemanticFields.text(field.getValue(), "identity");
+                        if (nested == null || encode(nested, SemanticFields.get(field.getValue(), "state")) < 0)
+                            return -1;
+                    }
+        if (identity.equals("minecraft:piston_extension")) {
+            SemanticValue nested = SemanticFields.get(state, "moving_outer");
+            if (nested == null) nested = SemanticFields.get(state, "moving_content");
+            return nested == null ? -1
+                : encode(SemanticFields.text(nested, "identity"), SemanticFields.get(nested, "state"));
+        }
+        Adapter adapter = registry.find(identity);
+        return adapter == null ? -1 : adapter.encode(state);
+    }
+
+    public String configurationProblem(String identity, SemanticValue state) {
+        Adapter adapter = registry.find(identity);
+        String problem = adapter == null ? "" : adapter.problem(state);
+        if (!problem.isEmpty()) return problem;
+        if (club.heiqi.qz_architect.content.vanilla.VanillaChestNames.supports(identity))
+            return club.heiqi.qz_architect.platform.forge.construction.ForgeChestNames.problem(identity, state);
+        if (club.heiqi.qz_architect.content.vanilla.VanillaSignText.sign(identity)) return ForgeSignText.problem(state);
+        if (!identity.equals("minecraft:beacon")) return "";
+        return ForgeBeaconEffects.problem(state);
+    }
+
+    /** 宿主内部实体是实现载体；内容配置、安装工厂与实际成员角色在同一适配器裁决。 */
+    public String installationProblem(Interpretation target, int metadata, boolean provider) {
+        String configuration = configurationProblem(target.identity, target.state);
+        if (!configuration.isEmpty()) return configuration;
+        Adapter adapter = registry.find(target.identity);
+        return adapter == null ? provider == target.tileEntity ? "" : "目标附加状态与宿主安装能力不符" : adapter.installationProblem(target, metadata, provider);
+    }
+    public boolean internalTileEntity(Interpretation target) { Adapter adapter = target == null ? null : registry.find(target.identity); return adapter != null && adapter.internalTileEntity(); }
+    public boolean customInstallation(String identity) { Adapter adapter = registry.find(identity); return adapter != null && adapter.customInstallation(); }
+    public club.heiqi.qz_architect.core.construction.ConstructionCapability.Outcome install(net.minecraft.world.WorldServer world, int[] p, club.heiqi.qz_architect.core.construction.ConstructionCapability.Action action, java.util.UUID actor, java.util.function.BooleanSupplier live) throws IOException { return registry.find(action.identity).install(world, p, action, this, actor, live); }
+    public boolean ownerMatches(net.minecraft.world.WorldServer world, int[] p, ConstructionData.Target target, java.util.UUID actor) throws IOException { Adapter adapter = target.interpretation == null ? null : registry.find(target.interpretation.identity); return adapter == null || adapter.ownerMatches(world, p, target, this, actor); }
+
+    public int metadata(ContentRecord record) throws IOException {
+        return encode(semantics.interpret(record, SpatialTransform.identity(1, 1, 1)));
+    }
+
+    public Interpretation observeContent(String hostIdentity, int metadata, TileEntity tile) throws IOException {
+        return observeContent(hostIdentity, metadata, tile, null);
+    }
+
+    /** 同一实际宿主可按目标已声明的原版门契约观察；默认观察仍采用宿主的正式契约。 */
+    public Interpretation observeContent(String hostIdentity, int metadata, TileEntity tile, Interpretation target)
+        throws IOException {
+        String identity = semanticIdentity(hostIdentity);
+        Adapter adapter = target != null && hostIdentity.equals(installationIdentity(target)) ? registry.find(target.identity) : registry.find(identity);
+        if (adapter != null) {
+            Interpretation observed = adapter.observe(this, hostIdentity, metadata, tile, target);
+            if (observed != null) return observed;
+        }
+        NBTTagCompound data = null;
+        if (tile != null && (hostIdentity.equals("minecraft:flower_pot") || hostIdentity.equals("minecraft:skull") || hostIdentity.equals("minecraft:noteblock") || identity.equals("minecraft:beacon") || club.heiqi.qz_architect.content.vanilla.VanillaSignText.sign(hostIdentity))) { data = new NBTTagCompound(); tile.writeToNBT(data); }
+        SemanticValue state = ForgeSourceInput.observe(identity, metadata, data);
+        if (club.heiqi.qz_architect.content.vanilla.VanillaChestNames.supports(identity)) {
+            String name = club.heiqi.qz_architect.platform.forge.construction.ForgeChestNames.name(tile);
+            state = SemanticFields.with(state, name == null ? "semantic_gap" : "name",
+                SemanticValue.text(name == null ? "现场箱体不是精确原版TileEntityChest" : name));
+        }
+        state = SemanticFields.with(state, "block_entity", SemanticValue.bool(tile != null));
+        return semantics.interpret(
+            new ContentRecord(new RecordRef(ContentRecord.ENTRY, 0), identity, state),
+            SpatialTransform.identity(1, 1, 1));
+    }
+
+    public SemanticValue observe(String identity, int metadata, TileEntity tile) {
+        try {
+            return observeContent(identity, metadata, tile).comparisonState();
+        } catch (IOException error) {
+            throw new IllegalArgumentException("宿主现场映射失败：" + identity, error);
+        }
+    }
+
+    public static final class HostEncodingGap extends IOException {
+
+        public HostEncodingGap(String reason) {
+            super(reason);
+        }
+    }
+
+    /** 已经变换的正式实体姿态回写；roll、反射和未知行为由宿主缺口反馈。 */
+    public NBTTagCompound encodeEntity(Interpretation value, NBTTagCompound source) throws IOException {
+        if (!value.semanticComplete) throw new HostEncodingGap(value.problem);
+        NBTTagCompound extended = club.heiqi.qz_architect.platform.forge.construction.ForgeVehicleHosts.encode(value);
+        if (extended != null) return extended;
+        if (club.heiqi.qz_architect.content.vanilla.VanillaVehicles.IDENTITIES.contains(value.identity)) return ForgeVehicleInput.encode(value);
+        if (club.heiqi.qz_architect.content.vanilla.VanillaPlaceableEntities.IDENTITIES.contains(value.identity))
+            return ForgePlaceableEntityInput.encode(value);
+        SemanticValue pose = SemanticFields.get(value.state, "pose");
+        if (pose == null) throw new IOException("实体解释缺少正式pose");
+        float[] angles = club.heiqi.qz_architect.core.space.EntityPose.yawPitch(pose);
+        if (angles == null) throw new HostEncodingGap("当前宿主实体仅支持yaw/pitch，目标姿态含roll或反射");
+        if (!value.identity.equals("minecraft:item")) throw new HostEncodingGap("当前宿主尚未声明该实体的输出能力：" + value.identity);
+        SemanticValue data = SemanticFields.get(value.state, "data"),
+            properties = SemanticFields.get(data, "properties");
+        NBTTagCompound tag = source == null ? new NBTTagCompound() : (NBTTagCompound) source.copy();
+        if (properties != null) tag = ForgeSemanticNbt.compound(properties);
+        SemanticValue item = SemanticFields.get(data, "item");
+        if (item == null) throw new IOException("正式掉落物缺少item");
+        tag.setString("id", "Item");
+        tag.setTag("Item", ForgeInventoryCodec.itemTag(item));
+        double[] point = club.heiqi.qz_architect.core.space.EntityPose.position(pose);
+        net.minecraft.nbt.NBTTagList position = new net.minecraft.nbt.NBTTagList();
+        for (double coordinate : point) position.appendTag(new net.minecraft.nbt.NBTTagDouble(coordinate));
+        tag.setTag("Pos", position);
+        net.minecraft.nbt.NBTTagList rotation = new net.minecraft.nbt.NBTTagList();
+        for (float angle : angles) rotation.appendTag(new net.minecraft.nbt.NBTTagFloat(angle));
+        tag.setTag("Rotation", rotation);
+        return tag;
+    }
+
+    /** 正式字段覆盖来源副本，来源只补充未被正式解释的字段；这里不重新解释蓝图。 */
+    public NBTTagCompound encodeTag(Interpretation value, NBTTagCompound source, SpatialTransform transform,
+        long localX, long localY, long localZ) throws IOException {
+        if (!value.semanticComplete) throw new HostEncodingGap("内容语义存在明确缺口：" + value.problem);
+        SemanticValue state = value.state, properties = SemanticFields.get(state, "properties");
+        if (!value.tileEntity && properties == null) return null;
+        NBTTagCompound tag = source == null ? new NBTTagCompound() : (NBTTagCompound) source.copy();
+        if (properties != null) tag = ForgeSemanticNbt.compound(properties);
+        clearProjected(tag, value);
+        SemanticValue recordItem = SemanticFields.get(state, "record_item");
+        if (recordItem != null) {
+            NBTTagCompound record = ForgeInventoryCodec.itemTag(recordItem);
+            tag.setTag("RecordItem", record);
+            tag.setInteger("Record", record.getShort("id") & 65535);
+        }
+        if (value.identity.equals("minecraft:flower_pot")) {
+            String identity = SemanticFields.text(state, "pot_item");
+            Item item = identity == null || identity.isEmpty() ? null : registeredItem(identity);
+            tag.setInteger("Item", item == null ? 0 : Item.getIdFromItem(item));
+            tag.setInteger("Data", SemanticFields.integer(state, "pot_damage", 0));
+        }
+        if (value.identity.equals("minecraft:skull")) {
+            tag.setByte("SkullType", (byte) SemanticFields.integer(state, "skull_type", 0));
+            tag.setByte("Rot", (byte) SemanticFields.integer(state, "skull_rotation", 0));
+        }
+        if (value.identity.equals("minecraft:noteblock"))
+            tag.setByte("note", (byte) SemanticFields.integer(state, "note", 0));
+        if (club.heiqi.qz_architect.content.vanilla.VanillaSignText.sign(value.identity)) ForgeSignText.write(tag, state);
+        if (value.identity.equals("minecraft:beacon")) ForgeBeaconEffects.write(tag, state);
+        SemanticValue moving = SemanticFields.get(state, "moving_content");
+        if (moving != null) {
+            String nested = SemanticFields.text(moving, "identity");
+            Block block = registered(installationIdentity(nested));
+            if (block == null) throw new HostEncodingGap("宿主缺少被移动内容：" + nested);
+            tag.setInteger("blockId", Block.getIdFromBlock(block));
+            int movedMetadata = encode(nested, SemanticFields.get(moving, "state"));
+            if (movedMetadata < 0) throw new HostEncodingGap("宿主不能编码被移动内容姿态：" + nested);
+            tag.setInteger("blockData", movedMetadata);
+            writeDirection(tag, state, "facing", "facing", false);
+        }
+        SemanticValue copied = SemanticFields.get(state, "material_BlockID");
+        if (copied != null) {
+            String nested = SemanticFields.text(copied, "identity");
+            Interpretation interpreted = semantics.interpret(
+                new ContentRecord(new RecordRef(ContentRecord.ENTRY, 0), nested, SemanticFields.get(copied, "state")),
+                SpatialTransform.identity(1, 1, 1));
+            interpreted = new Interpretation(
+                interpreted.identity,
+                interpreted.state,
+                interpreted.tileEntity,
+                interpreted.materials,
+                interpreted.returned,
+                interpreted.role,
+                interpreted.hasCompanion
+                    ? new int[] { interpreted.companionX, interpreted.companionY, interpreted.companionZ }
+                    : null,
+                interpreted.dependent,
+                interpreted.problem,
+                interpreted.localState,
+                interpreted.localBasis(),
+                interpreted.components,
+                ContentSemantics.transformRelations(interpreted.relations, transform),
+                interpreted.semanticComplete);
+            NBTTagCompound nestedTag = encodeTag(interpreted, null, transform, localX, localY, localZ);
+            if (nestedTag == null) tag.removeTag("copiedTileEntity");
+            else {
+                long[] point = transform.cell(localX, localY, localZ);
+                nestedTag.setInteger("x", Math.toIntExact(point[0]));
+                nestedTag.setInteger("y", Math.toIntExact(point[1]));
+                nestedTag.setInteger("z", Math.toIntExact(point[2]));
+                tag.setTag("copiedTileEntity", nestedTag);
+            }
+        }
+        SemanticValue inventory = SemanticFields.get(state, "inventory");
+        if (inventory != null) tag.setTag("Inventory", ForgeInventoryCodec.write(inventory, "IntSlot", true));
+        SemanticValue ordinary = SemanticFields.get(state, "ordinary_inventory");
+        if (ordinary != null) tag.setTag("Items", ForgeInventoryCodec.write(ordinary, "Slot", false));
+        SemanticValue fluids = SemanticFields.get(state, "fluids");
+        if (fluids != null && fluids.type == SemanticValue.Type.PROPERTIES)
+            for (Map.Entry<String, SemanticValue> fluid : fluids.propertyValues()
+                .entrySet()) {
+                    NBTTagCompound encoded = ForgeSemanticNbt.compound(fluid.getValue());
+                    String name = encoded.getString("FluidName");
+                    if (!encoded.hasKey("FluidName", 8) || name.isEmpty()
+                        || !encoded.hasKey("Amount", 3)
+                        || encoded.getInteger("Amount") < 0) throw new IOException("正式流体记录无效：" + fluid.getKey());
+                    if (net.minecraftforge.fluids.FluidRegistry.getFluid(name) == null)
+                        throw new HostEncodingGap("宿主缺少流体：" + name);
+                    tag.setTag(fluid.getKey(), encoded);
+                }
+        Adapter adapter = registry.find(value.identity);
+        if (adapter != null) adapter.writeTag(this, value, tag, transform, localX, localY, localZ);
+        String type = vanillaTile(installationIdentity(value));
+        if (type != null) tag.setString("id", type);
+        else if (!tag.hasKey("id", 8)) throw new HostEncodingGap("正式内容缺少宿主实体类型：" + value.identity);
+        return tag;
+    }
+
+    /** 已由正式字段接管的原始同义键不再作为缺省来源；未知扩展键继续由properties保留。 */
+    private void clearProjected(NBTTagCompound tag, Interpretation value) {
+        SemanticValue state = value.state;
+        String identity = value.identity;
+        Adapter adapter = registry.find(identity);
+        if (adapter != null) adapter.clearProjected(tag, value);
+        if (ForgeSourceInput.ordinarySlots(identity) >= 0 || SemanticFields.get(state, "ordinary_inventory") != null)
+            remove(tag, "Items");
+        switch (identity) {
+            case "minecraft:jukebox":
+                remove(tag, "Record", "RecordItem");
+                break;
+            case "minecraft:flower_pot":
+                remove(tag, "Item", "Data");
+                break;
+            case "minecraft:skull":
+                remove(tag, "SkullType", "Rot");
+                break;
+            case "minecraft:noteblock":
+                remove(tag, "note");
+                break;
+            case "minecraft:piston_extension":
+                remove(tag, "blockId", "blockData", "facing");
+                break;
+            default:
+                break;
+        }
+    }
+
+    private static void remove(NBTTagCompound tag, String... keys) {
+        for (String key : keys) tag.removeTag(key);
+    }
+
+    private static String vanillaTile(String identity) {
+        switch (identity) {
+            case "minecraft:chest":
+            case "minecraft:trapped_chest":
+                return "Chest";
+            case "minecraft:furnace":
+            case "minecraft:lit_furnace":
+                return "Furnace";
+            case "minecraft:noteblock":
+                return "Music";
+            case "minecraft:standing_sign":
+            case "minecraft:wall_sign":
+                return "Sign";
+            case "minecraft:skull":
+                return "Skull";
+            case "minecraft:flower_pot":
+                return "FlowerPot";
+            case "minecraft:enchanting_table":
+                return "EnchantTable";
+            case "minecraft:piston_extension":
+                return "Piston";
+            case "minecraft:hopper":
+                return "Hopper";
+            case "minecraft:brewing_stand":
+                return "Cauldron";
+            case "minecraft:dispenser":
+                return "Trap";
+            case "minecraft:dropper":
+                return "Dropper";
+            case "minecraft:unpowered_comparator":
+            case "minecraft:powered_comparator":
+                return "Comparator";
+            case "minecraft:beacon":
+                return "Beacon";
+            case "minecraft:command_block":
+                return "Control";
+            case "minecraft:daylight_detector":
+                return "DLDetector";
+            case "minecraft:jukebox":
+                return "RecordPlayer";
+            case "minecraft:ender_chest":
+                return "EnderChest";
+            default:
+                return null;
+        }
+    }
+
+    private static long[] relation(SemanticValue relation, SpatialTransform transform) throws IOException {
+        long[] point = new long[3];
+        for (int i = 0; i < 3; i++) {
+            SemanticValue value = SemanticFields.get(relation, new String[] { "x", "y", "z" }[i]);
+            if (value == null || value.type != SemanticValue.Type.LONG) throw new IOException("正式关系坐标缺失");
+            point[i] = value.bits();
+        }
+        return point;
+    }
+
+    private static void writeDirection(NBTTagCompound tag, SemanticValue state, String key, String target,
+        boolean shortValue) {
+        String value = SemanticFields.text(state, key);
+        String[] sides = { "down", "up", "north", "south", "west", "east" };
+        for (int i = 0; i < sides.length; i++) if (sides[i].equals(value)) {
+            if (shortValue) tag.setShort(target, (short) i);
+            else tag.setInteger(target, i);
+            return;
+        }
+    }
+
+    private static Item registeredItem(String identity) throws IOException {
+        Object item = Item.itemRegistry.getObject(identity);
+        if (!(item instanceof Item) || !identity.equals(Item.itemRegistry.getNameForObject(item)))
+            throw new HostEncodingGap("宿主缺少物品：" + identity);
+        return (Item) item;
+    }
+
+    private static final class HostCodec implements Adapter {
+        private final String identity;
+        HostCodec(String identity) { this.identity = identity; }
+        public int encode(SemanticValue state) {
+            if (state == null || state.type != SemanticValue.Type.PROPERTIES) return -1;
+            for (int metadata = 0; metadata < 16; metadata++) {
+                SemanticValue expected = ForgeVanillaStateCodec.decodeSpatial(identity, metadata);
+                if (expected == null) continue;
+                boolean matches = true;
+                for (Map.Entry<String, SemanticValue> field : expected.propertyValues().entrySet()) {
+                    SemanticValue actual = SemanticFields.get(state, field.getKey());
+                    if (actual == null && field.getKey().equals("variant")) actual = SemanticValue.intValue(0);
+                    if (actual == null && field.getKey().equals("up")) actual = SemanticValue.text("up");
+                    if (!field.getValue().equals(actual)) { matches = false; break; }
+                }
+                if (matches) return metadata;
+            }
+            return -1;
+        }
+        public SemanticValue observe(int metadata, NBTTagCompound data) { try { return ForgeSourceInput.observe(identity, metadata, data); } catch (IOException error) { throw new IllegalArgumentException("宿主状态映射失败", error); } }
+    }
+}
