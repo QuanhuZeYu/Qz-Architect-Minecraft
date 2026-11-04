@@ -753,6 +753,12 @@ public final class ClientRuntime {
             + s.mode
             + " opacity="
             + s.opacity
+            + "，资源 resourceRevision="
+            + resourceRevision.get()
+            + " appearanceRevision="
+            + backend.appearanceRevision()
+            + " "
+            + s.inspectResources()
             + "，"
             + preparation.inspect()
             + "，"

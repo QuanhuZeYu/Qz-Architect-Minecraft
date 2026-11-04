@@ -131,6 +131,11 @@ public final class PreviewSession {
         reportedReasons.clear();
     }
 
+    /** 仅既有debug inspect按需读取；不以共享流水计数冒充本会话的网格创建或关闭次数。 */
+    String inspectResources() {
+        return "generation=" + generation + " liveMeshes=" + meshes.size();
+    }
+
     final PreviewBounds bounds = new PreviewBounds();
 
     public double distanceSquared(double x, double y, double z) {
