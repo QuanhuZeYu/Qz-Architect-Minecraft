@@ -77,6 +77,7 @@ public final class VanillaCaptureAdapter implements CaptureJob.Interpreter {
         properties.add(SemanticValue.property("mod_version", SemanticValue.text(cell.modVersion)));
         properties.add(SemanticValue.property("identity", SemanticValue.text(cell.identity)));
         properties.add(SemanticValue.property("metadata", SemanticValue.intValue(cell.metadata)));
+        if (cell.observations != null) properties.add(SemanticValue.property("observations", cell.observations));
         if (nbt != null) properties.add(SemanticValue.property("data", NbtSnapshot.raw(nbt)));
         return SemanticValue.properties(properties.toArray(new SemanticValue.Property[0]));
     }

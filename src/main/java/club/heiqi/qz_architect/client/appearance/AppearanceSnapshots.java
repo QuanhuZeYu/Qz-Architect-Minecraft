@@ -123,6 +123,10 @@ public final class AppearanceSnapshots {
                     club.heiqi.qz_architect.platform.forge.content.NbtSnapshot
                         .raw(club.heiqi.qz_architect.platform.forge.content.NbtSnapshot.encode(tag))));
         }
+        // 只投影正式解释的命名观测，删除的属性不会从来源附件或原始NBT回补。
+        SemanticValue observations = field(field(content.localState, "properties"), "qz:observations");
+        if (observations != null) projected = new ContentRecord(projected.ref, projected.contract,
+            ForgeAppearanceRecords.replace(projected.value, "observations", observations));
         return capability == null ? VanillaBlockAppearance.snapshot(projected) : capability.extract(projected.value);
     }
 

@@ -18,6 +18,8 @@ import net.minecraft.world.chunk.storage.ExtendedBlockStorage;
 import club.heiqi.qz_architect.core.capture.CaptureJob;
 import club.heiqi.qz_architect.core.capture.CaptureRequest;
 import club.heiqi.qz_architect.core.capture.SnapshotBatch;
+import club.heiqi.qz_architect.core.content.ContentRegistry;
+import club.heiqi.qz_architect.core.content.SemanticValue;
 import club.heiqi.qz_architect.platform.forge.construction.ForgeConstructionChunks;
 import club.heiqi.qz_architect.storage.binary.BodyWriter;
 import club.heiqi.qz_architect.storage.binary.ValueCodec;
@@ -33,11 +35,15 @@ public final class ForgeCaptureSource implements CaptureJob.Source {
     public interface BlockSnapshot {
         default String machine(TileEntity tile) throws IOException { return null; }
         default club.heiqi.qz_architect.core.content.SemanticValue relations(Chunk chunk, Block block, int metadata, int x, int y, int z, CaptureRequest request) { return null; }
+        /** 宿主线程只读已持有位置，返回命名空间属性树；不得写世界、加载邻区块或保留平台对象，余量不足须抛空间异常。 */
+        default SemanticValue observations(Chunk chunk, Block block, int metadata, int x, int y, int z, CaptureRequest request, long maximumBytes) throws IOException { return null; }
     }
     private static final club.heiqi.qz_architect.core.content.ContentRegistry<BlockSnapshot> SNAPSHOTS = new club.heiqi.qz_architect.core.content.ContentRegistry<>("capture:block-snapshot");
     public static void registerSnapshot(String identity, String provider, String replaces, BlockSnapshot snapshot) { SNAPSHOTS.register(identity, provider, replaces, snapshot); }
     private final WorldServer world;
     private final CaptureRequest request;
+    private ContentRegistry<BlockSnapshot> snapshots;
+    private static final long MAX_OBSERVATION_BYTES = 64L * 1024;
     private static final int UNIT_SIZE = club.heiqi.qz_architect.core.capture.CaptureProgress.UNIT_SIZE;
     private static final int UNIT_PAGES = UNIT_SIZE / BodyWriter.PAGE_SIZE;
     private final ForgeConstructionChunks chunks;
@@ -56,6 +62,7 @@ public final class ForgeCaptureSource implements CaptureJob.Source {
     public ForgeCaptureSource(WorldServer world, CaptureRequest request) {
         this.world = world;
         this.request = request;
+        snapshots = SNAPSHOTS.snapshot();
         chunks = new ForgeConstructionChunks(world);
         entityChunkX = Math.toIntExact(request.minX) >> 4;
         entityChunkZ = Math.toIntExact(request.minZ) >> 4;
@@ -142,20 +149,29 @@ public final class ForgeCaptureSource implements CaptureJob.Source {
             int metadata = section == null ? 0 : section.getExtBlockMetadata(x & 15, y & 15, z & 15);
             // 含 TE 的方块通过世界入口处理待安装 TE，普通方块直接使用分节数据。
             TileEntity tile = block.hasTileEntity(metadata) ? world.getTileEntity(x, y, z) : null;
-            BlockSnapshot snapshot = SNAPSHOTS.find(identity);
+            BlockSnapshot snapshot = snapshots.find(identity);
             String machine = snapshot == null ? null : snapshot.machine(tile);
             // 逐格保守计入 Cell、集合引用与共享身份字符串；实现身份按 8 字节引用、32 字节字符串结构及 UTF-16 正文计费。
-            // NBT 另计复制与序列化缓冲余量。
+            // 观测引用计入固定成本，观测值树按memoryBytes计入；NBT另计复制与序列化缓冲余量。
             club.heiqi.qz_architect.core.content.SemanticValue relations = snapshot == null ? null : snapshot.relations(chunk, block, metadata, x, y, z, request);
             int inventorySlots = tile instanceof net.minecraft.inventory.IInventory
                 ? ((net.minecraft.inventory.IInventory) tile).getSizeInventory()
                 : -1;
-            long base = 208L + identity.length() * 2L
+            long base = 216L + identity.length() * 2L
                 + version.length() * 2L
                 + implementation.length() * 2L
                 + (machine == null ? 0 : machine.length() * 2L)
                 + (relations == null ? 0 : relations.memoryBytes());
             if (base > availableBytes - occupied) {
+                if (!cells.isEmpty()) break;
+                throw tooLarge(x, y, z, availableBytes);
+            }
+            SemanticValue observations;
+            try {
+                long maximum = Math.min(MAX_OBSERVATION_BYTES, availableBytes - occupied - base);
+                observations = snapshot == null ? null : snapshot.observations(chunk, block, metadata, x, y, z, request, maximum);
+                base = Math.addExact(base, observationBytes(observations, maximum));
+            } catch (CaptureJob.SnapshotSpaceException space) {
                 if (!cells.isEmpty()) break;
                 throw tooLarge(x, y, z, availableBytes);
             }
@@ -186,7 +202,8 @@ public final class ForgeCaptureSource implements CaptureJob.Source {
                     machine,
                     implementation,
                     inventorySlots,
-                    relations));
+                    relations,
+                    observations));
             cursor++;
             collected = Math.incrementExact(collected);
         }
@@ -194,6 +211,16 @@ public final class ForgeCaptureSource implements CaptureJob.Source {
         Batch batch = new Batch(px, py, pz, start, total, cells.toArray(new Cell[0]), occupied);
 
         return batch;
+    }
+
+    private static long observationBytes(SemanticValue observations, long maximumBytes) throws IOException {
+        if (observations == null) return 0;
+        if (observations.type != SemanticValue.Type.PROPERTIES) throw new IOException("方块观测事实必须是命名空间属性树");
+        for (String key : observations.propertyValues().keySet())
+            if (!key.matches("[a-z0-9_.-]+:[a-z0-9_./-]+")) throw new IOException("方块观测事实缺少合法命名空间：" + key);
+        long bytes = observations.memoryBytes();
+        if (bytes > maximumBytes) throw new CaptureJob.SnapshotSpaceException("方块观测事实超过64KiB或当前快照余量");
+        return bytes;
     }
 
     private boolean emptyPage(long deadline) throws IOException {
@@ -473,6 +500,7 @@ public final class ForgeCaptureSource implements CaptureJob.Source {
             closed = true;
         } finally {
             java.util.Arrays.fill(window, null);
+            snapshots = null;
             windowOpen = false;
         }
     }
@@ -487,6 +515,8 @@ public final class ForgeCaptureSource implements CaptureJob.Source {
         public final byte[] nbt;
         public final int inventorySlots;
         public final club.heiqi.qz_architect.core.content.SemanticValue relations;
+        /** 捕获时只读的命名事实，值树深不可变；缺席不同于已观察到false。 */
+        public final SemanticValue observations;
 
         Cell(String identity, int metadata, byte[] nbt, String modVersion, long x, long y, long z, String machineName) {
             this(identity, metadata, nbt, modVersion, x, y, z, machineName, null);
@@ -499,6 +529,11 @@ public final class ForgeCaptureSource implements CaptureJob.Source {
 
         Cell(String identity, int metadata, byte[] nbt, String modVersion, long x, long y, long z, String machineName,
             String implementation, int inventorySlots, club.heiqi.qz_architect.core.content.SemanticValue relations) {
+            this(identity, metadata, nbt, modVersion, x, y, z, machineName, implementation, inventorySlots, relations, null);
+        }
+
+        Cell(String identity, int metadata, byte[] nbt, String modVersion, long x, long y, long z, String machineName,
+            String implementation, int inventorySlots, club.heiqi.qz_architect.core.content.SemanticValue relations, SemanticValue observations) {
             this.identity = identity;
             this.metadata = metadata;
             this.nbt = nbt;
@@ -510,6 +545,7 @@ public final class ForgeCaptureSource implements CaptureJob.Source {
             this.implementation = implementation;
             this.inventorySlots = inventorySlots;
             this.relations = relations;
+            this.observations = observations;
         }
     }
 

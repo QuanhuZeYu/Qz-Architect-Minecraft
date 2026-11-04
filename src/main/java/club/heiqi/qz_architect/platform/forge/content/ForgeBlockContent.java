@@ -378,6 +378,11 @@ public final class ForgeBlockContent {
         long localX, long localY, long localZ) throws IOException {
         if (!value.semanticComplete) throw new HostEncodingGap("内容语义存在明确缺口：" + value.problem);
         SemanticValue state = value.state, properties = SemanticFields.get(state, "properties");
+        // 只读观测保留在正式解释中，不能作为宿主NBT字段或迫使普通方块生成块实体资料。
+        if (SemanticFields.get(properties, "qz:observations") != null) {
+            properties = SemanticFields.without(properties, "qz:observations");
+            if (!value.tileEntity && properties.propertyValues().isEmpty()) return null;
+        }
         if (!value.tileEntity && properties == null) return null;
         NBTTagCompound tag = source == null ? new NBTTagCompound() : (NBTTagCompound) source.copy();
         if (properties != null) tag = ForgeSemanticNbt.compound(properties);

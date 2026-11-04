@@ -24,6 +24,8 @@ public final class ForgeSourceInput implements ContentSemantics.InputMapper {
         default boolean requiresSource() { return true; }
         SemanticValue decode(String identity, int metadata);
         default SemanticValue extras(String contract, SemanticValue state, NBTTagCompound data, boolean captured, long x, long y, long z) throws IOException { return state; }
+        /** 只解释已保存的命名观测；缺席时保持正式属性，不查询世界或猜测运行状态。 */
+        default SemanticValue observations(String contract, SemanticValue state, SemanticValue facts) throws IOException { return state; }
     }
     private static final club.heiqi.qz_architect.core.content.ContentRegistry<SourceAdapter> EXTENSIONS = new club.heiqi.qz_architect.core.content.ContentRegistry<>("source:block");
     public static void register(String identity, String provider, String replaces, SourceAdapter adapter) { EXTENSIONS.register(identity, provider, replaces, adapter); }
@@ -70,8 +72,10 @@ public final class ForgeSourceInput implements ContentSemantics.InputMapper {
         if (ContentRecord.ENTRY.equals(record.ref.partition)) {
             if (SemanticFields.flag(record.value, COMPLETE)) return record.contract.equals("minecraft:beacon")
                 ? new ContentRecord(record.ref, record.contract, ForgeBeaconEffects.normalize(record.value)) : record;
-            NBTTagCompound data = sourceContext == null ? null : tag(source(sourceContext));
+            SemanticValue source = sourceContext == null ? null : source(sourceContext);
+            NBTTagCompound data = sourceContext == null ? null : tag(source);
             SemanticValue state = extras(record.contract, record.value, data, false, 0, 0, 0);
+            state = observations(record.contract, state, SemanticFields.get(source, "observations"));
             if (sourceContract(record) != null && sourceContext == null) state = gap(state, "旧正式记录缺少完整来源配置");
             return new ContentRecord(
                 record.ref,
@@ -95,6 +99,7 @@ public final class ForgeSourceInput implements ContentSemantics.InputMapper {
             SourceAdapter adapter = extension(contract);
             if (adapter != null) state = adapter.extras(contract, state, data, false, 0, 0, 0);
         }
+        state = observations(contract, state, SemanticFields.get(source, "observations"));
         return new ContentRecord(
             new RecordRef(ContentRecord.ENTRY, record.ref.id),
             contract,
@@ -117,6 +122,7 @@ public final class ForgeSourceInput implements ContentSemantics.InputMapper {
             cell.x,
             cell.y,
             cell.z);
+        state = observations(contract, state, cell.observations);
         if (cell.nbt != null) {
             NBTTagCompound data = NbtSnapshot.decode(cell.nbt);
             if (data.hasKey("Items", 9) && cell.inventorySlots >= 0) {
@@ -140,6 +146,12 @@ public final class ForgeSourceInput implements ContentSemantics.InputMapper {
     public static String contract(ForgeCaptureSource.Cell cell) throws IOException {
         SourceAdapter adapter = extension(cell.identity);
         return adapter == null ? cell.identity : adapter.contract(cell);
+    }
+
+    private static SemanticValue observations(String contract, SemanticValue state, SemanticValue facts) throws IOException {
+        if (facts == null) return state;
+        SourceAdapter adapter = extension(contract);
+        return adapter == null ? state : adapter.observations(contract, state, facts);
     }
 
     public static SemanticValue decode(String identity, int metadata) {
