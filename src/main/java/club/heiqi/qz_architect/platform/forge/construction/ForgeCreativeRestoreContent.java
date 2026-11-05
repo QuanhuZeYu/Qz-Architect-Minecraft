@@ -21,6 +21,7 @@ final class ForgeCreativeRestoreContent {
         final NBTTagCompound tag;
         final ContentRecord semantic, sourceContext;
         final SemanticValue inventory;
+        final club.heiqi.qz_architect.platform.forge.content.ForgeBlockContent.RestoreTarget restoreTarget;
 
         Cell(String identity, int metadata, NBTTagCompound tag) {
             this(identity, metadata, tag, "");
@@ -32,6 +33,12 @@ final class ForgeCreativeRestoreContent {
 
         Cell(String identity, int metadata, NBTTagCompound tag, String implementation, ContentRecord semantic,
             ContentRecord sourceContext, SemanticValue inventory) {
+            this(identity, metadata, tag, implementation, semantic, sourceContext, inventory, null);
+        }
+
+        Cell(String identity, int metadata, NBTTagCompound tag, String implementation, ContentRecord semantic,
+            ContentRecord sourceContext, SemanticValue inventory,
+            club.heiqi.qz_architect.platform.forge.content.ForgeBlockContent.RestoreTarget restoreTarget) {
             this.identity = identity;
             this.metadata = metadata;
             this.tag = tag;
@@ -39,6 +46,7 @@ final class ForgeCreativeRestoreContent {
             this.semantic = semantic;
             this.sourceContext = sourceContext;
             this.inventory = inventory;
+            this.restoreTarget = restoreTarget;
         }
     }
 
@@ -157,14 +165,12 @@ final class ForgeCreativeRestoreContent {
         return ForgeInventoryCodec.itemTag(value);
     }
 
-    static NBTTagCompound entity(ContentRecord record, club.heiqi.qz_architect.core.space.SpatialTransform transform)
-        throws IOException {
+    static NBTTagCompound entity(ContentRecord record, club.heiqi.qz_architect.core.space.SpatialTransform transform,
+        club.heiqi.qz_architect.platform.forge.content.ForgeBlockContent host) throws IOException {
         if (!record.ref.partition.equals(ContentRecord.ENTITY)) throw new IOException("实体来源分区错误");
         SemanticValue data = field(record.value, "data");
         SemanticValue saved = record.contract.equals("forge:entity_source") ? data : optional(data, "source");
         NBTTagCompound source = saved == null ? null : raw(field(saved, "data"));
-        club.heiqi.qz_architect.platform.forge.content.ForgeBlockContent host = club.heiqi.qz_architect.platform.forge.content.ForgeBlockContent
-            .snapshot();
         club.heiqi.qz_architect.core.construction.ConstructionData.Interpretation target = host.semantics()
             .interpret(record, transform);
         try {

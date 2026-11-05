@@ -19,6 +19,9 @@ import net.minecraft.world.chunk.Chunk;
 
 import club.heiqi.qz_architect.core.construction.CreativeRestoreJob;
 import club.heiqi.qz_architect.core.instance.InstanceFacts;
+import club.heiqi.qz_architect.platform.forge.content.ForgeBlockContent;
+import club.heiqi.qz_architect.platform.forge.content.ForgeBlockContent.RestoreContext;
+import club.heiqi.qz_architect.platform.forge.content.ForgeBlockContent.RestoreTarget;
 import cpw.mods.fml.relauncher.ReflectionHelper;
 
 /**
@@ -29,6 +32,7 @@ final class ForgeCreativeRestoreWorld implements CreativeRestoreJob.WorldAccess 
 
     private final Thread host = Thread.currentThread();
     private final WorldServer world;
+    private final ForgeBlockContent content;
     private final ForgeConstructionChunks chunks;
     private final ForgeBlockPlacement placement;
     private Chunk chunk;
@@ -44,9 +48,12 @@ final class ForgeCreativeRestoreWorld implements CreativeRestoreJob.WorldAccess 
         if (world == null || world.isRemote || world.provider.dimensionId != facts.dimension)
             throw new IllegalArgumentException("创造恢复世界与实例不符");
         this.world = world;
+        content = ForgeBlockContent.snapshot();
         chunks = new ForgeConstructionChunks(world);
         placement = new ForgeBlockPlacement(world, chunks, error -> itemProblem.accept(error));
     }
+
+    ForgeBlockContent content() { return content; }
 
     int height() {
         return world.getHeight();
@@ -112,14 +119,81 @@ final class ForgeCreativeRestoreWorld implements CreativeRestoreJob.WorldAccess 
             return;
         }
         Block block = block(identity);
-        if (stage == 0) {
-            TileEntity initial = restoredTile(tag, x, y, z);
-            placement.place(x, y, z, block, metadata, ForgeBlockPlacement.Policy.RESTORE, initial);
-        } else if (stage == 1) {
-            placement.tile(x, y, z, restoredTile(tag, x, y, z));
+        if (stage == 0 || stage == 1) {
+            throw new IllegalStateException("完整替换须消费本次宿主准备的旧新主体");
         } else if (stage == 4) {
             placement.notifyNeighbors(x, y, z, block, true);
         } else throw new IOException("未知创造恢复阶段");
+    }
+
+    /** 仅Operation的宿主字段持有；不进入Work、spool或后台Completion。 */
+    static final class PreparedRestore {
+        final RestoreContext context;
+        final Object token;
+        PreparedRestore(RestoreContext context, Object token) { this.context = context; this.token = token; }
+    }
+
+    PreparedRestore prepareRestore(int phase, int x, int y, int z, String identity, int metadata,
+        NBTTagCompound tag, RestoreTarget target) throws IOException {
+        requireHost();
+        if (phase != 0 && phase != 1 || target == null) throw new IllegalArgumentException("完整替换缺少正式目标或阶段无效");
+        acquireUnit(x, y, z);
+        ensureLightWindow();
+        Block desired = block(identity), previousBlock = world.getBlock(x, y, z);
+        int previousMetadata = world.getBlockMetadata(x, y, z);
+        TileEntity previous = world.getTileEntity(x, y, z);
+        if (!identity.equals(content.installationIdentity(target.semanticIdentity))
+            || metadata != content.encode(target.semanticIdentity, target.state))
+            throw new ForgeBlockContent.HostEncodingGap("恢复正式目标与固定宿主编码不符");
+        if (phase == 1 && (previousBlock != desired || previousMetadata != metadata))
+            throw new ForgeBlockContent.HostEncodingGap("最终TE恢复前方块或metadata已变化");
+        requirePrevious(previous, x, y, z);
+        TileEntity replacement = restoredTile(tag, x, y, z);
+        if (target.tileEntity != (replacement != null)) throw new ForgeBlockContent.HostEncodingGap("恢复目标TE声明与本次新主体不符");
+        if (replacement != null && (replacement == previous || replacement.getWorldObj() != null))
+            throw new ForgeBlockContent.HostEncodingGap("恢复新主体必须是本次尚未挂载的独立对象");
+        RestoreContext context = new RestoreContext(content, target, phase, world, x, y, z, desired, metadata,
+            previousBlock, previousMetadata, previous, replacement);
+        content.checkRemoval(context);
+        Object token = content.beforeRestore(context);
+        // 两个只读门禁可能调用原生提供者；返回前重新核验现场，前置缺口不得混为写后未知。
+        requirePreviousContext(context);
+        return new PreparedRestore(context, token);
+    }
+
+    private void requirePrevious(TileEntity previous, int x, int y, int z) throws IOException {
+        if (previous != null && (previous.isInvalid() || previous.getWorldObj() != world
+            || previous.xCoord != x || previous.yCoord != y || previous.zCoord != z))
+            throw new ForgeBlockContent.HostEncodingGap("恢复旧主体不属于当前世界格位");
+    }
+
+    private void requirePreviousContext(RestoreContext context) throws IOException {
+        if (context.content != content || context.world != world || world.getBlock(context.x, context.y, context.z) != context.previousBlock
+            || world.getBlockMetadata(context.x, context.y, context.z) != context.previousMetadata
+            || world.getTileEntity(context.x, context.y, context.z) != context.previous)
+            throw new ForgeBlockContent.HostEncodingGap("恢复写前的旧主体或世界格位已变化");
+        requirePrevious(context.previous, context.x, context.y, context.z);
+    }
+
+    void applyRestore(PreparedRestore prepared) throws IOException {
+        requireHost();
+        RestoreContext context = prepared.context;
+        requirePreviousContext(context);
+        // prepare成功后宿主立即调用本方法；从placement受理起，任何异常均保留实际变更。
+        if (context.phase == 0) placement.place(context.x, context.y, context.z, context.targetBlock, context.targetMetadata,
+            ForgeBlockPlacement.Policy.RESTORE, context.replacement);
+        else if (context.phase == 1) placement.tile(context.x, context.y, context.z, context.replacement);
+        else throw new IllegalStateException("恢复prepared阶段无效");
+        if (world.getBlock(context.x, context.y, context.z) != context.targetBlock
+            || world.getBlockMetadata(context.x, context.y, context.z) != context.targetMetadata
+            || world.getTileEntity(context.x, context.y, context.z) != context.replacement)
+            throw new IOException("完整替换后的世界主体或目标方块不符");
+        if (context.replacement != null) requirePrevious(context.replacement, context.x, context.y, context.z);
+        content.afterRestore(context, prepared.token);
+        if (world.getTileEntity(context.x, context.y, context.z) != context.replacement
+            || world.getBlock(context.x, context.y, context.z) != context.targetBlock
+            || world.getBlockMetadata(context.x, context.y, context.z) != context.targetMetadata)
+            throw new IOException("恢复写后回调改变了本次主体或世界格位");
     }
 
     /** 两次 TE 安装共用缺省规则；显式空库存也是蓝图事实，现场仅补未声明的库存。 */
@@ -244,7 +318,9 @@ final class ForgeCreativeRestoreWorld implements CreativeRestoreJob.WorldAccess 
                             .getName())
                     + " actual="
                     + type.getName());
-            restoredTile(tag, x, y, z);
+            // 阶段6只检查目标类型和独立目标NBT，不读取现场库存或执行生命周期。
+            TileEntity decoded = TileEntity.createAndLoadEntity(tag);
+            if (decoded == null || decoded.getClass() != type) throw new CreativeRestoreJob.CapabilityGap("目标TE资料无法精确构造：" + id);
         }
     }
 

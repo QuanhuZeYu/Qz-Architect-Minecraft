@@ -31,6 +31,8 @@ import club.heiqi.qz_architect.core.instance.InstanceFacts;
 import club.heiqi.qz_architect.core.library.BlueprintLibrary;
 import club.heiqi.qz_architect.platform.forge.ServerRuntime;
 import club.heiqi.qz_architect.platform.forge.content.NbtSnapshot;
+import club.heiqi.qz_architect.platform.forge.content.ForgeBlockContent;
+import club.heiqi.qz_architect.platform.forge.content.ForgeBlockContent.RestoreTarget;
 import club.heiqi.qz_architect.storage.binary.BodyReader;
 import club.heiqi.qz_architect.storage.binary.ValueCodec;
 import club.heiqi.qz_architect.storage.png.PngCardReader;
@@ -48,7 +50,12 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
     private final BlueprintLibrary library;
     private final ForgeCreativeRestoreWorld world;
     private final ConstructionUnits units;
-    private final ForgeSemanticRestore semantics = new ForgeSemanticRestore();
+    private final ForgeBlockContent content;
+    private final ForgeSemanticRestore semantics;
+    private static final int TILE_COST_BYTES = 20, TILE_FRAGMENT_BYTES = 4096;
+    // stage1只保留计费头标量；额度不足时不读取正文或解码语义树。
+    private int tilePayloadLength, tileRemaining;
+    private long tileRetained, tileTemporary;
     private ForgeConstructionAttachments attachments;
     private ForgeConstructionAttachments.Unit unit;
     private String attachmentDiagnostic = "";
@@ -78,6 +85,8 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
         this.facts = facts;
         this.library = library;
         this.world = world;
+        content = world.content();
+        semantics = new ForgeSemanticRestore(content);
         height = world.height();
         units = new ConstructionUnits(facts);
     }
@@ -312,7 +321,14 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
         }
     }
 
-    /** 正文、附件和编码工作区均在解码前准入，缺额度只保留引用与元数据游标。 */
+    private long sourceMinimum(RecordRef record, long recordBytes, long annex) throws IOException {
+        long source = Math.addExact(recordBytes, annex);
+        long interpreted = Math.addExact(semantics.interpretationBound(reader.recordContract(record)), Math.multiplyExact(8L, source));
+        long decoding = Math.addExact(4096L, Math.multiplyExact(2L, source));
+        return Math.addExact(decoding, Math.addExact(Math.multiplyExact(2L, interpreted), content.maximumRestoreWorkspaceBytes()));
+    }
+
+    /** 正文、附件、正式目标树和编码工作区均在解释前准入，缺额度只保留引用与元数据游标。 */
     private Work cell(long[] point, long deadline, long workspaceLimit) throws IOException {
         if (reading == null) reading = new CellRead(point);
         long annex = unit.memoryBytes(point, deadline);
@@ -323,14 +339,14 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
         RecordRef input = reading.leafResolved ? reading.content.ref
             : projection != null && projection.completed(reading.ref) ? projection.at(reading.local) : reading.ref;
         long overhead = Math.addExact(4096, Math.multiplyExact(2, annex));
-        long minimum = Math.addExact(overhead, Math.multiplyExact(2, reader.recordMemoryBytes(input)));
+        long minimum = sourceMinimum(input, reader.recordMemoryBytes(input), annex);
         if (minimum > workspaceLimit) throw new NeedsBytes(minimum);
         if (reading.content == null) reading.content = reader.recordForBudget(input);
         if (projection != null && projection.completed(reading.ref)) reading.leafResolved = true;
         if (ContentRecord.COMPOSITE.equals(reading.ref.partition) && !reading.leafResolved) {
             if (projection == null) projection = new UnitProjection(unit.bounds);
             if (!projection.completed(reading.ref)) {
-                if (reading.selector == null) reading.selector = ContentSemantics.snapshot()
+                if (reading.selector == null) reading.selector = content.semantics()
                     .components(reader, reading.content, projection::contains);
                 boolean complete = reading.selector
                     .advance(deadline, 512, (workspaceLimit - overhead) / 2, (part, record) -> {
@@ -352,7 +368,7 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
             }
             RecordRef leaf = projection.at(reading.local);
             reading.content = null;
-            minimum = Math.addExact(overhead, Math.multiplyExact(2, reader.recordMemoryBytes(leaf)));
+            minimum = sourceMinimum(leaf, reader.recordMemoryBytes(leaf), annex);
             if (minimum > workspaceLimit) throw new NeedsBytes(minimum);
             reading.content = reader.record(leaf);
             reading.leafResolved = true;
@@ -367,6 +383,9 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
         long[] local = result.local;
         ForgeCreativeRestoreContent.Cell cell = ForgeCreativeRestoreContent
             .cell(reader, local[0], local[1], local[2], result.content, result.parts);
+        // 输入mapper先扫描投影额度，足额后才解释/变换正式目标树；缺额重新准入当前格。
+        long semanticMinimum = semantics.minimumBytes(cell);
+        if (semanticMinimum > workspaceLimit) throw new NeedsBytes(semanticMinimum);
         // 正式内容及来源上下文随共同解释结果传递；宿主只验证最终安装身份。
         cell = semantics
             .transform(reader, local[0], local[1], local[2], result.content, cell, facts.transform, workspaceLimit);
@@ -390,12 +409,12 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
         if (attachmentProblem != null) problem(new CreativeRestoreJob.CapabilityGap(
             attachmentProblem + " 蓝图格位=" + local[0] + "," + local[1] + "," + local[2]
                 + " 世界格位=" + p[0] + "," + p[1] + "," + p[2]));
-        return new Work(0, p[0], p[1], p[2], cell.identity, cell.metadata, cell.tag, cell.tag != null);
+        return new Work(0, p[0], p[1], p[2], cell.identity, cell.metadata, cell.tag, cell.tag != null, cell.restoreTarget);
     }
 
     private Work entity(ContentRecord record) throws IOException {
         check();
-        NBTTagCompound tag = ForgeCreativeRestoreContent.entity(record, facts.transform);
+        NBTTagCompound tag = ForgeCreativeRestoreContent.entity(record, facts.transform, content);
         tag.setInteger("Dimension", facts.dimension);
         if (tag.hasKey("Riding") || tag.hasKey("Leash"))
             throw new CreativeRestoreJob.CapabilityGap("实体关系来源尚无完整恢复能力：" + record.ref);
@@ -426,15 +445,25 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
         return Math.addExact(1024, Math.multiplyExact(length, 12));
     }
 
+    private long restoreCharge(long length, long retained, long temporary) {
+        return Math.addExact(charge(length), Math.addExact(Math.addExact(retained, temporary), content.maximumRestoreWorkspaceBytes()));
+    }
+
     private final class Work {
 
         final int phase, x, y, z, metadata;
         final String identity;
         final NBTTagCompound tag;
         final boolean tile;
+        final RestoreTarget restoreTarget;
+        long targetRetained, targetTemporary;
         boolean applied;
 
         Work(int phase, int x, int y, int z, String identity, int metadata, NBTTagCompound tag, boolean tile) {
+            this(phase, x, y, z, identity, metadata, tag, tile, null);
+        }
+
+        Work(int phase, int x, int y, int z, String identity, int metadata, NBTTagCompound tag, boolean tile, RestoreTarget restoreTarget) {
             this.phase = phase;
             this.x = x;
             this.y = y;
@@ -443,6 +472,7 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
             this.metadata = metadata;
             this.tag = tag;
             this.tile = tile;
+            this.restoreTarget = restoreTarget;
         }
 
         byte[] encode() throws IOException {
@@ -457,9 +487,17 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
             data.writeBoolean(tile);
             data.writeInt(nbt == null ? 0 : nbt.length);
             if (nbt != null) data.write(nbt);
+            data.writeBoolean(restoreTarget != null);
+            if (restoreTarget != null) {
+                data.writeUTF(restoreTarget.semanticIdentity);
+                data.writeBoolean(restoreTarget.tileEntity);
+                ValueCodec.write(data, restoreTarget.state);
+            }
             data.flush();
             byte[] payload = bytes.toByteArray();
-            if (payload.length > ValueCodec.MAX_BYTES) throw new IOException("单条创造恢复资料超过片段上限");
+            if (payload.length > ValueCodec.MAX_BYTES) throw new CreativeRestoreJob.CapabilityGap("单条创造恢复资料超过片段上限");
+            ValueCodec.MemorySize targetSize = scanTarget(payload);
+            targetRetained = targetSize.retainedBytes; targetTemporary = targetSize.temporaryBytes;
             return payload;
         }
 
@@ -467,11 +505,12 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
             return new CreativeRestoreJob.Operation() {
 
                 private boolean validated;
+                private ForgeCreativeRestoreWorld.PreparedRestore replacement;
 
                 @Override
                 public boolean prepare(long deadline) throws IOException {
-                    if (validated) return world.prepare(phase, x, y, z, deadline);
-                    try {
+                    replacement = null;
+                    if (!validated) try {
                         // 该边界只验证工厂与来源，不执行正式写入。
                         if (phase == 0) {
                             if (tag != null) world.apply(6, x, y, z, identity, metadata, tag);
@@ -484,13 +523,24 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
                             error);
                     }
                     validated = true;
-                    return world.prepare(phase, x, y, z, deadline);
+                    if (!world.prepare(phase, x, y, z, deadline)) return false;
+                    if (phase == 0 || phase == 1) {
+                        try { replacement = world.prepareRestore(phase, x, y, z, identity, metadata, tag, restoreTarget); }
+                        catch (ForgeBlockContent.HostEncodingGap gap) {
+                            throw new CreativeRestoreJob.CapabilityGap("恢复写前能力缺口 phase=" + phase + " block=" + identity
+                                + " @ " + x + "," + y + "," + z + "：" + gap.getMessage(), gap);
+                        }
+                    }
+                    return true;
                 }
 
                 @Override
                 public void apply() throws IOException {
                     try {
-                        world.apply(
+                        if (phase == 0 || phase == 1) {
+                            if (replacement == null) throw new IllegalStateException("恢复动作缺少本次宿主准备");
+                            world.applyRestore(replacement);
+                        } else world.apply(
                             phase,
                             x,
                             y,
@@ -505,6 +555,9 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
                         throw new IOException(
                             "恢复动作结果未知 phase=" + phase + " block=" + identity + " @ " + x + "," + y + "," + z,
                             error);
+                    } finally {
+                        // 主体与token只活在本次宿主prepare/apply，不交给后台确认或后续phase。
+                        replacement = null;
                     }
                 }
 
@@ -522,7 +575,7 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
         world.apply(6, 0, 0, 0, "entity", 0, tag);
     }
 
-    private void append(int phase, byte[] payload) throws IOException {
+    private ConstructionSliceSpool spool(int phase) throws IOException {
         ensureDirectory();
         if (spools[phase] == null) {
             paths[phase] = directory.resolve(phase + ".work");
@@ -535,8 +588,115 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
                 ValueCodec.MAX_BYTES,
                 this::check);
         }
-        spools[phase].append(0, payload);
+        return spools[phase];
+    }
+
+    private void append(int phase, byte[] payload) throws IOException {
+        spool(phase).append(0, payload);
         total = Math.incrementExact(total);
+    }
+
+    /** 计费头和正文小片构成一个逻辑stage1动作；头与片均不增加动作总量。 */
+    private void appendTile(Work work) throws IOException {
+        byte[] payload = work.encode();
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream(TILE_COST_BYTES);
+        DataOutputStream cost = new DataOutputStream(bytes);
+        // 负长度区分计费头与非负offset正文片，末片恰为20字节时也不能伪装下一头。
+        cost.writeInt(-payload.length); cost.writeLong(work.targetRetained); cost.writeLong(work.targetTemporary);
+        ConstructionSliceSpool spool = spool(1);
+        spool.append(0, bytes.toByteArray());
+        for (int offset = 0; offset < payload.length; offset += TILE_FRAGMENT_BYTES) {
+            int length = Math.min(TILE_FRAGMENT_BYTES, payload.length - offset);
+            byte[] fragment = new byte[Integer.BYTES + length];
+            java.nio.ByteBuffer.wrap(fragment).putInt(offset);
+            System.arraycopy(payload, offset, fragment, Integer.BYTES, length);
+            spool.append(0, fragment);
+        }
+        total = Math.incrementExact(total);
+    }
+
+    private void clearTileCost() {
+        tilePayloadLength = tileRemaining = 0;
+        tileRetained = tileTemporary = 0;
+    }
+
+    private int nextWorkLength(int phase, ConstructionSliceSpool spool) throws IOException {
+        if (phase != 1) return spool.nextLength();
+        if (tilePayloadLength != 0) return tilePayloadLength;
+        int length = spool.nextLength();
+        if (length < 0) return -1;
+        if (length != TILE_COST_BYTES) throw new IOException("最终TE计费头长度非法");
+        DataInputStream cost = new DataInputStream(new ByteArrayInputStream(spool.read()));
+        int encodedLength = cost.readInt();
+        if (encodedLength >= 0 || encodedLength == Integer.MIN_VALUE) throw new IOException("最终TE清单缺少计费头标记");
+        tilePayloadLength = -encodedLength; tileRetained = cost.readLong(); tileTemporary = cost.readLong();
+        long maximumTree = Math.multiplyExact((long) ValueCodec.MAX_BYTES, 256L);
+        if (tilePayloadLength <= 0 || tilePayloadLength > ValueCodec.MAX_BYTES || tileRetained <= 0
+            || tileRetained > maximumTree || tileTemporary < 0 || tileTemporary > maximumTree)
+            throw new IOException("最终TE计费头数值非法");
+        tileRemaining = tilePayloadLength;
+        return tilePayloadLength;
+    }
+
+    private byte[] readTileFragment(ConstructionSliceSpool spool) throws IOException {
+        int expected = Math.min(TILE_FRAGMENT_BYTES, tileRemaining);
+        if (expected <= 0 || spool.nextLength() != Integer.BYTES + expected) throw new IOException("最终TE正文片长度或结尾非法");
+        byte[] fragment = spool.read();
+        if (java.nio.ByteBuffer.wrap(fragment).getInt() != tilePayloadLength - tileRemaining)
+            throw new IOException("最终TE正文片重复、缺失或顺序错误");
+        tileRemaining -= expected;
+        return fragment;
+    }
+
+    private boolean skipTile(ConstructionSliceSpool spool, long deadline) throws IOException {
+        boolean attempted = false;
+        while (tileRemaining > 0 && (!attempted || System.nanoTime() < deadline)) {
+            attempted = true;
+            readTileFragment(spool);
+        }
+        if (tileRemaining != 0) return false;
+        clearTileCost();
+        return true;
+    }
+
+    private Work readTile(ConstructionSliceSpool spool) throws IOException {
+        byte[] payload = new byte[tilePayloadLength];
+        int offset = 0;
+        while (tileRemaining > 0) {
+            byte[] fragment = readTileFragment(spool);
+            int length = fragment.length - Integer.BYTES;
+            System.arraycopy(fragment, Integer.BYTES, payload, offset, length);
+            offset += length;
+        }
+        ValueCodec.MemorySize size = scanTarget(payload);
+        if (size.retainedBytes != tileRetained || size.temporaryBytes != tileTemporary) throw new IOException("最终TE目标树占用与计费头不符");
+        Work work = decode(1, payload);
+        clearTileCost();
+        return work;
+    }
+
+    private static boolean readFlag(DataInputStream data) throws IOException {
+        int value = data.readUnsignedByte();
+        if (value > 1) throw new IOException("恢复清单布尔值非法");
+        return value == 1;
+    }
+
+    /** 先扫描目标树占用，不解码NBT或创建SemanticValue；供写入计费头和读入交叉校验共用。 */
+    private static ValueCodec.MemorySize scanTarget(byte[] payload) throws IOException {
+        DataInputStream data = new DataInputStream(new ByteArrayInputStream(payload));
+        data.readInt(); data.readInt(); data.readInt(); data.readUTF(); data.readInt(); readFlag(data);
+        int length = data.readInt();
+        if (length < 0 || length > data.available() || data.skipBytes(length) != length) throw new IOException("恢复NBT长度非法");
+        ValueCodec.MemorySize size = new ValueCodec.MemorySize();
+        if (readFlag(data)) {
+            String identity = data.readUTF();
+            if (identity.isEmpty()) throw new IOException("恢复正式目标身份为空");
+            readFlag(data);
+            size = ValueCodec.scanMemory(data);
+            size.retainedBytes = Math.addExact(size.retainedBytes, 128L + identity.length() * 2L);
+        }
+        if (data.available() != 0) throw new IOException("恢复清单有尾随字段");
+        return size;
     }
 
     private Work decode(int phase, byte[] payload) throws IOException {
@@ -544,7 +704,7 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
         int x = data.readInt(), y = data.readInt(), z = data.readInt();
         String identity = data.readUTF();
         int metadata = data.readInt();
-        boolean tile = data.readBoolean();
+        boolean tile = readFlag(data);
         int length = data.readInt();
         if (length < 0 || length > data.available()) throw new IOException("恢复NBT长度非法");
         NBTTagCompound tag = null;
@@ -553,8 +713,14 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
             data.readFully(nbt);
             tag = NbtSnapshot.decode(nbt);
         }
-        if (data.available() != 0) throw new IOException("恢复清单有尾随字段");
-        return new Work(phase, x, y, z, identity, metadata, tag, tile);
+        RestoreTarget target = null;
+        if (readFlag(data)) {
+            String semanticIdentity = data.readUTF();
+            boolean tileEntity = readFlag(data);
+            target = new RestoreTarget(semanticIdentity, ValueCodec.read(data), tileEntity);
+        }
+        if (data.available() != 0 || (phase == 0 || phase == 1) && target == null) throw new IOException("恢复清单缺正式目标或有尾随字段");
+        return new Work(phase, x, y, z, identity, metadata, tag, tile, target);
     }
 
     private CreativeRestoreJob.Operation rejected(int phase, String message) {
@@ -597,7 +763,7 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
                 check();
                 Work item = work.get(cursor);
                 if (item.phase == 0 && item.applied) {
-                    if (item.tile) append(1, item.encode());
+                    if (item.tile) appendTile(item);
                     byte[] location = new Work(4, item.x, item.y, item.z, item.identity, item.metadata, null, item.tile)
                         .encode();
                     append(4, location);
@@ -690,7 +856,8 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
                 workCharge = charged;
             } else {
                 ConstructionSliceSpool spool = spools[phase];
-                int length = spool == null ? -1 : spool.nextLength();
+                if (available - occupied < 512) { minimum = 512; break; }
+                int length = spool == null ? -1 : nextWorkLength(phase, spool);
                 if (length < 0) {
                     if (!operations.isEmpty()) break;
                     if (outstanding != 0) return empty(512, false, true);
@@ -698,22 +865,24 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
                     stage++;
                     continue;
                 }
-                if (charge(length) > limit) {
-                    if (available - occupied < 512) {
-                        minimum = 512;
-                        break;
-                    }
-                    spool.read();
+                long required = phase == 1 ? restoreCharge(length, tileRetained, tileTemporary) : charge(length);
+                if (required > limit) {
+                    long skipBytes = Math.addExact(512L, phase == 1 ? Integer.BYTES + Math.min(TILE_FRAGMENT_BYTES, tileRemaining) : length);
+                    if (skipBytes > limit) throw new IOException("恢复清单最小读取片超过快照额度");
+                    if (skipBytes > available - occupied) { minimum = skipBytes; break; }
+                    if (phase == 1) {
+                        if (!skipTile(spool, deadline)) break;
+                    } else spool.read();
                     operations.add(rejected(phase, "后续动作超过当前快照额度 phase=" + phase));
                     occupied += 512;
                     continue;
                 }
-                if (charge(length) > available - occupied) {
-                    minimum = charge(length);
+                if (required > available - occupied) {
+                    minimum = required;
                     break;
                 }
-                work = decode(phase, spool.read());
-                workCharge = charge(length);
+                work = phase == 1 ? readTile(spool) : decode(phase, spool.read());
+                workCharge = required;
             }
             // 同批跨单元时由 Operation.prepare 按截止时间先刷新旧单元；不缓存未计费的下一单元动作。
             operations.add(work.operation());
@@ -766,6 +935,8 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
                     break;
                 }
                 payload = work.encode();
+                long required = restoreCharge(payload.length, work.targetRetained, work.targetTemporary);
+                if (required > available - preparedBytes) throw new NeedsBytes(required);
             } catch (NeedsBytes needed) {
                 clearReading();
                 unit.restartRead();
@@ -789,7 +960,7 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
                 check();
                 throw new IOException("来源格位准备失败 @ " + point[0] + "," + point[1] + "," + point[2], error);
             }
-            long charged = charge(payload.length);
+            long charged = restoreCharge(payload.length, work.targetRetained, work.targetTemporary);
             if (charged > available - preparedBytes)
                 throw new IOException("恢复编码结果超过解码前预留，需要=" + charged + " 剩余=" + (available - preparedBytes));
             prepared.add(work);
@@ -828,6 +999,7 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
         clearProjection();
         prepared.clear();
         preparedBytes = 0;
+        clearTileCost();
         IOException failure = null;
         if (unit != null) try {
             unit.close();

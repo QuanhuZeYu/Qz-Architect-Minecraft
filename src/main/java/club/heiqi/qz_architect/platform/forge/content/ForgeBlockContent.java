@@ -29,6 +29,41 @@ import club.heiqi.qz_architect.core.space.SpatialTransform;
 /** 宿主输入、编码与可用性。蓝图解释由 ContentSemantics 唯一负责。 */
 public final class ForgeBlockContent {
 
+    /** 已由共同解释完成变换的正式目标；不从恢复NBT反推，也不冒充完整Interpretation。 */
+    public static final class RestoreTarget {
+        public final String semanticIdentity;
+        public final SemanticValue state;
+        public final boolean tileEntity;
+
+        public RestoreTarget(String semanticIdentity, SemanticValue state, boolean tileEntity) {
+            this.semanticIdentity = java.util.Objects.requireNonNull(semanticIdentity);
+            this.state = java.util.Objects.requireNonNull(state);
+            this.tileEntity = tileEntity;
+        }
+    }
+
+    /** 一次宿主调用的旧新主体；replacement在before时尚未挂载，after时必须是当前世界主体。 */
+    public static final class RestoreContext {
+        public final ForgeBlockContent content;
+        public final RestoreTarget target;
+        public final int phase, x, y, z, targetMetadata, previousMetadata;
+        public final net.minecraft.world.WorldServer world;
+        public final Block targetBlock, previousBlock;
+        public final TileEntity previous, replacement;
+
+        public RestoreContext(ForgeBlockContent content, RestoreTarget target, int phase,
+            net.minecraft.world.WorldServer world, int x, int y, int z, Block targetBlock, int targetMetadata,
+            Block previousBlock, int previousMetadata, TileEntity previous, TileEntity replacement) {
+            this.content = java.util.Objects.requireNonNull(content);
+            this.target = java.util.Objects.requireNonNull(target);
+            this.phase = phase; this.world = java.util.Objects.requireNonNull(world);
+            this.x = x; this.y = y; this.z = z;
+            this.targetBlock = java.util.Objects.requireNonNull(targetBlock); this.targetMetadata = targetMetadata;
+            this.previousBlock = java.util.Objects.requireNonNull(previousBlock); this.previousMetadata = previousMetadata;
+            this.previous = previous; this.replacement = replacement;
+        }
+    }
+
     public interface Adapter {
 
         /** 仅按传入的固定语义组合不可变宿主能力；null表示该组合缺少能力，不读取实时注册表或修改世界。 */
@@ -55,6 +90,14 @@ public final class ForgeBlockContent {
         default Object prepareConfiguration(TileEntity tile, SemanticValue state, int metadata) throws IOException { return null; }
         /** 原生读取成功且世界引用恢复后刷新本主体派生状态；异常直接传播，不能声明配置已完成。 */
         default void afterConfiguration(TileEntity tile, SemanticValue state, int metadata, Object token) throws IOException {}
+        /** 旧主体所有者的只读离开门禁；目标变成原版或空气时也不能绕过。 */
+        default void checkRemoval(RestoreContext context) throws IOException {}
+        /** 只读准入本次新主体；token仅在同次prepare到apply间存活，不得持有需异步释放的资源。 */
+        default Object beforeRestore(RestoreContext context) throws IOException { return null; }
+        /** 新主体已挂载后的原生刷新；异常表示写后结果未知，不能补调用或转成前置缺口。 */
+        default void afterRestore(RestoreContext context, Object token) throws IOException {}
+        /** 新增token及现场检查临时资料的纯上界；原生TE本来的构造工作区仍沿恢复计费。 */
+        default long maximumRestoreWorkspaceBytes() { return 0; }
         default void clearProjected(NBTTagCompound tag, Interpretation value) {}
         default void writeTag(ForgeBlockContent content, Interpretation value, NBTTagCompound tag, SpatialTransform transform, long x, long y, long z) throws IOException {}
         default boolean customInstallation() { return false; }
@@ -85,6 +128,7 @@ public final class ForgeBlockContent {
     private final ContentRegistry<club.heiqi.qz_architect.platform.forge.construction.ForgeEntityHosts.Adapter> entityHosts = club.heiqi.qz_architect.platform.forge.construction.ForgeEntityHosts.snapshot();
     private final long entityRevision = club.heiqi.qz_architect.platform.forge.construction.ForgeEntityHosts.revision();
     private final ContentRegistry<String> hostIdentities;
+    private final long restoreWorkspaceBytes;
 
     private ForgeBlockContent(ContentRegistry<Adapter> registry, ContentSemantics semantics) {
         this.registry = registry;
@@ -103,6 +147,14 @@ public final class ForgeBlockContent {
         }
         this.adapters = java.util.Collections.unmodifiableMap(values);
         this.hostIdentities = HOST_IDENTITIES.snapshot();
+        long maximum = 0;
+        for (Adapter adapter : values.values()) {
+            long bytes = adapter.maximumRestoreWorkspaceBytes();
+            if (bytes < 0) throw new IllegalArgumentException("恢复生命周期工作区声明不能为负");
+            maximum = Math.max(maximum, bytes);
+        }
+        // 旧离开门禁返回void且不保留临时资料，随后目标before/after独占同一工作区；计峰值而非累加两次。
+        restoreWorkspaceBytes = maximum;
     }
 
     public static synchronized void register(String identity, String provider, String replaces, Adapter adapter) {
@@ -128,6 +180,27 @@ public final class ForgeBlockContent {
     }
 
     public Adapter adapter(String identity) { return adapters.get(identity); }
+    public long maximumRestoreWorkspaceBytes() { return restoreWorkspaceBytes; }
+
+    public void checkRemoval(RestoreContext context) throws IOException {
+        if (context.content != this) throw new HostEncodingGap("恢复现场与固定宿主快照不符");
+        String physical = (String) Block.blockRegistry.getNameForObject(context.previousBlock);
+        if (physical == null) throw new HostEncodingGap("恢复旧主体缺少注册身份");
+        Adapter previous = adapters.get(semanticIdentity(physical));
+        if (previous != null) previous.checkRemoval(context);
+    }
+
+    public Object beforeRestore(RestoreContext context) throws IOException {
+        if (context.content != this) throw new HostEncodingGap("恢复目标与固定宿主快照不符");
+        Adapter target = adapters.get(context.target.semanticIdentity);
+        return target == null ? null : target.beforeRestore(context);
+    }
+
+    public void afterRestore(RestoreContext context, Object token) throws IOException {
+        if (context.content != this) throw new HostEncodingGap("恢复写后与固定宿主快照不符");
+        Adapter target = adapters.get(context.target.semanticIdentity);
+        if (target != null) target.afterRestore(context, token);
+    }
     public club.heiqi.qz_architect.platform.forge.construction.ForgeEntityHosts.Adapter entityAdapter(String identity) { return entityHosts.find(identity); }
     public java.util.List<ConstructionData.Material> materials(Interpretation content) throws IOException {
         club.heiqi.qz_architect.platform.forge.construction.ForgeEntityHosts.Adapter entity = entityHosts.find(content.identity);
