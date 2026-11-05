@@ -25,6 +25,12 @@ public final class VanillaPlaceableEntities implements ContentSemantics.Capabili
         for (String identity : IDENTITIES) ContentSemantics.register(identity, "qz:vanilla_entity", null, capability);
     }
 
+    @Override public long interpretationWorkspaceBytes(ContentSemantics context, ContentRecord record) {
+        // 正式画/展示框仅做本地字段浅拷贝及固定三轴姿态变换；资料与展示物由Core的8P包络覆盖。
+        // 此调用链不分派其他语义能力，历史输入mapper仍自行保留全局声明。
+        return maximumInterpretationBytes();
+    }
+
     @Override public ConstructionData.Interpretation interpret(ContentRecord record) throws IOException {
         SemanticValue state = SemanticFields.get(record.value, "data");
         if (state == null) state = record.value;
