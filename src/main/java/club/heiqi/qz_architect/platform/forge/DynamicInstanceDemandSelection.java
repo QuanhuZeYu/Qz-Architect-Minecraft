@@ -10,10 +10,14 @@ import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.world.IWorldAccess;
 import net.minecraft.world.WorldServer;
 
+import club.heiqi.qz_architect.core.construction.ConstructionCapability;
 import club.heiqi.qz_architect.core.construction.ConstructionConfig.Tracking;
 import club.heiqi.qz_architect.core.construction.ConstructionData;
 import club.heiqi.qz_architect.core.construction.ConstructionStatus;
+import club.heiqi.qz_architect.core.content.ContentRecord;
 import club.heiqi.qz_architect.core.content.ContentRegistry;
+import club.heiqi.qz_architect.core.content.SemanticFields;
+import club.heiqi.qz_architect.core.content.SemanticValue;
 import club.heiqi.qz_architect.core.instance.InstanceFacts;
 import club.heiqi.qz_architect.core.material.MaterialDemand;
 import club.heiqi.qz_architect.core.material.MaterialDemandResolver;
@@ -66,7 +70,7 @@ public final class DynamicInstanceDemandSelection extends InstanceDemandSelectio
     private static final class Pending {
         final ConstructionData.Target target;
         final Resolution full;
-        final long bytes;
+        long bytes;
         Resolution result;
         Pending(ConstructionData.Target target, Resolution full, long bytes) {
             this.target = target;
@@ -125,6 +129,8 @@ public final class DynamicInstanceDemandSelection extends InstanceDemandSelectio
         if (club.heiqi.qz_architect.core.content.ContentRecord.ENTITY.equals(target.ref.partition)
             || club.heiqi.qz_architect.core.construction.InventoryConstruction.CONTRACT.equals(target.content.contract)
             || club.heiqi.qz_architect.core.construction.InventoryConstruction.inline(target) != null) inventories = true;
+        if (club.heiqi.qz_architect.core.construction.InventoryConstruction.CONTRACT.equals(target.content.contract)
+            && emptyContents(target.content, full)) return Resolution.empty();
         long held = targetBytes(target);
         for (MaterialDemand.Row row : full.rows) held = Math.addExact(held, row.memoryBytes());
         if (held > MAX_BYTES) { unsupported++; return full.uncertain(); }
@@ -209,6 +215,15 @@ public final class DynamicInstanceDemandSelection extends InstanceDemandSelectio
             boolean wakeWorker;
             synchronized (pending) {
                 if (closed) break;
+                // full和目标仍由Pending持有；另计新结果行及其完整data，不能用原整机行额度替代差量行。
+                long retained = resultBytes(value.result);
+                if (retained > MAX_BYTES - bytes) {
+                    if (value.result.resolved) unsupported++;
+                    value.result = value.full.uncertain();
+                } else {
+                    bytes = Math.addExact(bytes, retained);
+                    value.bytes = Math.addExact(value.bytes, retained);
+                }
                 wakeWorker = ready.isEmpty();
                 ready.addLast(value);
                 blocked = false;
@@ -224,6 +239,22 @@ public final class DynamicInstanceDemandSelection extends InstanceDemandSelectio
         }
     }
 
+    private static long resultBytes(Resolution result) {
+        long held = 128L + 8L * (result.rows.size() + (long) result.additional.size());
+        // additional沿用同一批Row仍保守计费，避免第三方Resolution在附加列表保留独立data。
+        for (MaterialDemand.Row row : result.rows) {
+            long next = row.memoryBytes();
+            if (next > MAX_BYTES - held) return MAX_BYTES + 1;
+            held = Math.addExact(held, next);
+        }
+        for (MaterialDemand.Row row : result.additional) {
+            long next = row.memoryBytes();
+            if (next > MAX_BYTES - held) return MAX_BYTES + 1;
+            held = Math.addExact(held, next);
+        }
+        return held;
+    }
+
     private Resolution inspect(ConstructionData.Target target, Resolution full, ConstructionData.Actual actual) throws IOException {
         if (club.heiqi.qz_architect.core.construction.InventoryConstruction.CONTRACT.equals(target.content.contract))
             return inspectContents(target, full, actual);
@@ -235,15 +266,23 @@ public final class DynamicInstanceDemandSelection extends InstanceDemandSelectio
         }
         ConstructionData.Capability capability = capabilities.find(target.interpretation == null
             ? target.content.contract : target.interpretation.identity);
-        ConstructionData.Result result = capability == null
+        // 与动态施工共用一次实际规划；单个result.material不能代表差量、多材料或零材料配置。
+        ConstructionCapability.Plan plan = capability instanceof ConstructionCapability
+            ? ((ConstructionCapability) capability).plan(target.content, actual, ConstructionStatus.Mode.SURVIVAL, false) : null;
+        ConstructionData.Result result = plan != null ? plan.result : capability == null
             ? ConstructionData.Result.of(ConstructionData.Status.UNSUPPORTED, "内容尚无现场检查能力")
             : capability.compare(target.content, actual, ConstructionStatus.Mode.SURVIVAL);
         if (result.status == ConstructionData.Status.CONFLICT) conflicts++;
         if (result.status == ConstructionData.Status.UNSUPPORTED) return full.uncertain();
-        Resolution remaining = InventoryDemand.remaining(full, result.status == ConstructionData.Status.SATISFIED, true);
+        Resolution remaining = plan == null
+            ? InventoryDemand.remaining(full, result.status == ConstructionData.Status.SATISFIED, true)
+            : plan.action != null ? new Resolution(InventoryDemand.rows(plan.action.materials), full.resolved)
+            : result.status == ConstructionData.Status.SATISFIED ? Resolution.empty()
+            : InventoryDemand.remaining(full, false, true);
+        if (result.status == ConstructionData.Status.CONFLICT) remaining = remaining.uncertain();
         club.heiqi.qz_architect.core.content.ContentRecord inventory = club.heiqi.qz_architect.core.construction.InventoryConstruction.inline(target);
         Resolution contents = new Resolution(full.additional, full.resolved);
-        if (inventory != null) {
+        if (inventory != null && !emptyContents(inventory, contents)) {
             ConstructionData.Target contentTarget = club.heiqi.qz_architect.core.construction.InventoryConstruction.target(target, inventory);
             MaterialDemandProbe.Scan tracing = timing();
             if (tracing != null) tracing.observed();
@@ -256,7 +295,18 @@ public final class DynamicInstanceDemandSelection extends InstanceDemandSelectio
         return new Resolution(rows, remaining.resolved && contents.resolved, contents.rows);
     }
 
+    /** 空请求只声明材料为零，不代替施工的owner裁决，也不要求删除任何未请求槽位。 */
+    private static boolean emptyContents(ContentRecord record, Resolution full) {
+        if (!full.resolved || !full.rows.isEmpty()) return false;
+        SemanticValue requested = club.heiqi.qz_architect.platform.forge.construction.ForgeInventoryConstruction.requested(record);
+        if (requested == null) return false;
+        int slots = SemanticFields.integer(requested, "slots", -1);
+        SemanticValue items = SemanticFields.get(requested, "items");
+        return slots >= 0 && slots <= 4096 && items != null && items.type == SemanticValue.Type.LIST && items.list().isEmpty();
+    }
+
     private Resolution inspectContents(ConstructionData.Target target, Resolution full, ConstructionData.Actual actual) throws IOException {
+        if (emptyContents(target.content, full)) return Resolution.empty();
         // 按需求等价事实归一并沿稳定坐标顺序生成指纹；不同异物的相同冲突无需重复发布。
         club.heiqi.qz_architect.storage.binary.ValueCodec.writeText(inventoryFacts, target.ref.partition);
         inventoryFacts.writeLong(target.ref.id);
