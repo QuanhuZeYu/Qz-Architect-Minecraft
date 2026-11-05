@@ -163,7 +163,8 @@ public final class ForgeInventoryConstruction implements ConstructionCapability 
     private static Access access(TileEntity tile, Target target, ForgeBlockContent content) {
         ConstructionData.Interpretation owner = target.interpretation;
         ForgeBlockContent.Adapter adapter = owner == null ? null : content.adapter(owner.identity);
-        Access access = adapter == null ? null : adapter.inventory(tile, owner);
+        // 实际槽工厂只接收既存载体；空现场沿默认size=-1及后续owner门禁返回正常冲突或能力缺口。
+        Access access = tile == null || adapter == null ? null : adapter.inventory(tile, owner);
         return access == null ? new DefaultAccess(tile) : access;
     }
 
