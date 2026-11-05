@@ -37,28 +37,29 @@ import club.heiqi.qz_architect.platform.forge.content.ForgeVehicleInput;
 public final class ForgeVehicleConstruction {
     private ForgeVehicleConstruction() {}
 
-    static boolean accepts(Target target) { return target.interpretation != null
-        && ForgeVehicleHosts.accepts(target); }
-    private static Class<?> implementation(String identity) throws IOException { return ForgeVehicleHosts.implementation(identity); }
-    static Entity create(WorldServer world, Target target) throws IOException {
-        implementation(target.interpretation.identity);
-        if (ForgeVehicleHosts.adapter(target.interpretation.identity).customCreation()) return ForgeVehicleHosts.adapter(target.interpretation.identity).create(world, target);
+    static boolean accepts(Target target, ForgeVehicleHosts.Snapshot hosts) { return hosts.accepts(target); }
+    private static Class<?> implementation(String identity, ForgeVehicleHosts.Snapshot hosts) throws IOException { return hosts.implementation(identity); }
+    static Entity create(WorldServer world, Target target, ForgeVehicleHosts.Snapshot hosts) throws IOException {
+        implementation(target.interpretation.identity, hosts);
+        String problem = hosts.adapter(target.interpretation.identity).problem(target.interpretation.identity);
+        if (!problem.isEmpty()) throw new ForgeBlockContent.HostEncodingGap(problem);
+        if (hosts.adapter(target.interpretation.identity).customCreation()) return hosts.adapter(target.interpretation.identity).create(world, target);
         Interpretation value = target.interpretation;
         if (value == null || !value.semanticComplete) throw new ForgeBlockContent.HostEncodingGap(value == null ? "车辆缺少正式解释" : value.problem);
-        ForgeVehicleInput.materials(value);
+        ForgeVehicleInput.materials(value, hosts.adapter(value.identity));
         float yaw;
         try { yaw = VanillaVehicles.heading(SemanticFields.get(value.state, "pose")); }
         catch (IOException unsupported) { throw new ForgeBlockContent.HostEncodingGap(unsupported.getMessage()); }
         double[] point = EntityPose.position(SemanticFields.get(value.state, "pose"));
         if (point[0] < -30000000 || point[0] >= 30000000 || point[2] < -30000000 || point[2] >= 30000000
             || point[1] < 0 || point[1] >= world.getHeight()) throw new ForgeBlockContent.HostEncodingGap("车辆目标超出宿主坐标范围");
-        Entity entity = ForgeVehicleHosts.adapter(value.identity).create(world, value.identity);
+        Entity entity = hosts.adapter(value.identity).create(world, value.identity);
         // 带位置构造器会给Boat额外增加yOffset；正式pose已经是实际位置，不能重复平移。
         entity.setPosition(point[0], point[1], point[2]);
         entity.rotationYaw = entity.prevRotationYaw = yaw; entity.rotationPitch = entity.prevRotationPitch = 0;
         String name = SemanticFields.text(value.state, "name");
         if (entity instanceof EntityMinecart && name != null && !name.isEmpty()) ((EntityMinecart) entity).setMinecartName(name);
-        if (!ForgeEntityConstruction.normalBehavior(entity)) throw new ForgeBlockContent.HostEncodingGap("新车辆含当前未解释的持久或扩展行为");
+        if (!ForgeEntityConstruction.normalBehavior(entity, false, hosts)) throw new ForgeBlockContent.HostEncodingGap("新车辆含当前未解释的持久或扩展行为");
         return entity;
     }
 
@@ -73,14 +74,14 @@ public final class ForgeVehicleConstruction {
         return area;
     }
 
-    static boolean prepare(WorldServer world, Target target, ForgeConstructionChunks chunks, long deadline) throws IOException {
-        return chunks.retainRegions(Collections.singletonList(region(create(world, target))), deadline);
+    static boolean prepare(WorldServer world, Target target, ForgeConstructionChunks chunks, long deadline, ForgeVehicleHosts.Snapshot hosts) throws IOException {
+        return chunks.retainRegions(Collections.singletonList(region(create(world, target, hosts))), deadline);
     }
 
-    private static boolean configuration(Entity actual, Interpretation wanted) throws IOException {
-        if (ForgeVehicleHosts.adapter(wanted.identity).customCreation()) return ForgeVehicleHosts.adapter(wanted.identity).configuration(actual);
-        if (actual.getClass() != implementation(wanted.identity) || actual.isDead || !ForgeEntityConstruction.normalBehavior(actual)
-            || !ForgeVehicleHosts.adapter(wanted.identity).defaults(actual)
+    private static boolean configuration(Entity actual, Interpretation wanted, ForgeVehicleHosts.Snapshot hosts) throws IOException {
+        if (hosts.adapter(wanted.identity).customCreation()) return hosts.adapter(wanted.identity).configuration(actual, hosts);
+        if (actual.getClass() != implementation(wanted.identity, hosts) || actual.isDead || !ForgeEntityConstruction.normalBehavior(actual, false, hosts)
+            || !hosts.adapter(wanted.identity).defaults(actual)
             || !Float.isFinite(actual.rotationYaw) || actual.rotationPitch % 360 != 0) return false;
         if (actual instanceof EntityMinecart) {
             EntityMinecart cart = (EntityMinecart) actual;
@@ -90,8 +91,8 @@ public final class ForgeVehicleConstruction {
         return true;
     }
 
-    private static boolean matches(Entity actual, Interpretation wanted) throws IOException {
-        if (!configuration(actual, wanted)) return false;
+    private static boolean matches(Entity actual, Interpretation wanted, ForgeVehicleHosts.Snapshot hosts) throws IOException {
+        if (!configuration(actual, wanted, hosts)) return false;
         double[] point = EntityPose.position(SemanticFields.get(wanted.state, "pose"));
         if (actual.posX != point[0] || actual.posY != point[1] || actual.posZ != point[2]) return false;
         float yaw = actual.rotationYaw % 360;
@@ -120,10 +121,10 @@ public final class ForgeVehicleConstruction {
         void clear() { ref = null; installation = null; entity = null; anchor = null; rail = null; }
         private boolean owns(Target target) { return entity != null && Objects.equals(ref, target.ref) && target.interpretation != null
             && Objects.equals(installation, target.interpretation.comparisonState()); }
-        private void accepted(WorldServer world, Target target, Entity candidate) throws IOException {
+        private void accepted(WorldServer world, Target target, Entity candidate, ForgeVehicleHosts.Snapshot hosts) throws IOException {
             clear();
             if (VanillaVehicles.slots(target.interpretation.identity) == 0 || !(candidate instanceof IInventory)
-                || candidate.getClass() != implementation(target.interpretation.identity)) return;
+                || candidate.getClass() != implementation(target.interpretation.identity, hosts)) return;
             int[] track = track(world, candidate);
             if (track == null) return;
             Block block = world.getBlock(track[0], track[1], track[2]);
@@ -132,9 +133,9 @@ public final class ForgeVehicleConstruction {
             ref = target.ref; installation = target.interpretation.comparisonState(); entity = candidate; anchor = track;
             rail = block; metadata = data; shape = geometry;
         }
-        private Entity docked(WorldServer world, Target target, ForgeConstructionChunks chunks) throws IOException {
+        private Entity docked(WorldServer world, Target target, ForgeConstructionChunks chunks, ForgeVehicleHosts.Snapshot hosts) throws IOException {
             if (!owns(target) || !ForgeEntityConstruction.usable(entity, chunks, () -> true)
-                || world.getEntityByID(entity.getEntityId()) != entity || !configuration(entity, target.interpretation)) return null;
+                || world.getEntityByID(entity.getEntityId()) != entity || !configuration(entity, target.interpretation, hosts)) return null;
             int[] current = track(world, entity);
             if (!java.util.Arrays.equals(anchor, current) || world.getBlock(anchor[0], anchor[1], anchor[2]) != rail
                 || world.getBlockMetadata(anchor[0], anchor[1], anchor[2]) != metadata
@@ -156,10 +157,10 @@ public final class ForgeVehicleConstruction {
         return new Actual(target, "qz:unknown_vehicle", SemanticValue.properties(), 0, false, false, Collections.emptyList(), false, problem);
     }
 
-    private static Observation find(WorldServer world, Target target, ForgeConstructionChunks chunks, boolean loadedOnly) throws IOException {
+    private static Observation find(WorldServer world, Target target, ForgeConstructionChunks chunks, boolean loadedOnly, ForgeVehicleHosts.Snapshot hosts) throws IOException {
         if (target.interpretation == null || !target.interpretation.semanticComplete)
             return new Observation(problem(target, target.interpretation == null ? "车辆缺少正式解释" : target.interpretation.problem), null);
-        Entity wanted = create(world, target);
+        Entity wanted = create(world, target, hosts);
         int[] area = region(wanted);
         for (int x = area[0]; x <= area[2]; x++) for (int z = area[1]; z <= area[3]; z++) {
             if (loadedOnly) { if (!world.getChunkProvider().chunkExists(x, z)) return null; }
@@ -177,17 +178,17 @@ public final class ForgeVehicleConstruction {
                 if (++visited > 1024) return new Observation(problem(target, "车辆现场局部实体访问超过内部额度"), null);
                 Entity entity = (Entity) value;
                 if (entity.isDead || !entity.boundingBox.intersectsWith(box)) continue;
-                if (ForgeVehicleHosts.adapter(target.interpretation.identity).ignoreOccupant(entity, world)) continue;
+                if (hosts.adapter(target.interpretation.identity).ignoreOccupant(entity, world, hosts)) continue;
                 if (++occupants > 1) return new Observation(new Actual(target, "qz:vehicle_conflict", SemanticValue.properties(),
                     0, false, true, Collections.emptyList(), false), null);
-                boolean match = matches(entity, target.interpretation);
+                boolean match = matches(entity, target.interpretation, hosts);
                 if (match) matching = entity;
                 observed.add(SemanticValue.properties(SemanticValue.property("uuid", SemanticValue.text(entity.getUniqueID().toString())),
                     SemanticValue.property("match", SemanticValue.bool(match))));
             }
         }
         // 与原版物品放置一致保留Boat的收缩碰撞空间；水方块无碰撞盒，地表同样允许放置。
-        AxisAlignedBB collisionBox = (wanted instanceof EntityBoat || ForgeVehicleHosts.adapter(target.interpretation.identity).boat()) ? box.contract(.1, .1, .1) : box;
+        AxisAlignedBB collisionBox = (wanted instanceof EntityBoat || hosts.adapter(target.interpretation.identity).boat()) ? box.contract(.1, .1, .1) : box;
         List<AxisAlignedBB> collisions = new ArrayList<>();
         boolean collision = false, supported = false;
         for (int x = MathHelper.floor_double(box.minX); x <= MathHelper.floor_double(box.maxX); x++)
@@ -198,7 +199,7 @@ public final class ForgeVehicleConstruction {
                     block.addCollisionBoxesToList(world, x, y, z, collisionBox, collisions, wanted);
                     if (!collisions.isEmpty()) collision = true;
                     collisions.clear();
-                    if ((wanted instanceof EntityBoat || ForgeVehicleHosts.adapter(target.interpretation.identity).boat()) && y <= MathHelper.floor_double(box.minY))
+                    if ((wanted instanceof EntityBoat || hosts.adapter(target.interpretation.identity).boat()) && y <= MathHelper.floor_double(box.minY))
                         supported |= block.getMaterial() == Material.water || block.getMaterial().isSolid();
                     supports.add(SemanticValue.text(x + "," + y + "," + z + ":" + Block.blockRegistry.getNameForObject(block) + ":" + world.getBlockMetadata(x, y, z)));
                 }
@@ -219,16 +220,20 @@ public final class ForgeVehicleConstruction {
     }
 
     public static Actual observe(WorldServer world, Target target, ForgeConstructionChunks chunks, boolean loadedOnly) throws IOException {
-        return observe(world, target, chunks, loadedOnly, null);
+        return observe(world, target, chunks, loadedOnly, ForgeVehicleHosts.snapshot());
     }
 
-    static Actual observe(WorldServer world, Target target, ForgeConstructionChunks chunks, boolean loadedOnly, Binding binding) throws IOException {
+    public static Actual observe(WorldServer world, Target target, ForgeConstructionChunks chunks, boolean loadedOnly, ForgeVehicleHosts.Snapshot hosts) throws IOException {
+        return observe(world, target, chunks, loadedOnly, null, hosts);
+    }
+
+    static Actual observe(WorldServer world, Target target, ForgeConstructionChunks chunks, boolean loadedOnly, Binding binding, ForgeVehicleHosts.Snapshot hosts) throws IOException {
         Observation found;
         if (binding != null && binding.owns(target) && InventoryConstruction.CONTRACT.equals(target.content.contract)) {
-            Entity candidate = binding.docked(world, target, chunks);
+            Entity candidate = binding.docked(world, target, chunks, hosts);
             found = new Observation(new Actual(target, candidate == null ? "minecraft:air" : target.interpretation.identity,
                 SemanticValue.properties(), 0, false, true, Collections.emptyList(), false), candidate);
-        } else found = find(world, target, chunks, loadedOnly);
+        } else found = find(world, target, chunks, loadedOnly, hosts);
         if (found == null) return null;
         if (!InventoryConstruction.CONTRACT.equals(target.content.contract)) return found.actual;
         if (!(found.entity instanceof IInventory)) return found.actual.problem.isEmpty()
@@ -241,43 +246,35 @@ public final class ForgeVehicleConstruction {
 
     private static Outcome unknown(String problem) { return new Outcome(Disposition.UNKNOWN, false, Collections.emptyList(), Collections.emptyList(), problem); }
 
-    static Outcome execute(WorldServer world, Action action, ForgeConstructionChunks chunks, BooleanSupplier live) throws IOException {
-        return execute(world, action, chunks, live, null);
-    }
-
-    static Outcome execute(WorldServer world, Action action, ForgeConstructionChunks chunks, BooleanSupplier live, Binding binding) throws IOException {
-        return execute(world, action, chunks, live, binding, null);
-    }
-
     static Outcome execute(WorldServer world, Action action, ForgeConstructionChunks chunks, BooleanSupplier live, Binding binding,
-        com.mojang.authlib.GameProfile player) throws IOException {
+        com.mojang.authlib.GameProfile player, ForgeVehicleHosts.Snapshot hosts) throws IOException {
         if (InventoryConstruction.CONTRACT.equals(action.target.content.contract)) {
             Observation found;
             if (binding != null && binding.owns(action.target)) {
-                Entity candidate = binding.docked(world, action.target, chunks);
+                Entity candidate = binding.docked(world, action.target, chunks, hosts);
                 found = new Observation(problem(action.target, "载体受理归属已变化"), candidate);
-            } else found = find(world, action.target, chunks, false);
+            } else found = find(world, action.target, chunks, false, hosts);
             if (found == null || !(found.entity instanceof IInventory))
                 return new Outcome(Disposition.UNCHANGED, false, Collections.emptyList(), Collections.emptyList(), "车辆库存载体已变化，保留内容");
             Entity entity = found.entity;
             return ForgeInventoryConstruction.executeInventory(action, (IInventory) entity,
-                () -> observe(world, action.target, chunks, false, binding),
+                () -> observe(world, action.target, chunks, false, binding, hosts),
                 () -> ForgeEntityConstruction.usable(entity, chunks, live) && !entity.isDead && world.getEntityByID(entity.getEntityId()) == entity);
         }
-        Actual before = observe(world, action.target, chunks, false);
+        Actual before = observe(world, action.target, chunks, false, null, hosts);
         if (!before.problem.isEmpty() || !before.replaceable || !before.solidSupport || !Objects.equals(before.state, action.expected.state))
             return new Outcome(Disposition.UNCHANGED, false, Collections.emptyList(), Collections.emptyList(), "车辆现场已变化，保留现场");
-        Outcome custom = ForgeVehicleHosts.adapter(action.identity).execute(world, action, chunks, live);
+        Outcome custom = hosts.adapter(action.identity).execute(world, action, chunks, live, hosts);
         if (custom != null) return custom;
-        Entity entity = create(world, action.target);
+        Entity entity = create(world, action.target, hosts);
         if (!ForgeEntityConstruction.usable(entity, chunks, live)) return unknown("车辆受理前宿主用途或区块占用已释放，保留预扣待核对");
-        ForgeVehicleHosts.adapter(action.identity).initializeOwner(entity, player);
+        hosts.adapter(action.identity).initializeOwner(entity, player);
         if (!ForgeEntityConstruction.usable(entity, chunks, live)) return unknown("矿车归属初始化期间用途或区块占用已释放，保留预扣待核对");
-        ForgeVehicleHosts.adapter(action.identity).activate(entity);
+        hosts.adapter(action.identity).activate(entity);
         boolean accepted = world.spawnEntityInWorld(entity);
         if (!ForgeEntityConstruction.usable(entity, chunks, live) || !accepted || entity.isDead || world.getEntityByID(entity.getEntityId()) != entity
-            || !ForgeVehicleHosts.adapter(action.identity).ownedBy(entity, player) || !matches(entity, action.target.interpretation)) return unknown("车辆受理后的身份、完整状态或宿主归属未确认，保留预扣待核对");
-        if (binding != null) binding.accepted(world, action.target, entity);
+            || !hosts.adapter(action.identity).ownedBy(entity, player) || !matches(entity, action.target.interpretation, hosts)) return unknown("车辆受理后的身份、完整状态或宿主归属未确认，保留预扣待核对");
+        if (binding != null) binding.accepted(world, action.target, entity, hosts);
         if (!ForgeEntityConstruction.usable(entity, chunks, live)) {
             if (binding != null) binding.clear();
             return unknown("车辆受理期间宿主归属已释放，保留预扣待核对");

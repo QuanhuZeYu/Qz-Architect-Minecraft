@@ -53,9 +53,35 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
     private final ForgeBlockContent content;
     private final ForgeSemanticRestore semantics;
     private static final int TILE_COST_BYTES = 20, TILE_FRAGMENT_BYTES = 4096;
-    // stage1只保留计费头标量；额度不足时不读取正文或解码语义树。
-    private int tilePayloadLength, tileRemaining;
-    private long tileRetained, tileTemporary;
+    // stage1条目共同持有处理意图与消费位置；跨片跳过只保留计费头标量。
+    private TileRead tileRead;
+
+    private static final class TileRead {
+
+        enum Intent { PENDING, READING, SKIPPING }
+
+        final int length;
+        final long retained, temporary;
+        int offset;
+        Intent intent = Intent.PENDING;
+
+        TileRead(int length, long retained, long temporary) {
+            this.length = length;
+            this.retained = retained;
+            this.temporary = temporary;
+        }
+
+        int remaining() {
+            return length - offset;
+        }
+
+        void start(Intent next) {
+            if (intent != Intent.PENDING && intent != next)
+                throw new IllegalStateException("最终TE条目不能更改已开始的处理意图");
+            intent = next;
+        }
+    }
+
     private ForgeConstructionAttachments attachments;
     private ForgeConstructionAttachments.Unit unit;
     private String attachmentDiagnostic = "";
@@ -75,7 +101,7 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
     private volatile Stage currentStage = Stage.PREPARING;
     private int stage, outstanding;
     private boolean blocksEnded;
-    private long entityOrdinal;
+    private long entityOrdinal, entityMinimum;
     private long[] deferred;
     private CellRead reading;
     private UnitProjection projection;
@@ -321,11 +347,12 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
         }
     }
 
-    private long sourceMinimum(RecordRef record, long recordBytes, long annex) throws IOException {
+    private long sourceMinimum(long recordBytes, long annex) {
         long source = Math.addExact(recordBytes, annex);
-        long interpreted = Math.addExact(semantics.interpretationBound(reader.recordContract(record)), Math.multiplyExact(8L, source));
+        // 这里只准入正文与来源NBT的解码包络；拿到实际记录后再由共同解释器报价并准入。
+        long projected = Math.multiplyExact(8L, source);
         long decoding = Math.addExact(4096L, Math.multiplyExact(2L, source));
-        return Math.addExact(decoding, Math.addExact(Math.multiplyExact(2L, interpreted), content.maximumRestoreWorkspaceBytes()));
+        return Math.addExact(decoding, Math.addExact(Math.multiplyExact(2L, projected), content.maximumRestoreWorkspaceBytes()));
     }
 
     /** 正文、附件、正式目标树和编码工作区均在解释前准入，缺额度只保留引用与元数据游标。 */
@@ -339,7 +366,7 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
         RecordRef input = reading.leafResolved ? reading.content.ref
             : projection != null && projection.completed(reading.ref) ? projection.at(reading.local) : reading.ref;
         long overhead = Math.addExact(4096, Math.multiplyExact(2, annex));
-        long minimum = sourceMinimum(input, reader.recordMemoryBytes(input), annex);
+        long minimum = sourceMinimum(reader.recordMemoryBytes(input), annex);
         if (minimum > workspaceLimit) throw new NeedsBytes(minimum);
         if (reading.content == null) reading.content = reader.recordForBudget(input);
         if (projection != null && projection.completed(reading.ref)) reading.leafResolved = true;
@@ -368,7 +395,7 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
             }
             RecordRef leaf = projection.at(reading.local);
             reading.content = null;
-            minimum = sourceMinimum(leaf, reader.recordMemoryBytes(leaf), annex);
+            minimum = sourceMinimum(reader.recordMemoryBytes(leaf), annex);
             if (minimum > workspaceLimit) throw new NeedsBytes(minimum);
             reading.content = reader.record(leaf);
             reading.leafResolved = true;
@@ -381,11 +408,12 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
         reading = null;
         int[] p = result.worldPosition;
         long[] local = result.local;
+        ContentRecord sourceContext = ForgeCreativeRestoreContent.sourceContext(result.content, result.parts);
+        // 输入mapper先扫描真实来源NBT，足额后才解码原生树及解释正式目标；缺额重新准入当前格。
+        long semanticMinimum = semantics.minimumBytes(result.content, sourceContext);
+        if (semanticMinimum > workspaceLimit) throw new NeedsBytes(semanticMinimum);
         ForgeCreativeRestoreContent.Cell cell = ForgeCreativeRestoreContent
             .cell(reader, local[0], local[1], local[2], result.content, result.parts);
-        // 输入mapper先扫描投影额度，足额后才解释/变换正式目标树；缺额重新准入当前格。
-        long semanticMinimum = semantics.minimumBytes(cell);
-        if (semanticMinimum > workspaceLimit) throw new NeedsBytes(semanticMinimum);
         // 正式内容及来源上下文随共同解释结果传递；宿主只验证最终安装身份。
         cell = semantics
             .transform(reader, local[0], local[1], local[2], result.content, cell, facts.transform, workspaceLimit);
@@ -616,63 +644,74 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
     }
 
     private void clearTileCost() {
-        tilePayloadLength = tileRemaining = 0;
-        tileRetained = tileTemporary = 0;
+        tileRead = null;
     }
 
     private int nextWorkLength(int phase, ConstructionSliceSpool spool) throws IOException {
         if (phase != 1) return spool.nextLength();
-        if (tilePayloadLength != 0) return tilePayloadLength;
+        if (tileRead != null) return tileRead.length;
         int length = spool.nextLength();
         if (length < 0) return -1;
         if (length != TILE_COST_BYTES) throw new IOException("最终TE计费头长度非法");
         DataInputStream cost = new DataInputStream(new ByteArrayInputStream(spool.read()));
         int encodedLength = cost.readInt();
         if (encodedLength >= 0 || encodedLength == Integer.MIN_VALUE) throw new IOException("最终TE清单缺少计费头标记");
-        tilePayloadLength = -encodedLength; tileRetained = cost.readLong(); tileTemporary = cost.readLong();
+        int payloadLength = -encodedLength;
+        long retained = cost.readLong(), temporary = cost.readLong();
         long maximumTree = Math.multiplyExact((long) ValueCodec.MAX_BYTES, 256L);
-        if (tilePayloadLength <= 0 || tilePayloadLength > ValueCodec.MAX_BYTES || tileRetained <= 0
-            || tileRetained > maximumTree || tileTemporary < 0 || tileTemporary > maximumTree)
+        if (payloadLength <= 0 || payloadLength > ValueCodec.MAX_BYTES || retained <= 0
+            || retained > maximumTree || temporary < 0 || temporary > maximumTree)
             throw new IOException("最终TE计费头数值非法");
-        tileRemaining = tilePayloadLength;
-        return tilePayloadLength;
+        tileRead = new TileRead(payloadLength, retained, temporary);
+        return payloadLength;
     }
 
     private byte[] readTileFragment(ConstructionSliceSpool spool) throws IOException {
-        int expected = Math.min(TILE_FRAGMENT_BYTES, tileRemaining);
+        int expected = Math.min(TILE_FRAGMENT_BYTES, tileRead.remaining());
         if (expected <= 0 || spool.nextLength() != Integer.BYTES + expected) throw new IOException("最终TE正文片长度或结尾非法");
         byte[] fragment = spool.read();
-        if (java.nio.ByteBuffer.wrap(fragment).getInt() != tilePayloadLength - tileRemaining)
+        if (java.nio.ByteBuffer.wrap(fragment).getInt() != tileRead.offset)
             throw new IOException("最终TE正文片重复、缺失或顺序错误");
-        tileRemaining -= expected;
+        tileRead.offset += expected;
         return fragment;
     }
 
     private boolean skipTile(ConstructionSliceSpool spool, long deadline) throws IOException {
+        tileRead.start(TileRead.Intent.SKIPPING);
         boolean attempted = false;
-        while (tileRemaining > 0 && (!attempted || System.nanoTime() < deadline)) {
+        while (tileRead.remaining() > 0 && (!attempted || System.nanoTime() < deadline)) {
             attempted = true;
-            readTileFragment(spool);
+            int expected = Math.min(TILE_FRAGMENT_BYTES, tileRead.remaining());
+            if (spool.nextLength() != Integer.BYTES + expected) throw new IOException("最终TE正文片长度或结尾非法");
+            // 跳过复用spool固定缓冲；合法降额至512时也不再申请整片正文。
+            if (spool.skipWithIntPrefix() != tileRead.offset)
+                throw new IOException("最终TE正文片重复、缺失或顺序错误");
+            tileRead.offset += expected;
         }
-        if (tileRemaining != 0) return false;
+        if (tileRead.remaining() != 0) return false;
         clearTileCost();
         return true;
     }
 
     private Work readTile(ConstructionSliceSpool spool) throws IOException {
-        byte[] payload = new byte[tilePayloadLength];
-        int offset = 0;
-        while (tileRemaining > 0) {
-            byte[] fragment = readTileFragment(spool);
-            int length = fragment.length - Integer.BYTES;
-            System.arraycopy(fragment, Integer.BYTES, payload, offset, length);
-            offset += length;
+        TileRead read = tileRead;
+        read.start(TileRead.Intent.READING);
+        if (read.offset != 0) throw new IllegalStateException("最终TE完整读取缺少正文前缀");
+        // 完整工作集已计入本次available；原子读完后随批次交接，空片不保留未计账payload。
+        try {
+            byte[] payload = new byte[read.length];
+            while (read.remaining() > 0) {
+                int offset = read.offset;
+                byte[] fragment = readTileFragment(spool);
+                System.arraycopy(fragment, Integer.BYTES, payload, offset, fragment.length - Integer.BYTES);
+            }
+            ValueCodec.MemorySize size = scanTarget(payload);
+            if (size.retainedBytes != read.retained || size.temporaryBytes != read.temporary)
+                throw new IOException("最终TE目标树占用与计费头不符");
+            return decode(1, payload);
+        } finally {
+            clearTileCost();
         }
-        ValueCodec.MemorySize size = scanTarget(payload);
-        if (size.retainedBytes != tileRetained || size.temporaryBytes != tileTemporary) throw new IOException("最终TE目标树占用与计费头不符");
-        Work work = decode(1, payload);
-        clearTileCost();
-        return work;
     }
 
     private static boolean readFlag(DataInputStream data) throws IOException {
@@ -825,12 +864,12 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
                     stage++;
                     continue;
                 }
-                long admission = Math.addExact(
-                    4096,
-                    Math.multiplyExact(2, reader.recordMemoryBytes(reader.entityReference(entityOrdinal))));
+                long bodyMinimum = sourceMinimum(reader.recordMemoryBytes(reader.entityReference(entityOrdinal)), 0);
+                long admission = Math.max(bodyMinimum, entityMinimum);
                 if (admission > limit) {
                     problem(new CreativeRestoreJob.CapabilityGap("单条实体工作集超过快照额度 ordinal=" + entityOrdinal));
                     entityOrdinal++;
+                    entityMinimum = 0;
                     continue;
                 }
                 if (admission > available - occupied) {
@@ -838,11 +877,30 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
                     break;
                 }
                 try {
-                    work = entity(reader.entity(entityOrdinal));
+                    ContentRecord record = reader.entity(entityOrdinal);
+                    // 正文/NBT包络与宿主工作区先准入；共同解释器对实际记录报价，足额后才创建正式目标。
+                    long declared = Math.addExact(content.semantics().interpretationBytes(record),
+                        ForgeCreativeRestoreContent.entitySourceBytes(record));
+                    long semanticMinimum = Math.addExact(bodyMinimum, Math.multiplyExact(2L, declared));
+                    if (semanticMinimum > Math.min(limit, available - occupied)) throw new NeedsBytes(semanticMinimum);
+                    work = entity(record);
                     payload = work.encode();
+                } catch (NeedsBytes needed) {
+                    // Next扩容会归还整份preparing额度；只保留同一ordinal及最低需求，不跨片持有解码树。
+                    if (needed.minimum > limit) {
+                        problem(new CreativeRestoreJob.CapabilityGap("单条实体解释工作集超过当前快照额度 ordinal=" + entityOrdinal
+                            + " 需要=" + needed.minimum));
+                        entityOrdinal++;
+                        entityMinimum = 0;
+                        continue;
+                    }
+                    entityMinimum = needed.minimum;
+                    minimum = needed.minimum;
+                    break;
                 } catch (CreativeRestoreJob.CapabilityGap gap) {
                     problem(gap);
                     entityOrdinal++;
+                    entityMinimum = 0;
                     continue;
                 } catch (IOException | RuntimeException error) {
                     check();
@@ -852,6 +910,7 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
                 if (charged > limit) throw new IOException("实体编码超出解码前声明的工作集 ordinal=" + entityOrdinal);
                 if (charged > available - occupied) throw new IOException("实体编码结果超过解码前预留");
                 entityOrdinal++;
+                entityMinimum = 0;
                 total = Math.incrementExact(total);
                 workCharge = charged;
             } else {
@@ -865,14 +924,14 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
                     stage++;
                     continue;
                 }
-                long required = phase == 1 ? restoreCharge(length, tileRetained, tileTemporary) : charge(length);
-                if (required > limit) {
-                    long skipBytes = Math.addExact(512L, phase == 1 ? Integer.BYTES + Math.min(TILE_FRAGMENT_BYTES, tileRemaining) : length);
-                    if (skipBytes > limit) throw new IOException("恢复清单最小读取片超过快照额度");
-                    if (skipBytes > available - occupied) { minimum = skipBytes; break; }
+                long required = phase == 1 ? restoreCharge(length, tileRead.retained, tileRead.temporary) : charge(length);
+                // 跳过一旦开始就持续排空；提额只影响下一条，不能把当前条目的suffix重新解释成完整正文。
+                if ((phase == 1 && tileRead.intent == TileRead.Intent.SKIPPING) || required > limit) {
+                    // 512已覆盖拒绝动作与条目标量；spool用固定缓存排空，正文无需额外申请。
+                    if (available - occupied < 512) { minimum = 512; break; }
                     if (phase == 1) {
                         if (!skipTile(spool, deadline)) break;
-                    } else spool.read();
+                    } else spool.skip();
                     operations.add(rejected(phase, "后续动作超过当前快照额度 phase=" + phase));
                     occupied += 512;
                     continue;
@@ -1000,6 +1059,7 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
         prepared.clear();
         preparedBytes = 0;
         clearTileCost();
+        entityMinimum = 0;
         IOException failure = null;
         if (unit != null) try {
             unit.close();

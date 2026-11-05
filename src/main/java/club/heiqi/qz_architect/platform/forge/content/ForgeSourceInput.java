@@ -8,6 +8,7 @@ import net.minecraft.nbt.NBTTagCompound;
 
 import club.heiqi.qz_architect.content.vanilla.VanillaSpatialContracts;
 import club.heiqi.qz_architect.core.content.ContentRecord;
+import club.heiqi.qz_architect.core.content.ContentRegistry;
 import club.heiqi.qz_architect.core.content.ContentSemantics;
 import club.heiqi.qz_architect.core.content.RecordRef;
 import club.heiqi.qz_architect.core.content.SemanticFields;
@@ -24,10 +25,21 @@ public final class ForgeSourceInput implements ContentSemantics.InputMapper {
         default boolean requiresSource() { return true; }
         SemanticValue decode(String identity, int metadata);
         default SemanticValue extras(String contract, SemanticValue state, NBTTagCompound data, boolean captured, long x, long y, long z) throws IOException { return state; }
+        /** 嵌套来源按本次输入的固定子表解码。 */
+        default SemanticValue extras(ForgeSourceInput input, String contract, SemanticValue state, NBTTagCompound data, boolean captured, long x, long y, long z) throws IOException { return extras(contract, state, data, captured, x, y, z); }
         /** 只解释已保存的命名观测；缺席时保持正式属性，不查询世界或猜测运行状态。 */
         default SemanticValue observations(String contract, SemanticValue state, SemanticValue facts) throws IOException { return state; }
     }
-    private static final club.heiqi.qz_architect.core.content.ContentRegistry<SourceAdapter> EXTENSIONS = new club.heiqi.qz_architect.core.content.ContentRegistry<>("source:block");
+    private static final ContentRegistry<SourceAdapter> EXTENSIONS = new ContentRegistry<>("source:block");
+    private static final ForgeSourceInput LIVE_INPUT = new ForgeSourceInput(EXTENSIONS);
+    /** 实例只消费所属子表；静态捕获入口单独使用实时表。 */
+    private final ContentRegistry<SourceAdapter> extensions;
+
+    public ForgeSourceInput() { this(EXTENSIONS); }
+    private ForgeSourceInput(ContentRegistry<SourceAdapter> extensions) { this.extensions = extensions; }
+    @Override public ForgeSourceInput snapshot() { return new ForgeSourceInput(extensions.snapshot()); }
+    @Override public long revision() { return extensions.revision(); }
+    public static long currentRevision() { return EXTENSIONS.revision(); }
     public static void register(String identity, String provider, String replaces, SourceAdapter adapter) { EXTENSIONS.register(identity, provider, replaces, adapter); }
     public static SourceAdapter extension(String identity) { return EXTENSIONS.find(identity); }
 
@@ -38,7 +50,7 @@ public final class ForgeSourceInput implements ContentSemantics.InputMapper {
         return ContentRecord.SOURCE.equals(record.ref.partition) && "forge:block_source".equals(record.contract)
             || ContentRecord.ENTRY.equals(record.ref.partition) && !SemanticFields.flag(record.value, COMPLETE)
                 && (club.heiqi.qz_architect.content.vanilla.VanillaSpatialContracts.kind(record.contract) != null
-                    || extension(record.contract) != null)
+                    || extensions.find(record.contract) != null)
             || ContentRecord.ENTRY.equals(record.ref.partition) && record.contract.equals("minecraft:beacon")
                 && (SemanticFields.get(record.value, "beacon_primary") == null
                     || SemanticFields.get(record.value, "beacon_secondary") == null);
@@ -48,9 +60,10 @@ public final class ForgeSourceInput implements ContentSemantics.InputMapper {
     public String sourceContract(ContentRecord record) {
         if (!ContentRecord.ENTRY.equals(record.ref.partition)) return null;
         String identity = record.contract;
+        SourceAdapter adapter = extensions.find(identity);
         return identity.equals("minecraft:flower_pot") || identity.equals("minecraft:skull")
             || identity.equals("minecraft:noteblock") || identity.equals("minecraft:beacon")
-            || extension(identity) != null && extension(identity).requiresSource() ? "forge:creative_block_source" : null;
+            || adapter != null && adapter.requiresSource() ? "forge:creative_block_source" : null;
     }
 
     @Override
@@ -74,8 +87,8 @@ public final class ForgeSourceInput implements ContentSemantics.InputMapper {
                 ? new ContentRecord(record.ref, record.contract, ForgeBeaconEffects.normalize(record.value)) : record;
             SemanticValue source = sourceContext == null ? null : source(sourceContext);
             NBTTagCompound data = sourceContext == null ? null : tag(source);
-            SemanticValue state = extras(record.contract, record.value, data, false, 0, 0, 0);
-            state = observations(record.contract, state, SemanticFields.get(source, "observations"));
+            SemanticValue state = extras(this, record.contract, record.value, data, false, 0, 0, 0);
+            state = observations(extensions, record.contract, state, SemanticFields.get(source, "observations"));
             if (sourceContract(record) != null && sourceContext == null) state = gap(state, "旧正式记录缺少完整来源配置");
             return new ContentRecord(
                 record.ref,
@@ -87,19 +100,19 @@ public final class ForgeSourceInput implements ContentSemantics.InputMapper {
         String identity = SemanticFields.text(source, "identity");
         int metadata = SemanticFields.integer(source, "metadata", -1);
         if (identity == null || metadata < 0) throw new IOException("来源缺少方块身份或状态：" + record.ref);
-        String contract = extension(identity) == null ? identity : extension(identity).contract(identity);
+        SourceAdapter adapter = extensions.find(identity);
         NBTTagCompound data = tag(source);
-        if (extension(identity) != null) contract = extension(identity).contract(source, metadata, data);
-        SemanticValue state = decode(contract, metadata);
-        state = extras(contract, state, data, false, 0, 0, 0);
+        String contract = adapter == null ? identity : adapter.contract(source, metadata, data);
+        SemanticValue state = decode(extensions, contract, metadata);
+        state = extras(this, contract, state, data, false, 0, 0, 0);
         if (ContentRecord.SOURCE.equals(record.ref.partition) && data != null && data.hasKey("id", 8)) {
             VanillaSpatialContracts.Kind kind = VanillaSpatialContracts.kind(contract);
             String type = data.getString("id");
             // 旧来源以自身实体类型声明配置载体，目标原版契约与姿态保持不变。
-            SourceAdapter adapter = extension(contract);
-            if (adapter != null) state = adapter.extras(contract, state, data, false, 0, 0, 0);
+            SourceAdapter typed = extensions.find(contract);
+            if (typed != null) state = typed.extras(this, contract, state, data, false, 0, 0, 0);
         }
-        state = observations(contract, state, SemanticFields.get(source, "observations"));
+        state = observations(extensions, contract, state, SemanticFields.get(source, "observations"));
         return new ContentRecord(
             new RecordRef(ContentRecord.ENTRY, record.ref.id),
             contract,
@@ -107,7 +120,16 @@ public final class ForgeSourceInput implements ContentSemantics.InputMapper {
     }
 
     public static SemanticValue observe(String contract, int metadata, NBTTagCompound data) throws IOException {
-        SemanticValue state = extras(contract, decode(contract, metadata), data, true, 0, 0, 0);
+        return observe(LIVE_INPUT, contract, metadata, data);
+    }
+
+    /** 固定用途观察现场时保留captured语义，避免complete正式记录绕过所属来源版本。 */
+    public SemanticValue observeContent(String contract, int metadata, NBTTagCompound data) throws IOException {
+        return observe(this, contract, metadata, data);
+    }
+
+    private static SemanticValue observe(ForgeSourceInput input, String contract, int metadata, NBTTagCompound data) throws IOException {
+        SemanticValue state = extras(input, contract, decode(input.extensions, contract, metadata), data, true, 0, 0, 0);
         return SemanticFields.with(state, COMPLETE, SemanticValue.bool(true));
     }
 
@@ -122,7 +144,7 @@ public final class ForgeSourceInput implements ContentSemantics.InputMapper {
             cell.x,
             cell.y,
             cell.z);
-        state = observations(contract, state, cell.observations);
+        state = observations(EXTENSIONS, contract, state, cell.observations);
         if (cell.nbt != null) {
             NBTTagCompound data = NbtSnapshot.decode(cell.nbt);
             if (data.hasKey("Items", 9) && cell.inventorySlots >= 0) {
@@ -148,14 +170,17 @@ public final class ForgeSourceInput implements ContentSemantics.InputMapper {
         return adapter == null ? cell.identity : adapter.contract(cell);
     }
 
-    private static SemanticValue observations(String contract, SemanticValue state, SemanticValue facts) throws IOException {
+    private static SemanticValue observations(ContentRegistry<SourceAdapter> extensions, String contract, SemanticValue state, SemanticValue facts) throws IOException {
         if (facts == null) return state;
-        SourceAdapter adapter = extension(contract);
+        SourceAdapter adapter = extensions.find(contract);
         return adapter == null ? state : adapter.observations(contract, state, facts);
     }
 
-    public static SemanticValue decode(String identity, int metadata) {
-        SourceAdapter adapter = extension(identity);
+    public static SemanticValue decode(String identity, int metadata) { return decode(EXTENSIONS, identity, metadata); }
+    public SemanticValue decodeContent(String identity, int metadata) { return decode(extensions, identity, metadata); }
+
+    private static SemanticValue decode(ContentRegistry<SourceAdapter> extensions, String identity, int metadata) {
+        SourceAdapter adapter = extensions.find(identity);
         SemanticValue state = adapter == null ? ForgeVanillaStateCodec.decodeSpatial(identity, metadata) : adapter.decode(identity, metadata);
         if (state == null) state = SemanticValue.properties(
             SemanticValue.property("source_variant", SemanticValue.intValue(metadata)),
@@ -165,6 +190,12 @@ public final class ForgeSourceInput implements ContentSemantics.InputMapper {
 
     public static SemanticValue extras(String contract, SemanticValue state, NBTTagCompound data, boolean captured,
         long x, long y, long z) throws IOException {
+        return extras(LIVE_INPUT, contract, state, data, captured, x, y, z);
+    }
+
+    private static SemanticValue extras(ForgeSourceInput input, String contract, SemanticValue state,
+        NBTTagCompound data, boolean captured, long x, long y, long z) throws IOException {
+        ContentRegistry<SourceAdapter> extensions = input.extensions;
         if (data != null) {
             state = putMissing(state, "block_entity", SemanticValue.bool(true));
             state = putMissing(state, "properties", ForgeSemanticNbt.project(data));
@@ -231,7 +262,7 @@ public final class ForgeSourceInput implements ContentSemantics.InputMapper {
                 Block moved = Block.getBlockById(data.getInteger("blockId"));
                 String identity = moved == null ? null : (String) Block.blockRegistry.getNameForObject(moved);
                 if (identity != null) {
-                    SemanticValue nested = decode(identity, data.getInteger("blockData"));
+                    SemanticValue nested = decode(extensions, identity, data.getInteger("blockData"));
                     state = SemanticFields.with(
                         state,
                         "moving_content",
@@ -244,7 +275,7 @@ public final class ForgeSourceInput implements ContentSemantics.InputMapper {
                         "moving_outer",
                         SemanticValue.properties(
                             SemanticValue.property("identity", SemanticValue.text(identity)),
-                            SemanticValue.property("state", decode(identity, outer))));
+                            SemanticValue.property("state", decode(extensions, identity, outer))));
                     state = SemanticFields.without(state, "semantic_gap");
                 } else state = gap(state, "移动方块缺少命名身份");
             } else state = gap(state, "旧移动方块数字身份缺少捕获时命名映射");
@@ -254,8 +285,8 @@ public final class ForgeSourceInput implements ContentSemantics.InputMapper {
                 "facing",
                 SemanticValue.text(new String[] { "down", "up", "north", "south", "west", "east" }[facing]));
         }
-        SourceAdapter extension = extension(contract);
-        if (extension != null) state = extension.extras(contract, state, data, captured, x, y, z);
+        SourceAdapter extension = extensions.find(contract);
+        if (extension != null) state = extension.extras(input, contract, state, data, captured, x, y, z);
         return club.heiqi.qz_architect.content.vanilla.VanillaChestNames.normalize(contract, state);
     }
 

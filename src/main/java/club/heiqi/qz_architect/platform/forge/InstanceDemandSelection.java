@@ -31,6 +31,8 @@ abstract class InstanceDemandSelection implements MaterialDemandResolver.Selecti
     final club.heiqi.qz_architect.platform.forge.instance.ForgeMaterialSupplies.Snapshot supplies;
     private final String key = UUID.randomUUID().toString(), basis;
     private final ConstructionPreparation preparation = new ConstructionPreparation();
+    private final club.heiqi.qz_architect.storage.construction.EntityTargetPreparation entityPreparation =
+        new club.heiqi.qz_architect.storage.construction.EntityTargetPreparation();
     protected boolean readingPreparation;
     protected long entityRecords;
 
@@ -101,11 +103,7 @@ abstract class InstanceDemandSelection implements MaterialDemandResolver.Selecti
     public final Resolution extra(ContentReader reader, club.heiqi.qz_architect.core.content.ContentRecord record,
         Resolution full) throws IOException {
         if (club.heiqi.qz_architect.core.content.ContentRecord.ENTITY.equals(record.ref.partition)) {
-            if (!accepts()) return null;
-            entityRecords = ((club.heiqi.qz_architect.storage.binary.BodyReader) reader).recordCount();
-            ConstructionData.Target target = club.heiqi.qz_architect.storage.construction.EntityTargetPreparation.prepare(
-                reader, record, content.semantics(), facts.transform);
-            return select(target, full);
+            return selectEntity(reader, record, full, full.memoryBytes());
         }
         if (!club.heiqi.qz_architect.content.vanilla.VanillaContracts.INVENTORY.equals(record.contract)) return extra(full);
         if (!accepts()) return null;
@@ -135,6 +133,36 @@ abstract class InstanceDemandSelection implements MaterialDemandResolver.Selecti
                 club.heiqi.qz_architect.core.content.SemanticValue.property("owner", club.heiqi.qz_architect.core.content.SemanticValue.text(identity)),
                 club.heiqi.qz_architect.core.content.SemanticValue.property("inventory", club.heiqi.qz_architect.core.content.SemanticFields.get(record.value, "data"))));
         return selectContents(club.heiqi.qz_architect.core.construction.InventoryConstruction.target(owner, inventory), full);
+    }
+
+    @Override
+    public final Resolution extra(ContentReader reader, Unit unit, Resolution full, long retainedBytes) throws IOException {
+        if (!club.heiqi.qz_architect.core.content.ContentRecord.ENTITY.equals(unit.content.ref.partition))
+            return extra(reader, unit.content, full);
+        long shared = 192L + 2L * (unit.content.contract.length() + unit.content.ref.partition.length())
+            + unit.content.value.memoryBytes();
+        return selectEntity(reader, unit.content, full, Math.max(0, retainedBytes - shared));
+    }
+
+    private Resolution selectEntity(ContentReader reader, club.heiqi.qz_architect.core.content.ContentRecord record,
+        Resolution full, long otherHeld) throws IOException {
+        if (!accepts()) return null;
+        entityRecords = ((club.heiqi.qz_architect.storage.binary.BodyReader) reader).recordCount();
+        // SOURCE目标和full仍由外层持有；实例解释用于现场观察，正文按同一身份共享一次。
+        long available = Math.max(0, MAX_BYTES - otherHeld);
+        ConstructionData.Prepared prepared = entityPreparation.prepare(reader, record, available,
+            ConstructionPreparation.TARGET_BYTES, content.semantics(), facts.transform, System.nanoTime() + 2_000_000L);
+        readingPreparation = prepared.targets.isEmpty();
+        if (prepared.minimum > available) {
+            entityPreparation.clear();
+            readingPreparation = false;
+            unsupported++;
+            return full.uncertain();
+        }
+        if (readingPreparation) return null;
+        Resolution selected = select(prepared.targets.get(0), full);
+        if (selected != null) entityPreparation.clear();
+        return selected;
     }
 
     protected abstract Resolution selectContents(ConstructionData.Target target, Resolution full) throws IOException;
@@ -175,5 +203,6 @@ abstract class InstanceDemandSelection implements MaterialDemandResolver.Selecti
     public void close() throws IOException {
         closed = true;
         preparation.clear();
+        entityPreparation.clear();
     }
 }

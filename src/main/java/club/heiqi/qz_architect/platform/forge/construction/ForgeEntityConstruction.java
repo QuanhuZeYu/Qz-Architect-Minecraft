@@ -39,8 +39,13 @@ public final class ForgeEntityConstruction implements ConstructionCapability {
     /** 宿主单项观察的明确访问额度；超过后反馈UNKNOWN，防密集实体区阻塞tick，不裁剪成空现场。 */
     private static final int MAX_ENTITY_VISITS = 1024;
     private final club.heiqi.qz_architect.core.content.ContentRegistry<ForgeEntityHosts.Adapter> entities;
-    public ForgeEntityConstruction() { this(ForgeEntityHosts.snapshot()); }
-    public ForgeEntityConstruction(club.heiqi.qz_architect.core.content.ContentRegistry<ForgeEntityHosts.Adapter> entities) { this.entities = entities.snapshot(); }
+    private final ForgeVehicleHosts.Snapshot vehicles;
+    public ForgeEntityConstruction() { this(ForgeEntityHosts.snapshot(), ForgeVehicleHosts.snapshot()); }
+    public ForgeEntityConstruction(club.heiqi.qz_architect.core.content.ContentRegistry<ForgeEntityHosts.Adapter> entities) { this(entities, ForgeVehicleHosts.snapshot()); }
+    public ForgeEntityConstruction(club.heiqi.qz_architect.core.content.ContentRegistry<ForgeEntityHosts.Adapter> entities, ForgeVehicleHosts.Snapshot vehicles) {
+        this.entities = entities.snapshot();
+        this.vehicles = java.util.Objects.requireNonNull(vehicles);
+    }
     @Override public Result compare(ContentRecord target, Actual actual, Mode mode) { return plan(target, actual, mode, false).result; }
     @Override public Plan planStatic(ContentRecord target, Actual actual, Mode mode, boolean force) { return plan(target, actual, mode, force); }
     @Override public Plan plan(ContentRecord record, Actual actual, Mode mode, boolean force) {
@@ -58,12 +63,12 @@ public final class ForgeEntityConstruction implements ConstructionCapability {
         if (!actual.replaceable || !actual.solidSupport)
             return new Plan(Result.of(Status.CONFLICT, "实体目标占用、支撑或已有内容冲突，保留现场"), null);
         try {
-            if (ForgeVehicleHosts.accepts(actual.target) && ForgeVehicleHosts.adapter(value.identity) == null) throw new ForgeBlockContent.HostEncodingGap("宿主缺少车辆安装能力：" + value.identity);
-            String hostProblem = ForgeVehicleHosts.accepts(actual.target) ? ForgeVehicleHosts.adapter(value.identity).problem(value.identity) : "";
+            if (vehicles.accepts(actual.target) && vehicles.adapter(value.identity) == null) throw new ForgeBlockContent.HostEncodingGap("宿主缺少车辆安装能力：" + value.identity);
+            String hostProblem = vehicles.accepts(actual.target) ? vehicles.adapter(value.identity).problem(value.identity) : "";
             if (!hostProblem.isEmpty()) return new Plan(Result.of(Status.UNSUPPORTED, hostProblem), null);
             Action action = new Action(Operation.ENTITY, Collections.singletonList(new Placement(actual.target,
-                value.identity, value.state, false, actual)), false, adapter != null ? adapter.materials(value) : ForgeVehicleConstruction.accepts(actual.target)
-                    ? club.heiqi.qz_architect.platform.forge.content.ForgeVehicleInput.materials(value) : ForgePlaceableEntityInput.materials(value), Collections.emptyList());
+                value.identity, value.state, false, actual)), false, adapter != null ? adapter.materials(value) : ForgeVehicleConstruction.accepts(actual.target, vehicles)
+                    ? club.heiqi.qz_architect.platform.forge.content.ForgeVehicleInput.materials(value, vehicles.adapter(value.identity)) : ForgePlaceableEntityInput.materials(value), Collections.emptyList());
             return new Plan(Result.of(Status.NEEDED, "安装可生存实体"), action);
         } catch (IOException gap) {
             return new Plan(Result.of(Status.UNSUPPORTED, gap.getMessage()), null);
@@ -71,7 +76,7 @@ public final class ForgeEntityConstruction implements ConstructionCapability {
     }
 
     /** 默认构造没有试画读世界；选定motive后才计算一次精确目标几何。 */
-    static EntityHanging create(WorldServer world, Target target) throws IOException {
+    static EntityHanging create(WorldServer world, Target target, ForgeVehicleHosts.Snapshot vehicles) throws IOException {
         Interpretation content = target.interpretation;
         if (content == null || !VanillaPlaceableEntities.IDENTITIES.contains(content.identity))
             throw new ForgeBlockContent.HostEncodingGap("宿主未声明该可摆放实体");
@@ -107,18 +112,18 @@ public final class ForgeEntityConstruction implements ConstructionCapability {
         int direction = SemanticFields.integer(state, "direction", -1);
         if (direction < 0 || direction > 3) throw new ForgeBlockContent.HostEncodingGap("实体挂载方向不可表达");
         entity.setDirection(direction);
-        if (!normalBehavior(entity)) throw new ForgeBlockContent.HostEncodingGap("新实体包含当前未支持的持久或扩展行为");
+        if (!normalBehavior(entity, false, vehicles)) throw new ForgeBlockContent.HostEncodingGap("新实体包含当前未支持的持久或扩展行为");
         double[] position = EntityPose.position(SemanticFields.get(state, "pose"));
         if (entity.posX != position[0] || entity.posY != position[1] || entity.posZ != position[2])
             throw new ForgeBlockContent.HostEncodingGap("宿主挂载几何与目标连续位置不符");
         return entity;
     }
 
-    private static Entity candidate(WorldServer world, Target target, ForgeEntityHosts.Adapter adapter) throws IOException {
-        if (adapter == null) return create(world, target);
+    private static Entity candidate(WorldServer world, Target target, ForgeEntityHosts.Adapter adapter, ForgeVehicleHosts.Snapshot vehicles) throws IOException {
+        if (adapter == null) return create(world, target, vehicles);
         String problem = adapter.installationProblem(target.interpretation);
         if (!problem.isEmpty()) throw new ForgeBlockContent.HostEncodingGap(problem);
-        Entity entity = adapter.create(world, target);
+        Entity entity = adapter.create(world, target, vehicles);
         if (entity == null || entity.worldObj != world || entity.addedToChunk || entity.isDead)
             throw new IOException("实体候选违反未入世界的构造合同：" + target.interpretation.identity);
         double[] point = EntityPose.position(SemanticFields.get(target.interpretation.state, "pose"));
@@ -148,9 +153,9 @@ public final class ForgeEntityConstruction implements ConstructionCapability {
     }
 
     static boolean prepare(WorldServer world, Target target, ForgeConstructionChunks chunks, long deadline, ForgeBlockContent content) throws IOException {
-        if (ForgeVehicleConstruction.accepts(target)) return ForgeVehicleConstruction.prepare(world, target, chunks, deadline);
+        if (ForgeVehicleConstruction.accepts(target, content.vehicleHosts())) return ForgeVehicleConstruction.prepare(world, target, chunks, deadline, content.vehicleHosts());
         if (target.interpretation == null || !target.interpretation.semanticComplete) return true;
-        return chunks.retainRegions(Collections.singletonList(region(candidate(world, target, content.entityAdapter(target.interpretation.identity)))), deadline);
+        return chunks.retainRegions(Collections.singletonList(region(candidate(world, target, content.entityAdapter(target.interpretation.identity), content.vehicleHosts()))), deadline);
     }
 
     private static final java.lang.reflect.Field DROP_CHANCE = field(EntityItemFrame.class, "itemDropChance", "field_82337_e"),
@@ -177,19 +182,23 @@ public final class ForgeEntityConstruction implements ConstructionCapability {
     public static boolean normalBehavior(Entity entity) throws IOException { return normalBehavior(entity, false); }
 
     public static boolean normalBehavior(Entity entity, boolean intrinsicInvulnerable) throws IOException {
+        return normalBehavior(entity, intrinsicInvulnerable, ForgeVehicleHosts.snapshot());
+    }
+
+    public static boolean normalBehavior(Entity entity, boolean intrinsicInvulnerable, ForgeVehicleHosts.Snapshot vehicles) throws IOException {
         // 原模组内生seat固定覆写为无敌，来源持久Invulnerable仍须为false；其它扩展行为逐项保留门槛。
         if (entity.isEntityInvulnerable() && !intrinsicInvulnerable || (Boolean) read(INVULNERABLE, entity)) return false;
         Object data = read(CUSTOM_DATA, entity), extensions = read(EXTENSIONS, entity);
-        if (!ForgeVehicleHosts.extensions(entity, (java.util.Map<?, ?>) extensions) || data != null && !((NBTTagCompound) data).hasNoTags()
-            && !ForgeVehicleHosts.derivedData(entity, (NBTTagCompound) data)) return false;
+        if (!vehicles.extensions(entity, (java.util.Map<?, ?>) extensions) || data != null && !((NBTTagCompound) data).hasNoTags()
+            && !vehicles.derivedData(entity, (NBTTagCompound) data)) return false;
         return !(entity instanceof EntityItemFrame) || Float.floatToRawIntBits((Float) read(DROP_CHANCE, entity)) == Float.floatToRawIntBits(1F);
     }
 
     /** 只比较目标已计费的字段；不序列化现场Entity，不触发扩展saveNBTData，也不复制任意大现场Item tag。 */
-    private static SemanticValue observeEntity(EntityHanging entity, Interpretation wanted) throws IOException {
+    private static SemanticValue observeEntity(EntityHanging entity, Interpretation wanted, ForgeVehicleHosts.Snapshot vehicles) throws IOException {
         SemanticValue state = wanted.state;
         Class<?> implementation = VanillaPlaceableEntities.PAINTING.equals(wanted.identity) ? EntityPainting.class : EntityItemFrame.class;
-        if (entity.getClass() != implementation || !normalBehavior(entity)
+        if (entity.getClass() != implementation || !normalBehavior(entity, false, vehicles)
             || entity.hangingDirection != SemanticFields.integer(state, "direction", -1)
             || !VanillaPlaceableEntities.matchesRotation(entity.hangingDirection, entity.rotationYaw, entity.rotationPitch)) return null;
         long[] anchor = VanillaPlaceableEntities.anchor(state);
@@ -229,12 +238,12 @@ public final class ForgeEntityConstruction implements ConstructionCapability {
 
     /** 观察只消费已存在区块；数量超过限额保持未知，不创建整世界实体列表。 */
     static Actual observe(WorldServer world, Target target, ForgeConstructionChunks chunks, boolean loadedOnly, ForgeBlockContent content) throws IOException {
-        if (ForgeVehicleConstruction.accepts(target)) return ForgeVehicleConstruction.observe(world, target, chunks, loadedOnly);
+        if (ForgeVehicleConstruction.accepts(target, content.vehicleHosts())) return ForgeVehicleConstruction.observe(world, target, chunks, loadedOnly, null, content.vehicleHosts());
         if (target.interpretation == null || !target.interpretation.semanticComplete) return new Actual(target, "qz:unknown_entity",
             SemanticValue.properties(), 0, false, false, Collections.emptyList(), false,
             target.interpretation == null ? "实体缺少正式解释" : target.interpretation.problem);
         ForgeEntityHosts.Adapter adapter = content.entityAdapter(target.interpretation.identity);
-        Entity wanted = candidate(world, target, adapter);
+        Entity wanted = candidate(world, target, adapter, content.vehicleHosts());
         int[] region = region(wanted);
         for (int x = region[0]; x <= region[2]; x++) for (int z = region[1]; z <= region[3]; z++) {
             if (loadedOnly && !world.getChunkProvider().chunkExists(x, z)) return null;
@@ -264,8 +273,8 @@ public final class ForgeEntityConstruction implements ConstructionCapability {
                 if (intersecting > 1) return new Actual(target, "qz:entity_conflict",
                     SemanticValue.properties(SemanticValue.property("overlap", SemanticValue.bool(true))), 0, false,
                     true, Collections.emptyList(), false);
-                SemanticValue state = adapter == null ? observeEntity((EntityHanging) entity, target.interpretation)
-                    : adapter.matches(entity, target.interpretation) ? target.interpretation.comparisonState() : null;
+                SemanticValue state = adapter == null ? observeEntity((EntityHanging) entity, target.interpretation, content.vehicleHosts())
+                    : adapter.matches(entity, target.interpretation, content.vehicleHosts()) ? target.interpretation.comparisonState() : null;
                 observed.add(SemanticValue.properties(SemanticValue.property("uuid", SemanticValue.text(entity.getUniqueID().toString())),
                     SemanticValue.property("state", state == null ? SemanticValue.text(entity.getClass().getName()) : state)));
                 if (state != null && state.equals(target.interpretation.comparisonState())) matched = state;
@@ -318,13 +327,13 @@ public final class ForgeEntityConstruction implements ConstructionCapability {
 
     static Outcome execute(WorldServer world, Action action, ForgeConstructionChunks chunks,
         java.util.function.BooleanSupplier live, ForgeBlockContent content) throws IOException {
-        if (ForgeVehicleConstruction.accepts(action.target)) return ForgeVehicleConstruction.execute(world, action, chunks, live);
+        if (ForgeVehicleConstruction.accepts(action.target, content.vehicleHosts())) return ForgeVehicleConstruction.execute(world, action, chunks, live, null, null, content.vehicleHosts());
         Actual current = observe(world, action.target, chunks, false, content);
         if (!current.problem.isEmpty() || !current.replaceable || !current.solidSupport
             || !Objects.equals(current.state, action.expected.state))
             return new Outcome(Disposition.UNCHANGED, false, Collections.emptyList(), Collections.emptyList(), "实体现场已变化，保留现场");
         ForgeEntityHosts.Adapter adapter = content.entityAdapter(action.target.interpretation.identity);
-        Entity entity = candidate(world, action.target, adapter);
+        Entity entity = candidate(world, action.target, adapter, content.vehicleHosts());
         if (!usable(entity, chunks, live)) return lostOwnership();
         if (entity instanceof EntityItemFrame) {
             EntityItemFrame frame = (EntityItemFrame) entity;
@@ -344,8 +353,8 @@ public final class ForgeEntityConstruction implements ConstructionCapability {
             return new Outcome(Disposition.UNKNOWN, false, Collections.emptyList(), Collections.emptyList(),
                 "宿主未确认实体安装，事件已触达，保留预扣待核对");
         }
-        SemanticValue after = adapter == null ? observeEntity((EntityHanging) entity, action.target.interpretation)
-            : adapter.matches(entity, action.target.interpretation) ? action.target.interpretation.comparisonState() : null;
+        SemanticValue after = adapter == null ? observeEntity((EntityHanging) entity, action.target.interpretation, content.vehicleHosts())
+            : adapter.matches(entity, action.target.interpretation, content.vehicleHosts()) ? action.target.interpretation.comparisonState() : null;
         boolean complete = !entity.isDead && world.getEntityByID(entity.getEntityId()) == entity && action.target.interpretation.comparisonState().equals(after);
         if (!complete) return new Outcome(Disposition.UNKNOWN, false, Collections.emptyList(), Collections.emptyList(),
             "实体受理后的身份或完整状态未获确认，保留预扣待核对");

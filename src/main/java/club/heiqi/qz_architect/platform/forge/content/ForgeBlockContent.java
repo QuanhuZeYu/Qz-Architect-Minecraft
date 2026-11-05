@@ -25,6 +25,7 @@ import club.heiqi.qz_architect.core.content.RecordRef;
 import club.heiqi.qz_architect.core.content.SemanticFields;
 import club.heiqi.qz_architect.core.content.SemanticValue;
 import club.heiqi.qz_architect.core.space.SpatialTransform;
+import club.heiqi.qz_architect.platform.forge.construction.ForgeVehicleHosts;
 
 /** 宿主输入、编码与可用性。蓝图解释由 ContentSemantics 唯一负责。 */
 public final class ForgeBlockContent {
@@ -68,6 +69,9 @@ public final class ForgeBlockContent {
 
         /** 仅按传入的固定语义组合不可变宿主能力；null表示该组合缺少能力，不读取实时注册表或修改世界。 */
         default Adapter snapshot(String identity, ContentSemantics semantics) { return this; }
+
+        /** 现场观察与目标解释共用受理时固定的来源输入。 */
+        default Adapter snapshot(String identity, ContentSemantics semantics, ForgeSourceInput sourceInput) { return snapshot(identity, semantics); }
 
         int encode(SemanticValue state);
 
@@ -125,20 +129,24 @@ public final class ForgeBlockContent {
     private final ContentRegistry<Adapter> registry;
     private final Map<String, Adapter> adapters;
     private final ContentSemantics semantics;
+    private final ForgeSourceInput sourceInput;
+    private final ForgeVehicleHosts.Snapshot vehicleHosts;
     private final ContentRegistry<club.heiqi.qz_architect.platform.forge.construction.ForgeEntityHosts.Adapter> entityHosts = club.heiqi.qz_architect.platform.forge.construction.ForgeEntityHosts.snapshot();
     private final long entityRevision = club.heiqi.qz_architect.platform.forge.construction.ForgeEntityHosts.revision();
     private final ContentRegistry<String> hostIdentities;
     private final long restoreWorkspaceBytes;
 
-    private ForgeBlockContent(ContentRegistry<Adapter> registry, ContentSemantics semantics) {
+    private ForgeBlockContent(ContentRegistry<Adapter> registry, ContentSemantics semantics, ForgeSourceInput sourceInput, ForgeVehicleHosts.Snapshot vehicleHosts) {
         this.registry = registry;
         this.semantics = semantics;
+        this.sourceInput = sourceInput;
+        this.vehicleHosts = vehicleHosts;
         Map<String, Adapter> values = new java.util.LinkedHashMap<>();
         for (String identity : new LinkedHashSet<>(NAMES)) {
             Adapter source = registry.find(identity);
             if (source == null) continue;
             try {
-                Adapter frozen = source.snapshot(identity, semantics);
+                Adapter frozen = source.snapshot(identity, semantics, sourceInput);
                 if (frozen != null) values.put(identity, frozen);
             } catch (RuntimeException | LinkageError failure) {
                 throw new IllegalStateException("宿主内容快照装配失败：" + identity + "，provider="
@@ -171,12 +179,21 @@ public final class ForgeBlockContent {
 
     public static synchronized long currentRevision() {
         install();
-        return Math.addExact(Math.addExact(Math.addExact(LIVE.revision(), HOST_IDENTITIES.revision()), club.heiqi.qz_architect.platform.forge.construction.ForgeEntityHosts.revision()), ContentSemantics.currentRevision());
+        return Math.addExact(Math.addExact(Math.addExact(LIVE.revision(), HOST_IDENTITIES.revision()), club.heiqi.qz_architect.platform.forge.construction.ForgeEntityHosts.revision()), Math.addExact(ForgeSourceInput.currentRevision(), Math.addExact(ForgeVehicleHosts.revision(), ContentSemantics.currentRevision())));
     }
 
     public static synchronized ForgeBlockContent snapshot() {
         install();
-        return new ForgeBlockContent(LIVE.snapshot(), ContentSemantics.snapshot());
+        // 不持子表锁调用Core；来源观察、目标解释与Vehicle分派共同落在同一注册窗口。
+        ForgeSourceInput source = new ForgeSourceInput();
+        while (true) {
+            long sourceBefore = source.revision(), vehicleBefore = ForgeVehicleHosts.revision();
+            ContentSemantics semantics = ContentSemantics.snapshot();
+            ForgeSourceInput input = source.snapshot();
+            ForgeVehicleHosts.Snapshot vehicles = ForgeVehicleHosts.snapshot();
+            if (sourceBefore == input.revision() && vehicleBefore == vehicles.revision())
+                return new ForgeBlockContent(LIVE.snapshot(), semantics, input, vehicles);
+        }
     }
 
     public Adapter adapter(String identity) { return adapters.get(identity); }
@@ -202,9 +219,12 @@ public final class ForgeBlockContent {
         if (target != null) target.afterRestore(context, token);
     }
     public club.heiqi.qz_architect.platform.forge.construction.ForgeEntityHosts.Adapter entityAdapter(String identity) { return entityHosts.find(identity); }
+    public ForgeVehicleHosts.Snapshot vehicleHosts() { return vehicleHosts; }
     public java.util.List<ConstructionData.Material> materials(Interpretation content) throws IOException {
         club.heiqi.qz_architect.platform.forge.construction.ForgeEntityHosts.Adapter entity = entityHosts.find(content.identity);
         if (entity != null) return entity.materials(content);
+        if (vehicleHosts.identities().contains(content.identity) || vehicleHosts.adapter(content.identity) != null)
+            return ForgeVehicleInput.materials(content, vehicleHosts.adapter(content.identity));
         Adapter adapter = adapters.get(content.identity);
         java.util.List<ConstructionData.Material> materials = adapter == null ? null : adapter.materials(content);
         return materials == null ? club.heiqi.qz_architect.platform.forge.construction.ForgeChestNames.materials(content) : materials;
@@ -215,7 +235,7 @@ public final class ForgeBlockContent {
     }
 
     public long revision() {
-        return Math.addExact(Math.addExact(Math.addExact(registry.revision(), hostIdentities.revision()), entityRevision), semantics.revision());
+        return Math.addExact(Math.addExact(Math.addExact(registry.revision(), hostIdentities.revision()), entityRevision), Math.addExact(sourceInput.revision(), Math.addExact(vehicleHosts.revision(), semantics.revision())));
     }
 
     public Set<String> identities() {
@@ -243,11 +263,11 @@ public final class ForgeBlockContent {
             result.register(identity, "qz:forge-chest", result.provider(identity), new club.heiqi.qz_architect.platform.forge.construction.ForgeChestNames(
                 (club.heiqi.qz_architect.core.construction.ConstructionCapability) result.find(identity)));
         for (String identity : club.heiqi.qz_architect.content.vanilla.VanillaPlaceableEntities.IDENTITIES)
-            result.register(identity, "qz:entity", result.provider(identity), new club.heiqi.qz_architect.platform.forge.construction.ForgeEntityConstruction(entityHosts));
-        for (String identity : club.heiqi.qz_architect.platform.forge.construction.ForgeVehicleHosts.identities())
-            result.register(identity, "qz:entity", result.provider(identity), new club.heiqi.qz_architect.platform.forge.construction.ForgeEntityConstruction(entityHosts));
+            result.register(identity, "qz:entity", result.provider(identity), new club.heiqi.qz_architect.platform.forge.construction.ForgeEntityConstruction(entityHosts, vehicleHosts));
+        for (String identity : vehicleHosts.identities())
+            result.register(identity, "qz:entity", result.provider(identity), new club.heiqi.qz_architect.platform.forge.construction.ForgeEntityConstruction(entityHosts, vehicleHosts));
         for (String identity : semantics.identities()) if (entityHosts.find(identity) != null)
-            result.register(identity, "qz:entity", result.provider(identity), new club.heiqi.qz_architect.platform.forge.construction.ForgeEntityConstruction(entityHosts));
+            result.register(identity, "qz:entity", result.provider(identity), new club.heiqi.qz_architect.platform.forge.construction.ForgeEntityConstruction(entityHosts, vehicleHosts));
         for (String identity : semantics.identities()) {
             Adapter adapter = adapters.get(identity);
             if (adapter != null && result.find(identity) != null) {
@@ -391,7 +411,7 @@ public final class ForgeBlockContent {
         }
         NBTTagCompound data = null;
         if (tile != null && (hostIdentity.equals("minecraft:flower_pot") || hostIdentity.equals("minecraft:skull") || hostIdentity.equals("minecraft:noteblock") || identity.equals("minecraft:beacon") || club.heiqi.qz_architect.content.vanilla.VanillaSignText.sign(hostIdentity))) { data = new NBTTagCompound(); tile.writeToNBT(data); }
-        SemanticValue state = ForgeSourceInput.observe(identity, metadata, data);
+        SemanticValue state = sourceInput.observeContent(identity, metadata, data);
         if (club.heiqi.qz_architect.content.vanilla.VanillaChestNames.supports(identity)) {
             String name = club.heiqi.qz_architect.platform.forge.construction.ForgeChestNames.name(tile);
             state = SemanticFields.with(state, name == null ? "semantic_gap" : "name",
@@ -423,9 +443,9 @@ public final class ForgeBlockContent {
         if (!value.semanticComplete) throw new HostEncodingGap(value.problem);
         club.heiqi.qz_architect.platform.forge.construction.ForgeEntityHosts.Adapter entity = entityHosts.find(value.identity);
         if (entity != null) return entity.encode(value);
-        NBTTagCompound extended = club.heiqi.qz_architect.platform.forge.construction.ForgeVehicleHosts.encode(value);
+        NBTTagCompound extended = vehicleHosts.encode(value);
         if (extended != null) return extended;
-        if (club.heiqi.qz_architect.content.vanilla.VanillaVehicles.IDENTITIES.contains(value.identity)) return ForgeVehicleInput.encode(value);
+        if (club.heiqi.qz_architect.content.vanilla.VanillaVehicles.IDENTITIES.contains(value.identity)) return ForgeVehicleInput.encode(value, vehicleHosts.adapter(value.identity));
         if (club.heiqi.qz_architect.content.vanilla.VanillaPlaceableEntities.IDENTITIES.contains(value.identity))
             return ForgePlaceableEntityInput.encode(value);
         SemanticValue pose = SemanticFields.get(value.state, "pose");
@@ -664,7 +684,12 @@ public final class ForgeBlockContent {
 
     private static final class HostCodec implements Adapter {
         private final String identity;
-        HostCodec(String identity) { this.identity = identity; }
+        private final ForgeSourceInput sourceInput;
+        HostCodec(String identity) { this(identity, new ForgeSourceInput()); }
+        private HostCodec(String identity, ForgeSourceInput sourceInput) { this.identity = identity; this.sourceInput = sourceInput; }
+        @Override public Adapter snapshot(String identity, ContentSemantics semantics, ForgeSourceInput sourceInput) {
+            return new HostCodec(identity, sourceInput);
+        }
         public int encode(SemanticValue state) {
             if (state == null || state.type != SemanticValue.Type.PROPERTIES) return -1;
             for (int metadata = 0; metadata < 16; metadata++) {
@@ -681,6 +706,6 @@ public final class ForgeBlockContent {
             }
             return -1;
         }
-        public SemanticValue observe(int metadata, NBTTagCompound data) { try { return ForgeSourceInput.observe(identity, metadata, data); } catch (IOException error) { throw new IllegalArgumentException("宿主状态映射失败", error); } }
+        public SemanticValue observe(int metadata, NBTTagCompound data) { try { return sourceInput.observeContent(identity, metadata, data); } catch (IOException error) { throw new IllegalArgumentException("宿主状态映射失败", error); } }
     }
 }

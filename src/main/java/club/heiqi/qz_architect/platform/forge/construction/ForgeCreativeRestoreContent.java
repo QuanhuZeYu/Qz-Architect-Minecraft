@@ -82,7 +82,10 @@ final class ForgeCreativeRestoreContent {
             || !NbtSnapshot.ENCODING.equals(text(value, "encoding"))) throw new IOException("未知来源NBT编码");
         SemanticValue bytes = field(value, "raw");
         if (bytes.type != SemanticValue.Type.BYTES) throw new IOException("来源NBT缺少字节");
-        return NbtSnapshot.decode(bytes.bytes());
+        byte[] raw = bytes.bytes();
+        // 原生NBT读取会按声明数组长度先分配；先验证真实输入，损坏长度不能到达原生分配。
+        club.heiqi.qz_architect.platform.forge.content.ForgeSemanticNbt.projectedBytes(raw);
+        return NbtSnapshot.decode(raw);
     }
 
     private static void platform(SemanticValue value) throws IOException {
@@ -142,14 +145,8 @@ final class ForgeCreativeRestoreContent {
                 .resolve(reader, position, body).content;
         }
         SemanticValue[] annex = attachments.annex;
-        SemanticValue backup = annex[0] != null ? annex[0]
-            : body.ref.partition.equals(ContentRecord.SOURCE) ? body.value : annex[1];
-        Cell saved = backup == null ? null : source(backup);
-        ContentRecord context = backup == null ? null
-            : new ContentRecord(
-                new club.heiqi.qz_architect.core.content.RecordRef(ContentRecord.SOURCE, 0),
-                "forge:block_source",
-                backup);
+        ContentRecord context = sourceContext(body, attachments);
+        Cell saved = context == null ? null : source(context.value);
         NBTTagCompound tag = saved == null ? null : saved.tag;
         return new Cell(
             saved == null ? body.contract : saved.identity,
@@ -159,6 +156,25 @@ final class ForgeCreativeRestoreContent {
             body,
             context,
             annex[2]);
+    }
+
+    /** 只组合来源引用，供正文/NBT解码之前取得共同投影声明。 */
+    static ContentRecord sourceContext(ContentRecord body, Attachments attachments) {
+        SemanticValue[] annex = attachments.annex;
+        SemanticValue backup = annex[0] != null ? annex[0]
+            : body.ref.partition.equals(ContentRecord.SOURCE) ? body.value : annex[1];
+        return backup == null ? null : new ContentRecord(
+            new club.heiqi.qz_architect.core.content.RecordRef(ContentRecord.SOURCE, 0),
+            "forge:block_source", backup);
+    }
+
+    static long entitySourceBytes(ContentRecord record) throws IOException {
+        SemanticValue data = field(record.value, "data");
+        SemanticValue saved = record.contract.equals("forge:entity_source") ? data : optional(data, "source");
+        if (saved == null) return 0;
+        SemanticValue raw = field(field(saved, "data"), "raw");
+        if (raw.type != SemanticValue.Type.BYTES) throw new IOException("实体来源NBT缺少字节");
+        return club.heiqi.qz_architect.platform.forge.content.ForgeSemanticNbt.projectedBytes(raw.bytes());
     }
 
     static NBTTagCompound item(SemanticValue value) throws IOException {

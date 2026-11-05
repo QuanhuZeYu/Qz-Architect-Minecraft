@@ -38,6 +38,13 @@ public final class ForgeBlockMaterialDemand {
             }
 
             @Override
+            public long resolutionBytes(Unit unit) {
+                // 已准备语义只做材料规范化和行复制；沿库存同口径预留资料的线性工作区及小型行包装。
+                long semantic = unit.target == null ? unit.content.value.memoryBytes() : unit.target.semanticBytes;
+                return Math.addExact(65536L, Math.multiplyExact(16L, semantic));
+            }
+
+            @Override
             public Interpreter interpreter() {
                 return fixed;
             }
@@ -165,10 +172,7 @@ public final class ForgeBlockMaterialDemand {
         try {
             List<Material> materials = club.heiqi.qz_architect.content.vanilla.VanillaPlaceableEntities.IDENTITIES.contains(content.identity)
                 ? ForgePlaceableEntityInput.materials(content)
-                : club.heiqi.qz_architect.content.vanilla.VanillaVehicles.IDENTITIES.contains(content.identity)
-                    ? ForgeVehicleInput.materials(content)
-                    : club.heiqi.qz_architect.platform.forge.construction.ForgeVehicleHosts.adapter(content.identity) != null
-                        ? club.heiqi.qz_architect.platform.forge.content.ForgeVehicleInput.materials(content) : host.materials(content);
+                : host.materials(content);
             for (Material material : materials)
                 rows.add(new MaterialDemand.Row(material.identity, material.damage, material.count, material.data()));
         } catch (ForgeBlockContent.HostEncodingGap gap) { return Resolution.unresolved(); }

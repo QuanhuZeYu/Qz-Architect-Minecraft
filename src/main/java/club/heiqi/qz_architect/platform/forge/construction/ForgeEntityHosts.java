@@ -21,8 +21,11 @@ public final class ForgeEntityHosts {
     public interface Adapter {
         /** 仅构造未入世界的候选；不得通知世界、spawn或触发运行生命周期。 */
         Entity create(WorldServer world, Target target) throws IOException;
+        /** 构造与匹配涉及通用行为能力时消费本用途固定子表。 */
+        default Entity create(WorldServer world, Target target, ForgeVehicleHosts.Snapshot hosts) throws IOException { return create(world, target); }
         /** 只读同一目标的全部正式字段，不调用实体save或推进tick。 */
         boolean matches(Entity entity, Interpretation target) throws IOException;
+        default boolean matches(Entity entity, Interpretation target, ForgeVehicleHosts.Snapshot hosts) throws IOException { return matches(entity, target); }
         List<Material> materials(Interpretation target) throws IOException;
         NBTTagCompound encode(Interpretation target) throws IOException;
         default String installationProblem(Interpretation target) throws IOException { return ""; }

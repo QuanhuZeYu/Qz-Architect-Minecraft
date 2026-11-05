@@ -17,43 +17,27 @@ final class ForgeSemanticRestore {
 
     private final ForgeBlockContent host;
 
-    private final long blockInterpretationBound;
-
     ForgeSemanticRestore(ForgeBlockContent host) {
         this.host = java.util.Objects.requireNonNull(host);
-        long maximum = 65536;
-        for (String identity : host.identities()) {
-            club.heiqi.qz_architect.core.content.ContentSemantics.Capability capability = host.semantics().capability(identity);
-            if (host.adapter(identity) != null && capability != null) maximum = Math.max(maximum, capability.maximumInterpretationBytes());
-        }
-        blockInterpretationBound = maximum;
     }
 
-    long interpretationBound(String contract) {
-        club.heiqi.qz_architect.core.content.ContentSemantics.Capability capability = host.semantics().capability(contract);
-        return capability == null ? blockInterpretationBound : capability.maximumInterpretationBytes();
+    private long declaredBytes(ContentRecord semantic, ContentRecord sourceContext) throws IOException {
+        // 正式解释与生存准备共用唯一声明；来源上下文只增加资料包络，宿主编码另计工作区。
+        long bytes = host.semantics().interpretationBytes(semantic);
+        if (sourceContext != null)
+            bytes = Math.addExact(bytes, host.semantics().projectedDataBytes(sourceContext));
+        return bytes;
     }
 
-    private long inputBytes(ContentRecord record) throws IOException {
-        // 本业务独立声明方块解释工作区；仅复用投影资料包络，不从可细化的总额度反推固定项。
-        return host.semantics().projectedDataBytes(record);
-    }
-
-    private long declaredBytes(ForgeCreativeRestoreContent.Cell source) throws IOException {
-        long bytes = inputBytes(source.semantic);
-        if (source.sourceContext != null) bytes = Math.addExact(bytes, inputBytes(source.sourceContext));
-        return Math.addExact(interpretationBound(source.semantic.contract), bytes);
-    }
-
-    long minimumBytes(ForgeCreativeRestoreContent.Cell source) throws IOException {
-        return Math.addExact(4096L, Math.addExact(Math.multiplyExact(2L, declaredBytes(source)), host.maximumRestoreWorkspaceBytes()));
+    long minimumBytes(ContentRecord semantic, ContentRecord sourceContext) throws IOException {
+        return Math.addExact(4096L, Math.addExact(Math.multiplyExact(2L, declaredBytes(semantic, sourceContext)), host.maximumRestoreWorkspaceBytes()));
     }
 
     ForgeCreativeRestoreContent.Cell transform(BodyReader reader, long x, long y, long z, ContentRecord outer,
         ForgeCreativeRestoreContent.Cell source, SpatialTransform transform, long workspaceLimit) throws IOException {
         if (source.semantic == null) throw new IllegalStateException("创造格位缺少正式内容上下文 @ " + x + "," + y + "," + z);
-        long declared = declaredBytes(source);
-        if (minimumBytes(source) > workspaceLimit) throw new IOException("正式恢复解释尚未取得声明的工作区");
+        long declared = declaredBytes(source.semantic, source.sourceContext);
+        if (minimumBytes(source.semantic, source.sourceContext) > workspaceLimit) throw new IOException("正式恢复解释尚未取得声明的工作区");
         Interpretation target = host.semantics()
             .interpret(source.semantic, source.sourceContext, transform);
         if (target.memoryBytes() > declared) throw new IOException("内容解释超过其声明的恢复工作区");

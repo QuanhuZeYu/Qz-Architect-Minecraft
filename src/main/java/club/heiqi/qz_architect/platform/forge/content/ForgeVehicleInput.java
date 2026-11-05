@@ -22,9 +22,17 @@ import club.heiqi.qz_architect.core.construction.ConstructionData.Material;
 import club.heiqi.qz_architect.core.instance.MaterialContainer;
 import club.heiqi.qz_architect.core.space.EntityPose;
 import club.heiqi.qz_architect.platform.forge.instance.ForgeStoredItems;
+import club.heiqi.qz_architect.platform.forge.construction.ForgeVehicleHosts;
 
 /** 精确来源类与有限默认字段共同准入；模组版本只证明当前宿主，历史来源原文保留，未知行为继续反馈缺口。 */
 public final class ForgeVehicleInput implements ContentSemantics.InputMapper {
+    private final ForgeVehicleHosts.Snapshot hosts;
+
+    public ForgeVehicleInput() { this(null); }
+    private ForgeVehicleInput(ForgeVehicleHosts.Snapshot hosts) { this.hosts = hosts; }
+    private ForgeVehicleHosts.Snapshot hosts() { return hosts == null ? ForgeVehicleHosts.snapshot() : hosts; }
+    @Override public ForgeVehicleInput snapshot() { return new ForgeVehicleInput(hosts()); }
+    @Override public long revision() { return hosts == null ? ForgeVehicleHosts.revision() : hosts.revision(); }
     private static final String[] SOURCES = { "Boat", "MinecartRideable", "MinecartChest", "MinecartFurnace", "MinecartTNT", "MinecartHopper" };
     private static final String[] CLASSES = { "EntityBoat", "EntityMinecartEmpty", "EntityMinecartChest", "EntityMinecartFurnace", "EntityMinecartTNT", "EntityMinecartHopper" };
     private static final Set<String> GENERIC = new HashSet<>(Arrays.asList("id", "Pos", "Motion", "Rotation", "FallDistance", "Fire", "Air",
@@ -32,9 +40,19 @@ public final class ForgeVehicleInput implements ContentSemantics.InputMapper {
 
     public static String source(String identity) { return SOURCES[VanillaVehicles.IDENTITIES.indexOf(identity)]; }
     public static String contract(String source, String implementation) {
+        String vanilla = vanillaContract(source, implementation);
+        return vanilla == null ? ForgeVehicleHosts.sourceContract(source, implementation) : vanilla;
+    }
+
+    private static String contract(ForgeVehicleHosts.Snapshot hosts, String source, String implementation) {
+        String vanilla = vanillaContract(source, implementation);
+        return vanilla == null ? hosts.sourceContract(source, implementation) : vanilla;
+    }
+
+    private static String vanillaContract(String source, String implementation) {
         for (int i = 0; i < SOURCES.length; i++)
             if (SOURCES[i].equals(source) && ("net.minecraft.entity.item." + CLASSES[i]).equals(implementation)) return VanillaVehicles.IDENTITIES.get(i);
-        return club.heiqi.qz_architect.platform.forge.construction.ForgeVehicleHosts.sourceContract(source, implementation);
+        return null;
     }
 
     @Override public boolean accepts(ContentRecord record) {
@@ -42,12 +60,13 @@ public final class ForgeVehicleInput implements ContentSemantics.InputMapper {
             || !("qz:entity".equals(record.contract) || "forge:entity_source".equals(record.contract))) return false;
         SemanticValue data = SemanticFields.get(record.value, "data");
         SemanticValue source = "forge:entity_source".equals(record.contract) ? data : SemanticFields.get(data, "source");
-        return contract(SemanticFields.text(source, "identity"), SemanticFields.text(source, "entity_class")) != null;
+        return contract(hosts(), SemanticFields.text(source, "identity"), SemanticFields.text(source, "entity_class")) != null;
     }
 
     @Override public ContentRecord project(ContentRecord record, ContentRecord context) throws IOException {
         SemanticValue old = SemanticFields.get(record.value, "data"), source = "forge:entity_source".equals(record.contract) ? old : SemanticFields.get(old, "source");
-        String identity = contract(SemanticFields.text(source, "identity"), SemanticFields.text(source, "entity_class"));
+        ForgeVehicleHosts.Snapshot hosts = hosts();
+        String identity = contract(hosts, SemanticFields.text(source, "identity"), SemanticFields.text(source, "entity_class"));
         if (identity == null || !"forge".equals(SemanticFields.text(source, "platform")) || !"1.7.10".equals(SemanticFields.text(source, "game_version"))) return record;
         SemanticValue raw = SemanticFields.get(source, "data"), bytes = SemanticFields.get(raw, "raw");
         if (bytes == null || bytes.type != SemanticValue.Type.BYTES || !NbtSnapshot.DATA_TYPE.equals(SemanticFields.text(raw, "data_type"))
@@ -61,7 +80,7 @@ public final class ForgeVehicleInput implements ContentSemantics.InputMapper {
                 || !ForgeSemanticNbt.project(tag).equals(SemanticFields.get(old, "properties"))) return record;
         } else if (old == null || old.type != SemanticValue.Type.PROPERTIES
             || !new HashSet<>(Arrays.asList("platform", "game_version", "identity", "entity_class", "data")).containsAll(old.propertyValues().keySet())) return record;
-        SemanticValue pose = EntityPose.fromRecord(record.value), state = state(identity, tag, EntityPose.position(pose), SemanticFields.text(source, "entity_class"));
+        SemanticValue pose = EntityPose.fromRecord(record.value), state = state(identity, tag, EntityPose.position(pose), SemanticFields.text(source, "entity_class"), hosts.adapter(identity));
         if (state == null) return record;
         NBTTagList rotation = tag.getTagList("Rotation", 5);
         double[] point = EntityPose.position(pose);
@@ -78,7 +97,10 @@ public final class ForgeVehicleInput implements ContentSemantics.InputMapper {
     }
 
     public static SemanticValue state(String identity, NBTTagCompound tag, double[] local, String sourceClass) throws IOException {
-        club.heiqi.qz_architect.platform.forge.construction.ForgeVehicleHosts.Adapter host = club.heiqi.qz_architect.platform.forge.construction.ForgeVehicleHosts.adapter(identity);
+        return state(identity, tag, local, sourceClass, ForgeVehicleHosts.adapter(identity));
+    }
+
+    private static SemanticValue state(String identity, NBTTagCompound tag, double[] local, String sourceClass, ForgeVehicleHosts.Adapter host) throws IOException {
         if (host == null || !host.sourceDefaults(identity, sourceClass, tag)) return null;
         Set<String> known = new HashSet<>(GENERIC);
         host.sourceFields(sourceClass, tag, known);
@@ -123,8 +145,9 @@ public final class ForgeVehicleInput implements ContentSemantics.InputMapper {
     }
 
     /** 名称只能来自同名成品物品；规范Key与写入共用库存的无损往返。 */
-    public static List<Material> materials(Interpretation value) throws IOException {
-        club.heiqi.qz_architect.platform.forge.construction.ForgeVehicleHosts.Adapter host = club.heiqi.qz_architect.platform.forge.construction.ForgeVehicleHosts.adapter(value.identity);
+    public static List<Material> materials(Interpretation value) throws IOException { return materials(value, ForgeVehicleHosts.adapter(value.identity)); }
+
+    public static List<Material> materials(Interpretation value, ForgeVehicleHosts.Adapter host) throws IOException {
         if (host == null) throw new ForgeBlockContent.HostEncodingGap("当前宿主缺少车辆实现");
         String problem = host.problem(value.identity);
         if (!problem.isEmpty()) throw new ForgeBlockContent.HostEncodingGap(problem);
@@ -141,9 +164,11 @@ public final class ForgeVehicleInput implements ContentSemantics.InputMapper {
         return Collections.singletonList(new Material(key.identity, key.damage, 1, key.tag()));
     }
 
-    public static NBTTagCompound encode(Interpretation value) throws IOException {
+    public static NBTTagCompound encode(Interpretation value) throws IOException { return encode(value, ForgeVehicleHosts.adapter(value.identity)); }
+
+    public static NBTTagCompound encode(Interpretation value, ForgeVehicleHosts.Adapter host) throws IOException {
         if (!value.semanticComplete) throw new ForgeBlockContent.HostEncodingGap(value.problem);
-        materials(value);
+        materials(value, host);
         SemanticValue pose = SemanticFields.get(value.state, "pose");
         float yaw = VanillaVehicles.heading(pose);
         double[] point = EntityPose.position(pose);
@@ -157,7 +182,7 @@ public final class ForgeVehicleInput implements ContentSemantics.InputMapper {
         if (name != null) result.setString("CustomName", name);
         SemanticValue inventory = SemanticFields.get(value.state, "inventory");
         if (inventory != null) result.setTag("Items", ForgeInventoryCodec.write(inventory, "Slot", false));
-        club.heiqi.qz_architect.platform.forge.construction.ForgeVehicleHosts.adapter(value.identity).encodeDefaults(value.identity, result);
+        host.encodeDefaults(value.identity, result);
         return result;
     }
 
