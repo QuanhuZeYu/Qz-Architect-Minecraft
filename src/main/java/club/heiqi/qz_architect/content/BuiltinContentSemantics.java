@@ -24,6 +24,11 @@ public final class BuiltinContentSemantics implements club.heiqi.qz_architect.co
     public void install() {
         ContentSemantics.registerInput("qz:inventory", "qz:vanilla", null, new ContentSemantics.InputMapper() {
             public boolean accepts(ContentRecord record) { return ContentRecord.ANNEX.equals(record.ref.partition) && club.heiqi.qz_architect.content.vanilla.VanillaContracts.INVENTORY.equals(record.contract); }
+            @Override public long interpretationWorkspaceBytes(ContentSemantics context, ContentRecord record) {
+                // 此映射仅重包不可变inventory树；无正式能力时走有限generic包装，外部接管后保留其全局工作区。
+                return context.capability(club.heiqi.qz_architect.core.construction.InventoryConstruction.CONTRACT) == null
+                    ? 65536 : context.maximumInterpretationBytes();
+            }
             public ContentRecord project(ContentRecord record, ContentRecord source) throws IOException {
                 SemanticValue inventory = SemanticFields.get(record.value, "data");
                 if (inventory == null) throw new IOException("库存附件缺少data：" + record.ref);
@@ -33,6 +38,11 @@ public final class BuiltinContentSemantics implements club.heiqi.qz_architect.co
         club.heiqi.qz_architect.content.vanilla.VanillaPlaceableEntities.install();
         club.heiqi.qz_architect.content.vanilla.VanillaVehicles.install();
         ContentSemantics.Capability capability = new ContentSemantics.Capability() {
+
+            @Override
+            public long interpretationWorkspaceBytes(ContentSemantics context, ContentRecord record) {
+                return delegatesTransform(record.value) ? context.maximumInterpretationBytes() : maximumInterpretationBytes();
+            }
 
             @Override
             public club.heiqi.qz_architect.core.construction.ConstructionData.Neighborhood neighborhood(
@@ -115,6 +125,15 @@ public final class BuiltinContentSemantics implements club.heiqi.qz_architect.co
         };
         for (String identity : VanillaSpatialContracts.identities()
             .keySet()) ContentSemantics.register(identity, "qz:vanilla", null, capability);
+    }
+
+    /** 本提供者的transform会按这两类形状调用外部能力；新增委托入口须同步保持工作区声明保守。 */
+    private static boolean delegatesTransform(SemanticValue state) {
+        if (state == null || state.type != SemanticValue.Type.PROPERTIES) return true;
+        if (SemanticFields.get(SemanticFields.get(state, "relations"), "main") != null) return true;
+        for (String name : state.propertyValues().keySet())
+            if (name.startsWith("material_") || name.startsWith("moving_")) return true;
+        return false;
     }
 
     /** 旧正式记录允许省略缺省字段；解释时显式化，保证目标与宿主观察共享比较语义。 */

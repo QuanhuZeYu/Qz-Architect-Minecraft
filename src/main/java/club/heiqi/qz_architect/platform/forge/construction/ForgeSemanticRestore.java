@@ -35,8 +35,8 @@ final class ForgeSemanticRestore {
     }
 
     private long inputBytes(ContentRecord record) throws IOException {
-        // 复用输入mapper的投影扫描口径，剔除与本方块无关的全局实体解释常量。
-        return Math.subtractExact(host.semantics().interpretationBytes(record), host.semantics().maximumInterpretationBytes());
+        // 本业务独立声明方块解释工作区；仅复用投影资料包络，不从可细化的总额度反推固定项。
+        return host.semantics().projectedDataBytes(record);
     }
 
     private long declaredBytes(ForgeCreativeRestoreContent.Cell source) throws IOException {
