@@ -160,18 +160,18 @@ public final class ForgeInventoryConstruction implements ConstructionCapability 
         }
     }
 
-    private static Access access(TileEntity tile, Target target, ForgeBlockContent content) {
+    private static Access access(TileEntity tile, Target target, ForgeBlockContent content, java.util.UUID actor) {
         ConstructionData.Interpretation owner = target.interpretation;
         ForgeBlockContent.Adapter adapter = owner == null ? null : content.adapter(owner.identity);
         // 实际槽工厂只接收既存载体；空现场沿默认size=-1及后续owner门禁返回正常冲突或能力缺口。
-        Access access = tile == null || adapter == null ? null : adapter.inventory(tile, owner);
+        Access access = tile == null || adapter == null ? null : adapter.inventory(tile, owner, actor);
         return access == null ? new DefaultAccess(tile) : access;
     }
 
     static Actual read(WorldServer world, int[] p, Target target, ForgeBlockContent content, java.util.UUID actor) throws IOException {
         String identity = (String) Block.blockRegistry.getNameForObject(world.getBlock(p[0], p[1], p[2]));
         TileEntity tile = world.getTileEntity(p[0], p[1], p[2]);
-        Access access = access(tile, target, content);
+        Access access = access(tile, target, content, actor);
         ConstructionData.Interpretation observed = content.observeContent(identity,
             world.getBlockMetadata(p[0], p[1], p[2]), tile, target.interpretation);
         String problem = observed.semanticComplete ? observed.problem : "宿主内容身份无法完整解释";
@@ -244,7 +244,7 @@ public final class ForgeInventoryConstruction implements ConstructionCapability 
 
     static Outcome execute(WorldServer world, int[] p, Action action, ForgeBlockContent content, java.util.UUID actor, java.util.function.BooleanSupplier active) throws IOException {
         TileEntity owner = world.getTileEntity(p[0], p[1], p[2]);
-        return fill(action, () -> access(world.getTileEntity(p[0], p[1], p[2]), action.target, content), () -> read(world, p, action.target, content, actor),
+        return fill(action, () -> access(world.getTileEntity(p[0], p[1], p[2]), action.target, content, actor), () -> read(world, p, action.target, content, actor),
             () -> active.getAsBoolean() && liveOwner(world, p, action.target, content, actor, owner)
                 && ForgeChestNames.ownerMatches(action.target, owner)
                 && (action.target.interpretation == null

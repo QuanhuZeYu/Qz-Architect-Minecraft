@@ -129,6 +129,9 @@ public final class ForgeBlockContent {
         /** 仅声明本格实际槽访问；所属主体、材料与写后回执仍由库存施工统一裁决。 */
         default club.heiqi.qz_architect.platform.forge.construction.ForgeInventoryConstruction.Access inventory(
             TileEntity tile, Interpretation owner) { return null; }
+        /** 同一库存用途的固定施工作者；旧扩展继续沿无施工作者入口。 */
+        default club.heiqi.qz_architect.platform.forge.construction.ForgeInventoryConstruction.Access inventory(
+            TileEntity tile, Interpretation owner, java.util.UUID actor) { return inventory(tile, owner); }
 
         default long maximumStateBytes() {
             return 65536;
