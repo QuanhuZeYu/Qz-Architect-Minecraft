@@ -284,13 +284,7 @@ final class InstanceInteraction implements AutoCloseable {
         if (!canConfigure() || direction(axis, reverse)) return;
         // 方向使用世界轴，其余配置沿用最新服务器事实。
         ConstructionConfig previous = facts.get().construction;
-        ConstructionConfig next = new ConstructionConfig(
-            axis,
-            reverse,
-            previous.chunkSlices,
-            previous.force,
-            previous.retainConnections,
-            previous.tracking);
+        ConstructionConfig next = previous.withOrder(axis, reverse);
         submit("order_saving", "order_saved", reply -> session.configureConstruction(id, next, reply));
     }
 
@@ -299,6 +293,36 @@ final class InstanceInteraction implements AutoCloseable {
         if (!canConfigure() || facts.get().construction.tracking == tracking) return;
         ConstructionConfig config = facts.get().construction.withTracking(tracking);
         submit("order_saving", "order_saved", reply -> session.configureConstruction(id, config, reply));
+    }
+
+    boolean fillInventory() { return facts.get() != null && facts.get().construction.initialContents.inventory; }
+    boolean fillFluids() { return facts.get() != null && facts.get().construction.initialContents.fluids; }
+    boolean fillEnergy() { return facts.get() != null && facts.get().construction.initialContents.energy; }
+
+    void fillInventory(boolean enabled) {
+        contents(previous -> previous.withInitialContents(new ConstructionConfig.InitialContents(
+            enabled, previous.initialContents.fluids, previous.initialContents.energy)));
+    }
+    void fillFluids(boolean enabled) {
+        contents(previous -> previous.withInitialContents(new ConstructionConfig.InitialContents(
+            previous.initialContents.inventory, enabled, previous.initialContents.energy)));
+    }
+    void fillEnergy(boolean enabled) {
+        contents(previous -> previous.withInitialContents(new ConstructionConfig.InitialContents(
+            previous.initialContents.inventory, previous.initialContents.fluids, enabled)));
+    }
+    private void contents(java.util.function.UnaryOperator<ConstructionConfig> change) {
+        poll();
+        if (!canConfigure()) return;
+        ConstructionConfig previous = facts.get().construction, next = change.apply(previous);
+        if (previous.initialContents.equals(next.initialContents)) return;
+        submit("contents_saving", "contents_saved", reply -> session.configureConstruction(id, next, reply), result -> {
+            if (result.success() && (facts.get() == null
+                || !next.initialContents.equals(facts.get().construction.initialContents))) {
+                notice.set("");
+                problem.set(text.text("contents_changed"));
+            }
+        });
     }
 
     private void submit(String pending, String success, Consumer<Consumer<SingleplayerSession.Outcome<UUID>>> action) {

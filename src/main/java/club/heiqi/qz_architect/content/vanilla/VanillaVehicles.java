@@ -26,6 +26,16 @@ public final class VanillaVehicles implements ContentSemantics.Capability {
 
     public static int slots(String identity) { return CHEST.equals(identity) ? 27 : HOPPER.equals(identity) ? 5 : 0; }
 
+    @Override public SemanticValue constructionState(ContentSemantics context, String identity, SemanticValue state,
+        club.heiqi.qz_architect.core.construction.ConstructionConfig.InitialContents contents) {
+        if (contents.inventory || slots(identity) == 0 || state == null || state.type != SemanticValue.Type.PROPERTIES) return state;
+        SemanticValue data = SemanticFields.get(state, "data");
+        if (data != null && data.type != SemanticValue.Type.PROPERTIES) return state;
+        // 正式实体包装只剥本族已声明的库存；原 source/raw、命名与姿态仍由原记录持有。
+        SemanticValue target = SemanticFields.without(state, "inventory");
+        return data == null ? target : SemanticFields.with(target, "data", SemanticFields.without(data, "inventory"));
+    }
+
     @Override public ConstructionData.Interpretation interpret(ContentRecord record) throws IOException {
         SemanticValue state = SemanticFields.get(record.value, "data");
         if (state == null) state = record.value;
@@ -37,7 +47,8 @@ public final class VanillaVehicles implements ContentSemantics.Capability {
             problem = "车辆命名状态无法通过生存物品安装";
         if ("".equals(SemanticFields.text(state, "name"))) state = SemanticFields.without(state, "name");
         SemanticValue inventory = SemanticFields.get(state, "inventory");
-        if (slots(record.contract) != 0 && (inventory == null || SemanticFields.integer(inventory, "slots", -1) != slots(record.contract)))
+        // 缺省库存表达未指定初装目标；声明库存时继续守真实槽数，捕获仍提供完整库存。
+        if (slots(record.contract) != 0 && inventory != null && SemanticFields.integer(inventory, "slots", -1) != slots(record.contract))
             problem = "车辆目标库存槽数不完整";
         if (slots(record.contract) == 0 && inventory != null) problem = "该车辆没有装载库存";
         return new ConstructionData.Interpretation(record.contract, state, false,

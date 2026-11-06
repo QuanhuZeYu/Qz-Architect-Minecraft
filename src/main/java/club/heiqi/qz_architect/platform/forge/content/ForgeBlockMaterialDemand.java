@@ -30,7 +30,33 @@ public final class ForgeBlockMaterialDemand {
         if (current()) return;
         ForgeBlockContent host = ForgeBlockContent.snapshot();
         club.heiqi.qz_architect.core.content.ContentSemantics fixed = host.semantics();
-        MaterialDemandResolver.Capability capability = new MaterialDemandResolver.Capability() {
+        MaterialDemandResolver.Capability capability = capability(fixed, host);
+        for (String identity : fixed.identities()) {
+            registerDefault(resolver, ContentRecord.ENTRY, identity, capability);
+            registerDefault(resolver, ContentRecord.COMPOSITE, identity, capability);
+        }
+        for (String identity : club.heiqi.qz_architect.content.vanilla.VanillaPlaceableEntities.IDENTITIES)
+            registerDefault(resolver, ContentRecord.ENTITY, identity, capability);
+        for (String identity : club.heiqi.qz_architect.content.vanilla.VanillaVehicles.IDENTITIES)
+            registerDefault(resolver, ContentRecord.ENTITY, identity, capability);
+        for (String identity : fixed.identities()) registerDefault(resolver, ContentRecord.ENTITY, identity, capability);
+        registerDefault(resolver, ContentRecord.ENTITY, "qz:entity", capability);
+        registerDefault(resolver, ContentRecord.ENTITY, "forge:entity_source", capability);
+        // 历史替换件 ENTRY 经同一解释器读取来源凭据，不为原始宿主身份另立材料语义。
+        for (String identity : host.hostAliases()) registerDefault(resolver, ContentRecord.ENTRY, identity, capability);
+        registerDefault(resolver, ContentRecord.SOURCE, "forge:block_source", capability);
+        revision = host.revision();
+    }
+
+    private static MaterialDemandResolver.Capability capability(
+        club.heiqi.qz_architect.core.content.ContentSemantics fixed, ForgeBlockContent host) {
+        return new MaterialDemandResolver.Capability() {
+
+            @Override
+            public MaterialDemandResolver.Capability forConstruction(
+                club.heiqi.qz_architect.core.construction.ConstructionConfig.InitialContents contents) {
+                return capability(fixed.forConstruction(contents), host);
+            }
 
             @Override
             public Resolution resolve(Unit unit) throws IOException {
@@ -81,21 +107,6 @@ public final class ForgeBlockMaterialDemand {
                     && !target.interpretation.primary() ? Resolution.empty() : result;
             }
         };
-        for (String identity : fixed.identities()) {
-            registerDefault(resolver, ContentRecord.ENTRY, identity, capability);
-            registerDefault(resolver, ContentRecord.COMPOSITE, identity, capability);
-        }
-        for (String identity : club.heiqi.qz_architect.content.vanilla.VanillaPlaceableEntities.IDENTITIES)
-            registerDefault(resolver, ContentRecord.ENTITY, identity, capability);
-        for (String identity : club.heiqi.qz_architect.content.vanilla.VanillaVehicles.IDENTITIES)
-            registerDefault(resolver, ContentRecord.ENTITY, identity, capability);
-        for (String identity : fixed.identities()) registerDefault(resolver, ContentRecord.ENTITY, identity, capability);
-        registerDefault(resolver, ContentRecord.ENTITY, "qz:entity", capability);
-        registerDefault(resolver, ContentRecord.ENTITY, "forge:entity_source", capability);
-        // 历史替换件 ENTRY 经同一解释器读取来源凭据，不为原始宿主身份另立材料语义。
-        for (String identity : host.hostAliases()) registerDefault(resolver, ContentRecord.ENTRY, identity, capability);
-        registerDefault(resolver, ContentRecord.SOURCE, "forge:block_source", capability);
-        revision = host.revision();
     }
 
     private static void registerDefault(MaterialDemandResolver resolver, String partition, String identity,

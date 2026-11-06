@@ -486,13 +486,15 @@ public final class ServerRuntime implements SingleplayerSession.Backend {
         if (fixed.contentProblem != null && !fixed.contentProblem.isEmpty())
             throw new IllegalArgumentException("实例内容不可用：" + fixed.contentProblem);
         MaterialDemandService.Subscription subscription = materialDemands
-            .page(library.file(fixed.content.id), fixed.content, query, cursor, result -> {
+            .page(library.file(fixed.content.id), fixed.content, fixed.construction.initialContents, query, cursor, result -> {
                 Outcome<MaterialDemand.Page> checked = result;
                 try {
                     requireReady();
                     InstanceFacts current = instance(id);
                     authorize(current);
-                    if (!fixed.content.equals(current.content)) throw new IllegalArgumentException("实例内容已变化，请刷新材料需求");
+                    if (!fixed.content.equals(current.content)
+                        || !fixed.construction.initialContents.equals(current.construction.initialContents))
+                        throw new IllegalArgumentException("实例内容或初装设置已变化，请刷新材料需求");
                     if (current.contentProblem != null && !current.contentProblem.isEmpty())
                         throw new IllegalArgumentException("实例内容不可用：" + current.contentProblem);
                 } catch (IllegalArgumentException failure) {
@@ -597,7 +599,7 @@ public final class ServerRuntime implements SingleplayerSession.Backend {
             try {
                 InstanceFacts facts = instance(id);
                 authorize(facts);
-                if (constructionBusy(id)) throw new IllegalArgumentException("请先停止实例建造再修改顺序");
+                if (constructionBusy(id)) throw new IllegalArgumentException("请先停止实例建造并待收尾完成后修改建造设置");
                 club.heiqi.qz_architect.core.instance.InstanceSnapshot candidate = instances
                     .replace(facts.construction(config));
                 save(candidate, id, reply);

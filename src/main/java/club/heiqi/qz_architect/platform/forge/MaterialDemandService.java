@@ -15,6 +15,7 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
 import club.heiqi.qz_architect.core.material.InventoryMaterialDemand;
+import club.heiqi.qz_architect.core.construction.ConstructionConfig.InitialContents;
 import club.heiqi.qz_architect.platform.forge.instance.ForgeMaterialSupplies;
 import club.heiqi.qz_architect.core.library.BlueprintIdentity;
 import club.heiqi.qz_architect.core.material.MaterialDemand;
@@ -161,6 +162,13 @@ final class MaterialDemandService implements AutoCloseable {
             reply);
     }
 
+    Subscription page(Path card, BlueprintIdentity identity, InitialContents contents, String query, String cursor,
+        Consumer<Outcome<MaterialDemand.Page>> reply) {
+        validateQuery(query, cursor);
+        return read(identity, fixed -> cache.page(card, identity, fixed, query, cursor, false), false,
+            (page, keys, supplies, selectionFacts) -> page, reply, null, java.util.Objects.requireNonNull(contents));
+    }
+
     /** 不透明精确键由工作者逐项计算；宿主只按键查库存。 */
     static final class PreparedPage {
 
@@ -238,11 +246,18 @@ final class MaterialDemandService implements AutoCloseable {
 
     private <T> Subscription read(BlueprintIdentity identity, Query query, boolean prepared, Mapping<T> mapping,
         Consumer<Outcome<T>> reply) {
-        return read(identity, query, prepared, mapping, reply, null);
+        return read(identity, query, prepared, mapping, reply, null, null);
     }
 
     private <T> Subscription read(BlueprintIdentity identity, Query query, boolean prepared, Mapping<T> mapping,
         Consumer<Outcome<T>> reply, MaterialDemandResolver.Selection selection) {
+        InitialContents contents = selection instanceof InstanceDemandSelection
+            ? ((InstanceDemandSelection) selection).facts.construction.initialContents : null;
+        return read(identity, query, prepared, mapping, reply, selection, contents);
+    }
+
+    private <T> Subscription read(BlueprintIdentity identity, Query query, boolean prepared, Mapping<T> mapping,
+        Consumer<Outcome<T>> reply, MaterialDemandResolver.Selection selection, InitialContents contents) {
         if (closed) throw new IllegalArgumentException("材料查询会话已关闭");
         refreshBlocks();
         synchronized (lock) {
@@ -254,15 +269,18 @@ final class MaterialDemandService implements AutoCloseable {
                 reply.accept(Outcome.failed("材料查询正在处理，请稍后重试"));
                 return () -> {};
             }
+            MaterialDemandResolver.Snapshot fixed = resolver.snapshot();
+            if (contents != null) fixed = fixed.forConstruction(contents);
             Request<T> request = new Request<>(
                 identity,
-                resolver.snapshot(),
+                fixed,
                 contentRevision.get(),
                 query,
                 prepared,
                 mapping,
                 reply,
-                selection);
+                selection,
+                contents);
             requests.add(request);
             scheduleLocked();
             return request;
@@ -280,6 +298,7 @@ final class MaterialDemandService implements AutoCloseable {
         final BlueprintIdentity identity;
         final MaterialDemandResolver.Selection selection;
         final MaterialDemandResolver.Snapshot fixed;
+        final InitialContents contents;
         final long version;
         final ForgeMaterialSupplies.Snapshot supplies;
         final Query query;
@@ -294,8 +313,9 @@ final class MaterialDemandService implements AutoCloseable {
 
         Request(BlueprintIdentity identity, MaterialDemandResolver.Snapshot fixed, long version, Query query,
             boolean prepared, Mapping<T> mapping, Consumer<Outcome<T>> reply,
-            MaterialDemandResolver.Selection selection) {
+            MaterialDemandResolver.Selection selection, InitialContents contents) {
             this.selection = selection;
+            this.contents = contents;
             this.supplies = selection instanceof InstanceDemandSelection ? ((InstanceDemandSelection) selection).supplies
                 : ForgeMaterialSupplies.snapshot();
             this.identity = identity;
@@ -457,6 +477,7 @@ final class MaterialDemandService implements AutoCloseable {
             for (int i = 0; i < live.size(); i++) {
                 Request<?> request = live.get((start + i) % live.size());
                 if (!selected.identity.equals(request.identity)
+                    || !java.util.Objects.equals(selected.contents, request.contents)
                     || !(selected.selection == null ? request.selection == null
                         : request.selection != null && selected.selection.key().equals(request.selection.key()))) continue;
                 try {

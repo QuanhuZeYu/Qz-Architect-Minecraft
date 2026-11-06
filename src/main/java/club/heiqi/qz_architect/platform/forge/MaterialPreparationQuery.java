@@ -81,7 +81,8 @@ final class MaterialPreparationQuery implements MaterialDemandService.Subscripti
     private InstanceFacts validate() {
         InstanceFacts facts = current.get();
         if (!facts.contentAvailable() || !target.equals(CompletionPages.file(progressRoot, facts).toString())
-            || facts.construction.tracking != fixed.construction.tracking)
+            || facts.construction.tracking != fixed.construction.tracking
+            || !facts.construction.initialContents.equals(fixed.construction.initialContents))
             throw new IllegalArgumentException("实例目标或材料模式已变化，请刷新");
         return facts;
     }

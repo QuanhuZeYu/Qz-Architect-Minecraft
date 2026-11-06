@@ -34,7 +34,7 @@ final class InstanceDemandSelections {
         // 额度只计算在途扫描；完成快照仍监听失效，供分页和再次打开时复用。
         if (scanning() >= MAX_SCANNING) throw new IllegalArgumentException("实例材料观察用途已达上限");
         MaterialDemandResolver current = resolver.get();
-        MaterialDemandResolver.Snapshot fixed = current.snapshot();
+        MaterialDemandResolver.Snapshot fixed = current.snapshot().forConstruction(facts.construction.initialContents);
         InstanceDemandSelection value = facts.construction.tracking == Tracking.STATIC
             ? new StaticInstanceDemandSelection(facts, progressRoot, fixed, current::revision, contentRevision, wake)
             : new DynamicInstanceDemandSelection(facts, world, progressRoot, fixed, current::revision, contentRevision, wake);

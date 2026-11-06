@@ -23,6 +23,7 @@ import club.heiqi.uilib.ui.scene.control.ScenePagination;
 import club.heiqi.uilib.ui.scene.control.SceneTableAppearance;
 import club.heiqi.uilib.ui.scene.control.SceneTooltip;
 import club.heiqi.uilib.ui.scene.control.SceneSelect;
+import club.heiqi.uilib.ui.scene.control.SceneSwitch;
 import club.heiqi.uilib.ui.scene.host.ScenePageContext;
 import club.heiqi.uilib.ui.scene.layout.Size;
 import club.heiqi.uilib.ui.scene.node.SceneNode;
@@ -67,6 +68,19 @@ final class InstanceConstructionView {
             next -> model.configure(next.axis, next.reverse), () -> text.text("order_title"), page.theme())
             .size(Size.fill(1), Size.natural())
             .bind(NodeBinding.value(model::canConfigure, SceneNode::enabled)));
+        SceneNode contents = ui.section(settings, "contents_title", "contents_hint");
+        SceneNode inventory = ui.actions(contents);
+        inventory.add(SceneSwitch.create(page, model::fillInventory, () -> text.text("contents_inventory"), page.theme(),
+            model::fillInventory, false).bind(NodeBinding.value(model::canConfigure, SceneNode::enabled)));
+        ui.label(inventory, "contents_inventory", false);
+        SceneNode fluids = ui.actions(contents);
+        fluids.add(SceneSwitch.create(page, model::fillFluids, () -> text.text("contents_fluids"), page.theme(),
+            model::fillFluids, false).bind(NodeBinding.value(model::canConfigure, SceneNode::enabled)));
+        ui.label(fluids, "contents_fluids", false);
+        SceneNode energy = ui.actions(contents);
+        energy.add(SceneSwitch.create(page, model::fillEnergy, () -> text.text("contents_energy"), page.theme(),
+            model::fillEnergy, false).bind(NodeBinding.value(model::canConfigure, SceneNode::enabled)));
+        ui.label(energy, "contents_energy", false);
         ui.text(settings, () -> model.constructionBusy() ? text.text("order_locked") : "", true);
 
         SceneNode preparation = ui.card(PanelStyle.cell(columns));

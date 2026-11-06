@@ -22,6 +22,7 @@ abstract class InstanceDemandSelection implements MaterialDemandResolver.Selecti
     protected static final long MAX_BYTES = 16L * 1024 * 1024;
     protected final InstanceFacts facts;
     protected final ForgeBlockContent content;
+    protected final club.heiqi.qz_architect.core.content.ContentSemantics targetSemantics;
     protected final Runnable wake;
     protected volatile long unsupported;
     protected volatile boolean changed, closed, finished;
@@ -48,12 +49,13 @@ abstract class InstanceDemandSelection implements MaterialDemandResolver.Selecti
         basis = CompletionPages.file(progressRoot, facts).toString();
         semanticRevision = club.heiqi.qz_architect.core.content.ContentSemantics.currentRevision();
         content = ForgeBlockContent.snapshot();
+        targetSemantics = content.semantics().forConstruction(facts.construction.initialContents);
     }
 
     @Override
     public final String key() { return key; }
     @Override
-    public final String basis() { return basis + ":" + tracking(); }
+    public final String basis() { return basis + ":" + tracking() + ":" + facts.construction.initialContents.key(); }
     @Override
     public final long unsupported() { return unsupported; }
     @Override
@@ -68,6 +70,7 @@ abstract class InstanceDemandSelection implements MaterialDemandResolver.Selecti
     boolean scanning() { return !finished && !closed; }
     boolean reusable(InstanceFacts current, Path progressRoot) {
         return finished && !invalid() && tracking() == current.construction.tracking
+            && facts.construction.initialContents.equals(current.construction.initialContents)
             && basis.equals(CompletionPages.file(progressRoot, current).toString());
     }
     boolean progressReady() { return true; }
@@ -80,7 +83,7 @@ abstract class InstanceDemandSelection implements MaterialDemandResolver.Selecti
         if (!accepts()) return null;
         ConstructionData.Prepared prepared = preparation.prepare(reader,
             new ConstructionData.Target(x, y, z, unit.content.ref), MAX_BYTES, ConstructionPreparation.TARGET_BYTES,
-            content.semantics(), facts.transform, System.nanoTime() + 2_000_000L);
+            targetSemantics, facts.transform, System.nanoTime() + 2_000_000L);
         readingPreparation = prepared.targets.isEmpty();
         if (readingPreparation) {
             if (prepared.minimum > MAX_BYTES) throw new IOException("单个材料解释超过有界工作集");
@@ -106,13 +109,14 @@ abstract class InstanceDemandSelection implements MaterialDemandResolver.Selecti
             return selectEntity(reader, record, full, full.memoryBytes());
         }
         if (!club.heiqi.qz_architect.content.vanilla.VanillaContracts.INVENTORY.equals(record.contract)) return extra(full);
+        if (!facts.construction.initialContents.inventory) return Resolution.empty();
         if (!accepts()) return null;
         long x = club.heiqi.qz_architect.core.content.SemanticFields.get(record.value, "x").bits();
         long y = club.heiqi.qz_architect.core.content.SemanticFields.get(record.value, "y").bits();
         long z = club.heiqi.qz_architect.core.content.SemanticFields.get(record.value, "z").bits();
         ConstructionData.Prepared prepared = preparation.prepare(reader,
             new ConstructionData.Target(x, y, z, reader.cellReference(x, y, z)), MAX_BYTES,
-            ConstructionPreparation.TARGET_BYTES, content.semantics(), facts.transform, System.nanoTime() + 2_000_000L);
+            ConstructionPreparation.TARGET_BYTES, targetSemantics, facts.transform, System.nanoTime() + 2_000_000L);
         readingPreparation = prepared.targets.isEmpty();
         if (readingPreparation) {
             if (prepared.minimum > MAX_BYTES) throw new IOException("单个库存解释超过有界工作集");
@@ -151,7 +155,7 @@ abstract class InstanceDemandSelection implements MaterialDemandResolver.Selecti
         // SOURCE目标和full仍由外层持有；实例解释用于现场观察，正文按同一身份共享一次。
         long available = Math.max(0, MAX_BYTES - otherHeld);
         ConstructionData.Prepared prepared = entityPreparation.prepare(reader, record, available,
-            ConstructionPreparation.TARGET_BYTES, content.semantics(), facts.transform, System.nanoTime() + 2_000_000L);
+            ConstructionPreparation.TARGET_BYTES, targetSemantics, facts.transform, System.nanoTime() + 2_000_000L);
         readingPreparation = prepared.targets.isEmpty();
         if (prepared.minimum > available) {
             entityPreparation.clear();
