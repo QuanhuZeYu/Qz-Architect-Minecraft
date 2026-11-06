@@ -1,8 +1,10 @@
 package club.heiqi.qz_architect.platform.forge.construction;
 
 import java.io.IOException;
+import java.util.UUID;
 
 import net.minecraft.block.Block;
+import net.minecraft.entity.player.EntityPlayerMP;
 import net.minecraft.item.Item;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.tileentity.TileEntity;
@@ -82,8 +84,14 @@ final class ForgeBlockInstallation {
         return ForgeDirection.UNKNOWN;
     }
 
-    static void configure(TileEntity tile, String identity, SemanticValue state, int metadata, club.heiqi.qz_architect.platform.forge.content.ForgeBlockContent.Adapter adapter) throws IOException {
+    static void configure(TileEntity tile, String identity, SemanticValue state, int metadata, ForgeBlockContent.Adapter adapter) throws IOException {
+        configure(tile, identity, state, metadata, adapter, null);
+    }
+
+    static void configure(TileEntity tile, String identity, SemanticValue state, int metadata, ForgeBlockContent.Adapter adapter, UUID actor) throws IOException {
         if (tile == null) throw new IOException("安装主体没有生成声明的方块实体：" + identity);
+        World world = tile.getWorldObj();
+        requireActor(world, actor);
         if (club.heiqi.qz_architect.content.vanilla.VanillaChestNames.supports(identity)) {
             ForgeChestNames.configure(tile, state);
             return;
@@ -115,10 +123,11 @@ final class ForgeBlockInstallation {
             fresh.setByte("note", (byte) number(state, "note", 0));
             changed = true;
         }
-        if (adapter != null) changed |= adapter.configure(tile, fresh, state, metadata);
+        if (adapter != null) changed |= adapter.configure(tile, fresh, state, metadata, actor);
+        requireActor(world, actor);
         if (changed) {
-            Object token = adapter == null ? null : adapter.prepareConfiguration(tile, state, metadata);
-            World world = tile.getWorldObj();
+            Object token = adapter == null ? null : adapter.prepareConfiguration(tile, state, metadata, actor);
+            requireActor(world, actor);
             tile.getBlockType();
             tile.setWorldObj(null);
             try {
@@ -128,8 +137,28 @@ final class ForgeBlockInstallation {
             }
             // 只在原生读取成功、世界引用恢复后处理派生状态；后置失败仍保留已变更NBT，异常交原执行边界。
             tile.markDirty();
-            if (adapter != null) adapter.afterConfiguration(tile, state, metadata, token);
+            requireActor(world, actor);
+            if (adapter != null) adapter.afterConfiguration(tile, state, metadata, token, actor);
+            requireActor(world, actor);
         }
+    }
+
+    /** 只解析本世界当前在线的真实玩家；null 保留旧无施工作者调用的兼容行为。 */
+    static EntityPlayerMP requireActor(World world, UUID actor) throws IOException {
+        if (actor == null) return null;
+        EntityPlayerMP player = findActor(world, actor);
+        if (player != null) return player;
+        throw new ForgeBlockContent.HostEncodingGap("施工作者不在当前服务器世界，无法执行真实玩家配置");
+    }
+
+    /** 缺席、死亡或离开本世界是正常现场失效，由写入者按是否已受理写入归属回执。 */
+    static EntityPlayerMP findActor(World world, UUID actor) {
+        if (actor != null && world != null && !world.isRemote) for (Object entry : world.playerEntities) {
+            if (!(entry instanceof EntityPlayerMP)) continue;
+            EntityPlayerMP player = (EntityPlayerMP) entry;
+            if (actor.equals(player.getUniqueID()) && player.worldObj == world && !player.isDead) return player;
+        }
+        return null;
     }
 
     private static String text(SemanticValue state, String name) {

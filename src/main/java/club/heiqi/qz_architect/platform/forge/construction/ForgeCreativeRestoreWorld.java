@@ -32,6 +32,7 @@ final class ForgeCreativeRestoreWorld implements CreativeRestoreJob.WorldAccess 
 
     private final Thread host = Thread.currentThread();
     private final WorldServer world;
+    private final UUID actor;
     private final ForgeBlockContent content;
     private final ForgeConstructionChunks chunks;
     private final ForgeBlockPlacement placement;
@@ -45,6 +46,11 @@ final class ForgeCreativeRestoreWorld implements CreativeRestoreJob.WorldAccess 
     }
 
     ForgeCreativeRestoreWorld(InstanceFacts facts, WorldServer world) {
+        this(facts, world, null);
+    }
+
+    ForgeCreativeRestoreWorld(InstanceFacts facts, WorldServer world, UUID actor) {
+        this.actor = actor;
         if (world == null || world.isRemote || world.provider.dimensionId != facts.dimension)
             throw new IllegalArgumentException("创造恢复世界与实例不符");
         this.world = world;
@@ -63,6 +69,12 @@ final class ForgeCreativeRestoreWorld implements CreativeRestoreJob.WorldAccess 
         if (Thread.currentThread() != host) throw new ConstructionFailure("创造恢复世界操作必须在服务器线程");
         if (closed) throw new ConstructionFailure("创造恢复世界端口已关闭");
         if (world.captureBlockSnapshots) throw new IOException("世界正在捕获其他操作，不能恢复原始数据");
+    }
+
+    private void requireActor() throws IOException {
+        net.minecraft.entity.player.EntityPlayerMP player = ForgeBlockInstallation.requireActor(world, actor);
+        if (player != null && !player.capabilities.isCreativeMode)
+            throw new ForgeBlockContent.HostEncodingGap("施工作者已离开创造模式，无法执行创造恢复");
     }
 
     static Block block(String identity) throws IOException {
@@ -102,6 +114,8 @@ final class ForgeCreativeRestoreWorld implements CreativeRestoreJob.WorldAccess 
 
     void apply(int stage, int x, int y, int z, String identity, int metadata, NBTTagCompound tag) throws IOException {
         requireHost();
+        // 已受理动作的邻居通知继续收尾；新写入与类型预检核本轮施工作者。
+        if (stage != 4) requireActor();
         if (stage == 6) {
             if (tag == null) {
                 // 内容扩展提供者的上半部工厂可返回 null，TE 需求由具体 metadata 的工厂结果确定。
@@ -136,6 +150,7 @@ final class ForgeCreativeRestoreWorld implements CreativeRestoreJob.WorldAccess 
     PreparedRestore prepareRestore(int phase, int x, int y, int z, String identity, int metadata,
         NBTTagCompound tag, RestoreTarget target) throws IOException {
         requireHost();
+        requireActor();
         if (phase != 0 && phase != 1 || target == null) throw new IllegalArgumentException("完整替换缺少正式目标或阶段无效");
         acquireUnit(x, y, z);
         ensureLightWindow();
@@ -153,8 +168,9 @@ final class ForgeCreativeRestoreWorld implements CreativeRestoreJob.WorldAccess 
         if (replacement != null && (replacement == previous || replacement.getWorldObj() != null))
             throw new ForgeBlockContent.HostEncodingGap("恢复新主体必须是本次尚未挂载的独立对象");
         RestoreContext context = new RestoreContext(content, target, phase, world, x, y, z, desired, metadata,
-            previousBlock, previousMetadata, previous, replacement);
+            previousBlock, previousMetadata, previous, replacement, actor);
         content.checkRemoval(context);
+        requireActor();
         Object token = content.beforeRestore(context);
         // 两个只读门禁可能调用原生提供者；返回前重新核验现场，前置缺口不得混为写后未知。
         requirePreviousContext(context);
@@ -168,7 +184,8 @@ final class ForgeCreativeRestoreWorld implements CreativeRestoreJob.WorldAccess 
     }
 
     private void requirePreviousContext(RestoreContext context) throws IOException {
-        if (context.content != content || context.world != world || world.getBlock(context.x, context.y, context.z) != context.previousBlock
+        requireActor();
+        if (!java.util.Objects.equals(context.actor, actor) || context.content != content || context.world != world || world.getBlock(context.x, context.y, context.z) != context.previousBlock
             || world.getBlockMetadata(context.x, context.y, context.z) != context.previousMetadata
             || world.getTileEntity(context.x, context.y, context.z) != context.previous)
             throw new ForgeBlockContent.HostEncodingGap("恢复写前的旧主体或世界格位已变化");
@@ -189,7 +206,9 @@ final class ForgeCreativeRestoreWorld implements CreativeRestoreJob.WorldAccess 
             || world.getTileEntity(context.x, context.y, context.z) != context.replacement)
             throw new IOException("完整替换后的世界主体或目标方块不符");
         if (context.replacement != null) requirePrevious(context.replacement, context.x, context.y, context.z);
+        requireActor();
         content.afterRestore(context, prepared.token);
+        requireActor();
         if (world.getTileEntity(context.x, context.y, context.z) != context.replacement
             || world.getBlock(context.x, context.y, context.z) != context.targetBlock
             || world.getBlockMetadata(context.x, context.y, context.z) != context.targetMetadata)

@@ -304,6 +304,14 @@ public final class ForgeConstructionWorld implements ConstructionCapability.Sour
 
     private boolean live() { return !closed && (player == null || player.valid.getAsBoolean()); }
 
+    private Outcome unavailableActor(boolean written) {
+        if (player == null || ForgeBlockInstallation.findActor(world, player.profile.getId()) != null) return null;
+        String reason = "施工作者不在当前服务器世界，无法执行真实玩家配置";
+        return written
+            ? new Outcome(Disposition.UNKNOWN, false, Collections.emptyList(), Collections.emptyList(), reason + "，已受理写入，保留预扣")
+            : unchanged(reason + "，未发起写入");
+    }
+
     private static Outcome unchanged(String reason) {
         return new Outcome(Disposition.UNCHANGED, false, Collections.emptyList(), Collections.emptyList(), reason);
     }
@@ -312,6 +320,8 @@ public final class ForgeConstructionWorld implements ConstructionCapability.Sour
     public Outcome execute(Action action) throws IOException {
         requireHost();
         if (!live()) return unchanged("当前施工玩家授权已失效，未发起写入");
+        Outcome actorProblem = unavailableActor(false);
+        if (actorProblem != null) return actorProblem;
         for (club.heiqi.qz_architect.core.construction.ConstructionData.Material material : action.materials) {
             String problem = supplies.problem(material);
             if (!problem.isEmpty()) return unchanged(problem);
@@ -396,6 +406,8 @@ public final class ForgeConstructionWorld implements ConstructionCapability.Sour
         if (content.customInstallation(action.identity, mode)) {
             int[] p = positions.get(0);
             // 物品安装由内容适配器负责；成功、半写或回调异常都保留同一个更新归属。
+            actorProblem = unavailableActor(false);
+            if (actorProblem != null) return actorProblem;
             placement.configured(p[0], p[1], p[2]);
             return content.install(world, p, action, player == null ? null : player.profile.getId(), this::live);
         }
@@ -422,6 +434,8 @@ public final class ForgeConstructionWorld implements ConstructionCapability.Sour
                 : unchanged("写入前目标安装缺少支撑或放置条件，未发起写入");
             if (!survival && matches(before, member)) continue;
             // 创造配置保留当前 TE 与库存；组合安装完全部成员后统一通知，保护床的完整组成。
+            actorProblem = unavailableActor(accepted);
+            if (actorProblem != null) return actorProblem;
             boolean written;
             if (!survival && before.identity.equals(member.identity)
                 && (member.tileEntity && before.tileEntity || content.internalTileEntity(member.target.interpretation)
@@ -435,6 +449,8 @@ public final class ForgeConstructionWorld implements ConstructionCapability.Sour
             accepted = true;
             // 受理回执即自身执行事实；世界后续变化由动态材料观察承担。
             if (written) {
+                actorProblem = unavailableActor(accepted);
+                if (actorProblem != null) return actorProblem;
                 placement.metadata(p[0], p[1], p[2], metadata[i]);
                 if (member.tileEntity) {
                     placement.configured(p[0], p[1], p[2]);
@@ -442,7 +458,7 @@ public final class ForgeConstructionWorld implements ConstructionCapability.Sour
                     world.getTileEntity(p[0], p[1], p[2]),
                     (String) Block.blockRegistry.getNameForObject(blocks.get(i)),
                     member.state,
-                    metadata[i], content.adapter(member.identity));
+                    metadata[i], content.adapter(member.identity), player == null ? null : player.profile.getId());
                 }
             }
         }

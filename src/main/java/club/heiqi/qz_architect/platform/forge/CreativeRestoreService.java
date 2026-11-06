@@ -67,7 +67,7 @@ final class CreativeRestoreService {
     }
 
     void restore(InstanceFacts facts, BlueprintLibrary library) {
-        authorize(facts, true);
+        EntityPlayerMP player = authorize(facts, true);
         if (active != null && busy(active)) throw new IllegalArgumentException("已有创造复原正在运行，请完成或停止后再开始");
         if (!facts.contentAvailable()) throw new IllegalArgumentException("实例蓝图不可用：" + facts.contentProblem);
         CreativeRestoreJob job = ForgeCreativeRestoreFactory.start(
@@ -81,7 +81,7 @@ final class CreativeRestoreService {
                 if (closing) return;
                 dirty.add(changed.instance);
                 if (changed.settled()) reportResult(facts.id, changed);
-            });
+            }, player.getUniqueID());
         // 同一世界串行运行覆盖作业，保护重叠实例；各实例保留最近一轮终态。
         jobs.put(facts.id, job);
         active = facts.id;

@@ -51,10 +51,20 @@ public final class ForgeBlockContent {
         public final net.minecraft.world.WorldServer world;
         public final Block targetBlock, previousBlock;
         public final TileEntity previous, replacement;
+        /** 本次受理的真实施工作者；旧调用缺省为 null，由内容能力明确裁决。 */
+        public final java.util.UUID actor;
 
         public RestoreContext(ForgeBlockContent content, RestoreTarget target, int phase,
             net.minecraft.world.WorldServer world, int x, int y, int z, Block targetBlock, int targetMetadata,
             Block previousBlock, int previousMetadata, TileEntity previous, TileEntity replacement) {
+            this(content, target, phase, world, x, y, z, targetBlock, targetMetadata,
+                previousBlock, previousMetadata, previous, replacement, null);
+        }
+
+        public RestoreContext(ForgeBlockContent content, RestoreTarget target, int phase,
+            net.minecraft.world.WorldServer world, int x, int y, int z, Block targetBlock, int targetMetadata,
+            Block previousBlock, int previousMetadata, TileEntity previous, TileEntity replacement, java.util.UUID actor) {
+            this.actor = actor;
             this.content = java.util.Objects.requireNonNull(content);
             this.target = java.util.Objects.requireNonNull(target);
             this.phase = phase; this.world = java.util.Objects.requireNonNull(world);
@@ -90,10 +100,14 @@ public final class ForgeBlockContent {
         default Interpretation observe(ForgeBlockContent content, String hostIdentity, int metadata, TileEntity tile, Interpretation target) throws IOException { return null; }
         /** 只将正式配置写入本次fresh NBT；原生运行状态在读取成功后由afterConfiguration处理。 */
         default boolean configure(TileEntity tile, NBTTagCompound tag, SemanticValue state, int metadata) throws IOException { return false; }
+        /** 施工作者在受理时固定；缺省委托旧扩展，宿主在世界线程核验真实玩家。 */
+        default boolean configure(TileEntity tile, NBTTagCompound tag, SemanticValue state, int metadata, java.util.UUID actor) throws IOException { return configure(tile, tag, state, metadata); }
         /** 宿主线程内只读预检原主体；返回仅供本次调用的凭据，原生读取可能重建内部对象，不持有跨动作资源。 */
         default Object prepareConfiguration(TileEntity tile, SemanticValue state, int metadata) throws IOException { return null; }
+        default Object prepareConfiguration(TileEntity tile, SemanticValue state, int metadata, java.util.UUID actor) throws IOException { return prepareConfiguration(tile, state, metadata); }
         /** 原生读取成功且世界引用恢复后刷新本主体派生状态；异常直接传播，不能声明配置已完成。 */
         default void afterConfiguration(TileEntity tile, SemanticValue state, int metadata, Object token) throws IOException {}
+        default void afterConfiguration(TileEntity tile, SemanticValue state, int metadata, Object token, java.util.UUID actor) throws IOException { afterConfiguration(tile, state, metadata, token); }
         /** 旧主体所有者的只读离开门禁；目标变成原版或空气时也不能绕过。 */
         default void checkRemoval(RestoreContext context) throws IOException {}
         /** 只读准入本次新主体；token仅在同次prepare到apply间存活，不得持有需异步释放的资源。 */

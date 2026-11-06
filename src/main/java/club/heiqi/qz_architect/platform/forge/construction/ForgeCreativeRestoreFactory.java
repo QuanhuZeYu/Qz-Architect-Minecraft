@@ -27,10 +27,16 @@ public final class ForgeCreativeRestoreFactory {
 
     public static CreativeRestoreJob start(InstanceFacts facts, WorldServer world, BlueprintLibrary library,
         ExecutorService worker, JobScheduler scheduler, SnapshotBudget budget, Consumer<CreativeRestoreJob> listener) {
+        return start(facts, world, library, worker, scheduler, budget, listener, null);
+    }
+
+    /** 受理时固定施工作者身份，实际玩家只在后续服务器世界调用中解析。 */
+    public static CreativeRestoreJob start(InstanceFacts facts, WorldServer world, BlueprintLibrary library,
+        ExecutorService worker, JobScheduler scheduler, SnapshotBudget budget, Consumer<CreativeRestoreJob> listener, UUID actor) {
         Objects.requireNonNull(facts);
         Objects.requireNonNull(library);
         // 格位使用实例变换，正文以完整来源恢复；已注册语义能力负责可表达方向的变换。
-        ForgeCreativeRestoreWorld access = new ForgeCreativeRestoreWorld(facts, world);
+        ForgeCreativeRestoreWorld access = new ForgeCreativeRestoreWorld(facts, world, actor);
         String context = "instance=" + facts.id
             + " round="
             + UUID.randomUUID()
