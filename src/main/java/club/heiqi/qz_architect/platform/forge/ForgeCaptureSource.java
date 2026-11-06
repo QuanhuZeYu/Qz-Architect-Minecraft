@@ -34,6 +34,10 @@ public final class ForgeCaptureSource implements CaptureJob.Source {
 
     public interface BlockSnapshot {
         default String machine(TileEntity tile) throws IOException { return null; }
+        /** 所属本地库存形状；代理/虚拟库存由内容提供者裁决，读取不得触发远端访问。负一表示无本地库存。 */
+        default int inventorySlots(TileEntity tile) throws IOException {
+            return tile instanceof net.minecraft.inventory.IInventory ? ((net.minecraft.inventory.IInventory) tile).getSizeInventory() : -1;
+        }
         default club.heiqi.qz_architect.core.content.SemanticValue relations(Chunk chunk, Block block, int metadata, int x, int y, int z, CaptureRequest request) { return null; }
         /** 宿主线程只读已持有位置，返回命名空间属性树；不得写世界、加载邻区块或保留平台对象，余量不足须抛空间异常。 */
         default SemanticValue observations(Chunk chunk, Block block, int metadata, int x, int y, int z, CaptureRequest request, long maximumBytes) throws IOException { return null; }
@@ -154,9 +158,9 @@ public final class ForgeCaptureSource implements CaptureJob.Source {
             // 逐格保守计入 Cell、集合引用与共享身份字符串；实现身份按 8 字节引用、32 字节字符串结构及 UTF-16 正文计费。
             // 观测引用计入固定成本，观测值树按memoryBytes计入；NBT另计复制与序列化缓冲余量。
             club.heiqi.qz_architect.core.content.SemanticValue relations = snapshot == null ? null : snapshot.relations(chunk, block, metadata, x, y, z, request);
-            int inventorySlots = tile instanceof net.minecraft.inventory.IInventory
-                ? ((net.minecraft.inventory.IInventory) tile).getSizeInventory()
-                : -1;
+            int inventorySlots = snapshot == null
+                ? (tile instanceof net.minecraft.inventory.IInventory ? ((net.minecraft.inventory.IInventory) tile).getSizeInventory() : -1)
+                : snapshot.inventorySlots(tile);
             long base = 216L + identity.length() * 2L
                 + version.length() * 2L
                 + implementation.length() * 2L
