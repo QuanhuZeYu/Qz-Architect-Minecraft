@@ -58,10 +58,7 @@ public final class VanillaVehicles implements ContentSemantics.Capability {
 
     /** 输入轴需要精确可编码，避免identity变换吞掉微小roll或pitch。 */
     public static float heading(SemanticValue pose) throws IOException {
-        float[] angles = EntityPose.yawPitch(pose);
-        if (angles == null || angles[1] != 0 || !VanillaPlaceableEntities.sameOrientation(pose, EntityPose.from(0, 0, 0, angles[0], 0)))
-            throw new IOException("车辆仅支持可精确表达的水平静止姿态");
-        return angles[0];
+        return EntityPose.horizontalHeading(pose);
     }
 
     @Override public SemanticValue transform(ContentSemantics context, String identity, SemanticValue state, SpatialTransform transform) throws IOException {

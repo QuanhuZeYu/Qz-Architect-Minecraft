@@ -40,6 +40,16 @@ public final class AppearanceMesh {
 
         private float[] vertices = new float[FLOATS_PER_VERTEX * 64];
         private int size;
+        private long maximumFloats = Long.MAX_VALUE;
+
+        /** 收紧整个输出的面数上限，包含已写顶点；后续逐顶点及整网格追加均在扩容前准入。 */
+        public Builder limitQuads(int maximumQuads) {
+            if (maximumQuads < 0) throw new VanillaBlockAppearance.BudgetUnavailable("当前共享面预算不足");
+            long limit = (long) maximumQuads * VERTICES_PER_QUAD * FLOATS_PER_VERTEX;
+            if (size > limit) throw new VanillaBlockAppearance.BudgetUnavailable("已有几何超出当前共享面预算");
+            maximumFloats = Math.min(maximumFloats, limit);
+            return this;
+        }
 
         public Builder vertex(float x, float y, float z, float u, float v, float red, float green, float blue,
             float alpha) {
@@ -78,9 +88,12 @@ public final class AppearanceMesh {
         }
 
         private void ensureCapacity(int additional) {
-            int required = size + additional;
+            if ((long) size + additional > maximumFloats)
+                throw new VanillaBlockAppearance.BudgetUnavailable("模型几何超出当前共享面预算");
+            int required = Math.addExact(size, additional);
             if (required > vertices.length) {
-                vertices = Arrays.copyOf(vertices, Math.max(required, vertices.length * 2));
+                long capacity = Math.max(required, (long) vertices.length * 2);
+                vertices = Arrays.copyOf(vertices, (int) Math.min(capacity, Math.min(maximumFloats, Integer.MAX_VALUE)));
             }
         }
     }

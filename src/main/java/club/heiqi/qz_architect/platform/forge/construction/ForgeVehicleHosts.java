@@ -63,6 +63,8 @@ public final class ForgeVehicleHosts {
         default boolean extensions(Entity entity, Map<?, ?> properties) throws IOException { return properties == null || properties.isEmpty(); }
         default boolean derivedData(Entity entity, NBTTagCompound data) throws IOException { return false; }
         default Entity captureOwner(Entity entity, WorldServer world, Chunk chunk, CaptureRequest request) throws IOException { return null; }
+        /** 捕获归属及其嵌套车辆判定共用受理时固定的用途视图。 */
+        default Entity captureOwner(Entity entity, WorldServer world, Chunk chunk, CaptureRequest request, Snapshot hosts) throws IOException { return captureOwner(entity, world, chunk, request); }
     }
     private static final ContentRegistry<Boolean> IDENTITIES = new ContentRegistry<>("content:vehicle");
     private static final Set<String> NAMES = new java.util.LinkedHashSet<>();
@@ -116,6 +118,13 @@ public final class ForgeVehicleHosts {
             for (Behavior behavior : behaviors) if (behavior.derivedData(entity, data)) return true;
             return false;
         }
+        public Entity captureOwner(Entity entity, WorldServer world, Chunk chunk, CaptureRequest request) throws IOException {
+            for (Behavior behavior : behaviors) {
+                Entity owner = behavior.captureOwner(entity, world, chunk, request, this);
+                if (owner != null) return owner;
+            }
+            return null;
+        }
     }
 
     public static synchronized Snapshot snapshot() { return new Snapshot(); }
@@ -159,5 +168,5 @@ public final class ForgeVehicleHosts {
     public static NBTTagCompound encode(Interpretation value) throws IOException { Adapter adapter = adapter(value.identity); return adapter == null ? null : adapter.encode(value); }
     public static boolean extensions(Entity entity, Map<?, ?> properties) throws IOException { if (properties == null || properties.isEmpty()) return true; for (Behavior behavior : BEHAVIORS) if (behavior.extensions(entity, properties)) return true; return false; }
     public static boolean derivedData(Entity entity, NBTTagCompound data) throws IOException { if (data == null || data.hasNoTags()) return true; for (Behavior behavior : BEHAVIORS) if (behavior.derivedData(entity, data)) return true; return false; }
-    public static Entity captureOwner(Entity entity, WorldServer world, Chunk chunk, CaptureRequest request) throws IOException { for (Behavior behavior : BEHAVIORS) { Entity owner = behavior.captureOwner(entity, world, chunk, request); if (owner != null) return owner; } return null; }
+    public static Entity captureOwner(Entity entity, WorldServer world, Chunk chunk, CaptureRequest request) throws IOException { return snapshot().captureOwner(entity, world, chunk, request); }
 }

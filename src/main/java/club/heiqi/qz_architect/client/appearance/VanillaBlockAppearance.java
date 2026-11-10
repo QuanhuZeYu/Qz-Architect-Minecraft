@@ -31,8 +31,10 @@ public final class VanillaBlockAppearance {
 
         private static final long serialVersionUID = 1L;
 
-        public Unavailable(String message) {
-            super(message, null, false, false);
+        public Unavailable(String message) { this(message, null); }
+
+        public Unavailable(String message, Throwable cause) {
+            super(message, cause, false, false);
         }
     }
 
@@ -207,6 +209,13 @@ public final class VanillaBlockAppearance {
 
     boolean appendModel(ModelContext context, AppearanceMesh.Builder output, BlockAccess access, Block block,
         int metadata) {
+        return appendModel(context, output, access, block, metadata, Integer.MAX_VALUE);
+    }
+
+    /** 复制模型与已有几何共用输出总上限，嵌套模型继续写入同一个受限 Builder。 */
+    boolean appendModel(ModelContext context, AppearanceMesh.Builder output, BlockAccess access, Block block,
+        int metadata, int maximumFaces) {
+        output.limitQuads(maximumFaces);
         // 原版活板门按注册身份选取 metadata 静态模型，替换方块的 renderId 与现场实体由宿主管理。
         if ("minecraft:trapdoor".equals(Block.blockRegistry.getNameForObject(block)))
             return VanillaTrapdoorGhostModel.append(context, output, access, block);

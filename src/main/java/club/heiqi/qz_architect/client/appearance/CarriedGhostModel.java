@@ -16,8 +16,14 @@ public final class CarriedGhostModel {
 
     public boolean append(ModelContext context, AppearanceMesh.Builder output, Block block, int metadata,
         net.minecraft.nbt.NBTTagCompound fields) {
+        return append(context, output, block, metadata, fields, Integer.MAX_VALUE);
+    }
+
+    /** maximumFaces 为整个 output 的面数上限，包含调用前已有几何；调用方只按新增顶点计账。 */
+    public boolean append(ModelContext context, AppearanceMesh.Builder output, Block block, int metadata,
+        net.minecraft.nbt.NBTTagCompound fields, int maximumFaces) {
         if (block == null || block == Blocks.air || block == Blocks.piston_extension) return false;
-        return models.appendModel(context, output, access.carried(context, block, metadata, fields), block, metadata);
+        return models.appendModel(context, output, access.carried(context, block, metadata, fields), block, metadata, maximumFaces);
     }
 
     boolean append(ModelContext context, AppearanceMesh.Builder output, Block block, int metadata) {

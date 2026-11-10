@@ -21,6 +21,7 @@ import club.heiqi.qz_architect.core.capture.SnapshotBatch;
 import club.heiqi.qz_architect.core.content.ContentRegistry;
 import club.heiqi.qz_architect.core.content.SemanticValue;
 import club.heiqi.qz_architect.platform.forge.construction.ForgeConstructionChunks;
+import club.heiqi.qz_architect.platform.forge.construction.ForgeVehicleHosts;
 import club.heiqi.qz_architect.storage.binary.BodyWriter;
 import club.heiqi.qz_architect.storage.binary.ValueCodec;
 import cpw.mods.fml.common.Loader;
@@ -47,6 +48,7 @@ public final class ForgeCaptureSource implements CaptureJob.Source {
     private final WorldServer world;
     private final CaptureRequest request;
     private ContentRegistry<BlockSnapshot> snapshots;
+    private final ForgeVehicleHosts.Snapshot vehicleHosts;
     private static final long MAX_OBSERVATION_BYTES = 64L * 1024;
     private static final int UNIT_SIZE = club.heiqi.qz_architect.core.capture.CaptureProgress.UNIT_SIZE;
     private static final int UNIT_PAGES = UNIT_SIZE / BodyWriter.PAGE_SIZE;
@@ -67,6 +69,7 @@ public final class ForgeCaptureSource implements CaptureJob.Source {
         this.world = world;
         this.request = request;
         snapshots = SNAPSHOTS.snapshot();
+        vehicleHosts = ForgeVehicleHosts.snapshot();
         chunks = new ForgeConstructionChunks(world);
         entityChunkX = Math.toIntExact(request.minX) >> 4;
         entityChunkZ = Math.toIntExact(request.minZ) >> 4;
@@ -348,8 +351,7 @@ public final class ForgeCaptureSource implements CaptureJob.Source {
                 continue;
             }
             // 已证明的内生seat在本步改采owner完整快照，再沿writer来源UUID持久去重；无证明时保留原实体及来源缺口。
-            net.minecraft.entity.Entity owner = club.heiqi.qz_architect.platform.forge.construction.ForgeVehicleHosts
-                .captureOwner(entity, world, chunk, request);
+            net.minecraft.entity.Entity owner = vehicleHosts.captureOwner(entity, world, chunk, request);
             boolean derivedBoat = owner != null;
             if (derivedBoat) {
                 entity = owner; x = owner.posX - request.minX; y = owner.posY - request.minY; z = owner.posZ - request.minZ;
