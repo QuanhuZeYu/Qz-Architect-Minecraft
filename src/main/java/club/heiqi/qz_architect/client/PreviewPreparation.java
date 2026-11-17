@@ -157,7 +157,7 @@ final class PreviewPreparation {
                     fresh.add(problem);
                     org.apache.logging.log4j.LogManager.getLogger("Qz-Architect")
                         .info(
-                            "[preview-placeholder] session=" + session.id
+                            "[preview-appearance] session=" + session.id
                                 + " instance="
                                 + session.instance
                                 + " basis="
@@ -171,7 +171,7 @@ final class PreviewPreparation {
                                 + " reason="
                                 + problem.reason);
                 }
-                if (!fresh.isEmpty()) ClientRuntime.tell("预览 " + session.id + " 占位：" + fresh);
+                if (!fresh.isEmpty()) ClientRuntime.tell("预览 " + session.id + " 外观报告：" + fresh);
             } catch (RuntimeException error) {
                 org.apache.logging.log4j.LogManager.getLogger("Qz-Architect")
                     .error("预览外观准备失败 session=" + ticket.session.id + " part=" + ticket.key, error);
