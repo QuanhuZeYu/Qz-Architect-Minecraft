@@ -47,8 +47,6 @@ public final class ForgeConstructionFactory {
             content,
             java.util.Objects.requireNonNull(player), supplies);
         club.heiqi.qz_architect.core.content.ContentRegistry<club.heiqi.qz_architect.core.construction.ConstructionData.Capability> capabilities = content.construction(facts.transform);
-        capabilities.register(club.heiqi.qz_architect.core.construction.InventoryConstruction.CONTRACT,
-            "qz:inventory", null, new ForgeInventoryConstruction());
         String context = "instance=" + facts.id
             + " round="
             + progress.snapshot().round

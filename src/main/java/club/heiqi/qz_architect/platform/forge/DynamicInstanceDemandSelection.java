@@ -14,6 +14,7 @@ import club.heiqi.qz_architect.core.construction.ConstructionCapability;
 import club.heiqi.qz_architect.core.construction.ConstructionConfig.Tracking;
 import club.heiqi.qz_architect.core.construction.ConstructionData;
 import club.heiqi.qz_architect.core.construction.ConstructionStatus;
+import club.heiqi.qz_architect.core.construction.InventoryConstruction;
 import club.heiqi.qz_architect.core.content.ContentRecord;
 import club.heiqi.qz_architect.core.content.ContentRegistry;
 import club.heiqi.qz_architect.core.content.SemanticFields;
@@ -32,6 +33,7 @@ public final class DynamicInstanceDemandSelection extends InstanceDemandSelectio
     // 目标仍逐项受既有 MAX_BYTES 保留量背压约束，不代表所有瞬时分配的硬上限。
     private static final int MAX_PREFETCH_TARGETS = 4096;
     private final ContentRegistry<ConstructionData.Capability> capabilities;
+    private final ConstructionCapability inventoryPlanner;
     private final ForgeConstructionWorld source;
     private final WorldServer world;
     private final ArrayDeque<Pending> pending = new ArrayDeque<>(), ready = new ArrayDeque<>();
@@ -86,9 +88,8 @@ public final class DynamicInstanceDemandSelection extends InstanceDemandSelectio
         this.world = world;
         timing = ArchitectDiagnostics.debugEnabled() ? new MaterialDemandProbe.Scan(facts.id.toString(), key()) : null;
         capabilities = content.construction(facts.transform);
-        capabilities.register(club.heiqi.qz_architect.core.construction.InventoryConstruction.CONTRACT, "qz:inventory", null,
-            new club.heiqi.qz_architect.platform.forge.construction.ForgeInventoryConstruction());
-        source = new ForgeConstructionWorld(facts, world, ConstructionStatus.Mode.SURVIVAL, content);
+        inventoryPlanner = (ConstructionCapability) capabilities.find(InventoryConstruction.CONTRACT);
+        source = new ForgeConstructionWorld(facts, world, ConstructionStatus.Mode.SURVIVAL, content, null, supplies);
         long[] a = facts.transform.cell(0, 0, 0), b = facts.transform.cell(facts.sizeX - 1, facts.sizeY - 1, facts.sizeZ - 1);
         for (int axis = 0; axis < 3; axis++) {
             low[axis] = Math.min(a[axis], b[axis]) - 1;
@@ -315,9 +316,7 @@ public final class DynamicInstanceDemandSelection extends InstanceDemandSelectio
         club.heiqi.qz_architect.storage.binary.ValueCodec.writeText(inventoryFacts, actual.problem);
         inventoryFacts.writeLong(actual.sourceToken);
         club.heiqi.qz_architect.storage.binary.ValueCodec.write(inventoryFacts, actual.state);
-        club.heiqi.qz_architect.core.construction.ConstructionCapability.Plan plan =
-            new club.heiqi.qz_architect.platform.forge.construction.ForgeInventoryConstruction()
-                .plan(target.content, actual, ConstructionStatus.Mode.SURVIVAL, false);
+        ConstructionCapability.Plan plan = inventoryPlanner.plan(target.content, actual, ConstructionStatus.Mode.SURVIVAL, false);
         if (plan.result.status == ConstructionData.Status.SATISFIED) return Resolution.empty();
         if (plan.action != null) return new Resolution(InventoryDemand.rows(plan.action.materials), full.resolved);
         if (plan.result.status == ConstructionData.Status.CONFLICT) conflicts++;

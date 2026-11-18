@@ -2,7 +2,6 @@ package club.heiqi.qz_architect.client;
 
 import java.io.IOException;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -119,53 +118,17 @@ public final class PreviewPlanner {
             long ey = y + Math.min(edge, reader.sizeY() - y) - 1;
             long ez = z + Math.min(edge, reader.sizeZ() - z) - 1;
             List<PreviewPart.Cell> cells = new ArrayList<>();
-            Map<PreviewPart.Key, ContentRecord> halo = new HashMap<>();
-            Map<PreviewPart.Key, SemanticValue> appearanceData = new HashMap<>();
-            Map<PreviewPart.Key, String> appearanceProblems = new HashMap<>();
-            Map<PreviewPart.Key, club.heiqi.qz_architect.core.construction.ConstructionData.Interpretation> contentStates = new HashMap<>();
+            AppearanceNeighborhood neighborhood = new AppearanceNeighborhood(lease.identity(), host, snapshots);
             // 第一层供跨分区面遮挡判断，第二层供这些邻格自身的模型解释读取邻居。
             composites.readCells((cx, cy, cz, record) -> {
                 if (!active.getAsBoolean()) throw new java.util.concurrent.CancellationException();
-                ContentRecord local = record;
                 PreviewPart.Key position = new PreviewPart.Key(cx, cy, cz);
-                String capacity = composites.problem(position);
-                if (capacity != null) appearanceProblems.put(position, capacity);
-                else {
-                    // 主体和 halo 共用已投影 leaf；不会为各格再次读取完整组合。
-                    contentStates.put(
-                        position,
-                        club.heiqi.qz_architect.core.construction.ConstructionTargets.interpret(
-                            reader,
-                            cx,
-                            cy,
-                            cz,
-                            local,
-                            content,
-                            club.heiqi.qz_architect.core.space.SpatialTransform.identity(1, 1, 1)));
-                    try {
-                        SemanticValue visual = AppearanceSnapshots
-                            .snapshot(snapshots, reader, cx, cy, cz, local, host, contentStates.get(position));
-                        if (visual != null) appearanceData.put(position, visual);
-                    } catch (club.heiqi.qz_architect.platform.forge.content.ForgeBlockContent.HostEncodingGap error) {
-                        // 正式内容的最终外观由目标输出裁决；来源姿态不可编码不阻止目标修正后呈现。
-                        if (!ContentRecord.ENTRY.equals(local.ref.partition)) {
-                            appearanceProblems.put(position, "来源外观数据无法解码：" + error.getMessage());
-                            org.apache.logging.log4j.LogManager.getLogger("Qz-Architect")
-                                .warn(
-                                    "预览来源外观解码失败 blueprint=" + lease
-                                        .identity() + " cell=" + position + " contract=" + local.contract,
-                                    error);
-                        }
-                    }
-                }
-                local = appearanceRecord(local);
-                halo.put(position, local);
+                ContentRecord compact = neighborhood.include(reader, position, record, composites.problem(position));
                 if (cx >= x && cx <= ex && cy >= y && cy <= ey && cz >= z && cz <= ez) {
-                    cells.add(new PreviewPart.Cell(cx, cy, cz, local));
+                    cells.add(new PreviewPart.Cell(cx, cy, cz, compact));
                 }
             });
-            AppearanceNeighborhood
-                .extend(snapshots, reader, halo, appearanceData, appearanceProblems, host, content, contentStates);
+            neighborhood.extend(reader);
             List<PreviewPart.EntityMark> entities = new ArrayList<>();
             long[] entityBytes = { 0 };
             // 实体按小区域查询，每次查询使用独立数量和索引访问预算。
@@ -199,14 +162,14 @@ public final class PreviewPlanner {
                 key,
                 edge,
                 cells,
-                halo,
+                neighborhood.cells,
                 entities,
                 complete ? null : "该局部实体外观达到数量、索引访问或1MiB资料预算，部分实体尚未显示",
-                appearanceData,
-                appearanceProblems,
+                neighborhood.data,
+                neighborhood.problems,
                 host,
                 content,
-                contentStates,
+                neighborhood.states,
                 java.util.Collections.emptyMap());
         });
         cache.put(ck, result);

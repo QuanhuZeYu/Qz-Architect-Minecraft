@@ -18,6 +18,7 @@ import club.heiqi.qz_architect.content.vanilla.VanillaSpatialContracts;
 import club.heiqi.qz_architect.core.construction.ConstructionData;
 import club.heiqi.qz_architect.core.construction.ConstructionData.Interpretation;
 import club.heiqi.qz_architect.core.construction.ConstructionStatus.Mode;
+import club.heiqi.qz_architect.core.construction.InventoryConstruction;
 import club.heiqi.qz_architect.core.content.ContentRecord;
 import club.heiqi.qz_architect.core.content.ContentRegistry;
 import club.heiqi.qz_architect.core.content.ContentSemantics;
@@ -25,6 +26,7 @@ import club.heiqi.qz_architect.core.content.RecordRef;
 import club.heiqi.qz_architect.core.content.SemanticFields;
 import club.heiqi.qz_architect.core.content.SemanticValue;
 import club.heiqi.qz_architect.core.space.SpatialTransform;
+import club.heiqi.qz_architect.platform.forge.construction.ForgeInventoryConstruction;
 import club.heiqi.qz_architect.platform.forge.construction.ForgeVehicleHosts;
 
 /** 宿主输入、编码与可用性。蓝图解释由 ContentSemantics 唯一负责。 */
@@ -292,6 +294,7 @@ public final class ForgeBlockContent {
                 if (capability != result.find(identity)) result.register(identity, "qz:host-content", result.provider(identity), capability);
             }
         }
+        result.register(InventoryConstruction.CONTRACT, "qz:inventory", null, new ForgeInventoryConstruction());
         return result;
     }
 
