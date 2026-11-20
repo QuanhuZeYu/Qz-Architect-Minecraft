@@ -37,4 +37,18 @@ Minecraft 1.7.10 Forge／GTNH 单人蓝图工具，提供捕获、PNG 蓝图库�
 
 IDEA 可在已忽略的 `addon.local.gradle` 中配置 `ext.uilibRepository = "file:///path/to/maven"`；独立宿主仓使用 `uilibHostRepository`，显式项目属性优先。
 
-`build` 检查并打包 Mod；`desktopCheck` 使用 Java 21 编译和检查桌面预览，`desktopGallery` 打开示例。代码职责与契约见[维护入口](docs/README.md)，协作约束见[AGENTS.md](AGENTS.md)。游戏行为与性能在目标实例单独验收，游戏启动、部署及发布沿独立授权执行。
+`build` 检查并打包 Mod；`desktopCheck` 使用 Java 21 编译和检查桌面预览，`desktopGallery` 打开示例。代码职责与契约见下方维护入口，协作约束见[AGENTS.md](AGENTS.md)。游戏行为与性能在目标实例单独验收，游戏启动、部署及发布沿独立授权执行。
+
+## 维护入口
+
+核心语义独立于宿主；预览、材料与施工共享目标解释；流式工作集有界，宿主操作遵守线程归属。
+
+| 职责 | 源码入口 |
+| --- | --- |
+| 宿主内容与来源映射 | [ForgeBlockContent](src/main/java/club/heiqi/qz_architect/platform/forge/content/ForgeBlockContent.java)、[ForgeSourceInput](src/main/java/club/heiqi/qz_architect/platform/forge/content/ForgeSourceInput.java) |
+| 材料有效结果与现场施工 | [InstanceDemandSelections](src/main/java/club/heiqi/qz_architect/platform/forge/InstanceDemandSelections.java)、[ForgeConstructionWorld](src/main/java/club/heiqi/qz_architect/platform/forge/construction/ForgeConstructionWorld.java)、[ForgeBlockInstallation](src/main/java/club/heiqi/qz_architect/platform/forge/construction/ForgeBlockInstallation.java) |
+| 独立适配生命周期 | [ArchitectHostExtension](src/main/java/club/heiqi/qz_architect/platform/forge/extension/ArchitectHostExtension.java)、[ArchitectClientExtension](src/main/java/club/heiqi/qz_architect/client/extension/ArchitectClientExtension.java) |
+| 实例选择与显示隔离 | [ClientInstanceWorkspace](src/main/java/club/heiqi/qz_architect/client/ClientInstanceWorkspace.java)、[InstanceView](src/main/java/club/heiqi/qz_architect/client/InstanceView.java) |
+| 预览生命周期与原版交互 | [PreviewSession](src/main/java/club/heiqi/qz_architect/client/PreviewSession.java)、[ClientPlacementInteraction](src/main/java/club/heiqi/qz_architect/client/ClientPlacementInteraction.java) |
+
+语义注册、材料解算、施工调度与存储合同见 [Qz-Architect](../Qz-Architect/README.md)，第三方内容实现见 [Qz-Architect-GTNH](../Qz-Architect-GTNH/README.md)。
