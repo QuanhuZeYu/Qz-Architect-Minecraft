@@ -150,11 +150,10 @@ final class PreviewPreparation {
                 }
                 session.status = "已准备 " + session.meshes.size() + " 个可见局部";
                 completed++;
-                java.util.List<PreviewBackend.Problem> fresh = new java.util.ArrayList<>();
+                // 外观能力说明留在所选实例的工作台与日志；后台准备多个实例不能向游玩视野逐条投放长报告。
                 for (java.util.Map.Entry<String, PreviewBackend.Problem> entry : mesh.reasons.entrySet()) {
                     if (!session.reportReason(entry.getKey())) continue;
                     PreviewBackend.Problem problem = entry.getValue();
-                    fresh.add(problem);
                     org.apache.logging.log4j.LogManager.getLogger("Qz-Architect")
                         .info(
                             "[preview-appearance] session=" + session.id
@@ -171,7 +170,6 @@ final class PreviewPreparation {
                                 + " reason="
                                 + problem.reason);
                 }
-                if (!fresh.isEmpty()) ClientRuntime.tell("预览 " + session.id + " 外观报告：" + fresh);
             } catch (RuntimeException error) {
                 org.apache.logging.log4j.LogManager.getLogger("Qz-Architect")
                     .error("预览外观准备失败 session=" + ticket.session.id + " part=" + ticket.key, error);
