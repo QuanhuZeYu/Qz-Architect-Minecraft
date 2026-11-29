@@ -175,12 +175,12 @@ final class MaterialDemandService implements AutoCloseable {
         final MaterialDemand.Page demand;
         final List<String> keys;
         final ForgeMaterialSupplies.Snapshot supplies;
-        final MaterialDemandResolver.Selection selection;
+        final InstanceDemandSelection selection;
 
         boolean current() { return supplies.current() && (selection == null || !selection.invalid()); }
 
         PreparedPage(MaterialDemand.Page demand, List<String> keys, ForgeMaterialSupplies.Snapshot supplies,
-            MaterialDemandResolver.Selection selection) {
+            InstanceDemandSelection selection) {
             if (keys.size() != demand.rows.size()) throw new IllegalArgumentException("备料键与材料行数量不一致");
             this.supplies = supplies;
             this.selection = selection;
@@ -189,26 +189,26 @@ final class MaterialDemandService implements AutoCloseable {
         }
     }
 
-    Subscription remaining(Path card, BlueprintIdentity identity, MaterialDemandResolver.Selection selection,
+    Subscription remaining(Path card, BlueprintIdentity identity, InstanceDemandSelection selection,
         String query, String cursor, boolean exactOnly, Consumer<Outcome<PreparedPage>> reply) {
         try {
             validateQuery(query, cursor);
             return read(identity, fixed -> cache.page(card, identity, fixed, query, cursor, exactOnly, selection),
                 true, PreparedPage::new, reply, selection);
         } catch (RuntimeException | Error failure) {
-            if (selection instanceof InstanceDemandSelection) ((InstanceDemandSelection) selection).retireHost();
+            if (selection != null) selection.retireHost();
             throw failure;
         }
     }
 
-    Subscription matching(Path card, BlueprintIdentity identity, MaterialDemandResolver.Selection selection,
+    Subscription matching(Path card, BlueprintIdentity identity, InstanceDemandSelection selection,
         List<MaterialDemand.Row> candidates, Consumer<Outcome<MaterialDemand.Page>> reply) {
         try {
             List<MaterialDemand.Row> snapshot = new ArrayList<>(candidates);
             return read(identity, fixed -> cache.matching(card, identity, fixed, snapshot, selection),
                 false, (page, keys, supplies, selectionFacts) -> page, reply, selection);
         } catch (RuntimeException | Error failure) {
-            if (selection instanceof InstanceDemandSelection) ((InstanceDemandSelection) selection).retireHost();
+            if (selection != null) selection.retireHost();
             throw failure;
         }
     }
@@ -217,7 +217,7 @@ final class MaterialDemandService implements AutoCloseable {
     Subscription recheckInventory(Path card, club.heiqi.qz_architect.core.instance.InstanceFacts facts,
         net.minecraft.world.WorldServer world, Path progressRoot, DynamicInstanceDemandSelection baseline,
         Consumer<Outcome<Boolean>> reply) {
-        DynamicInstanceDemandSelection checking = (DynamicInstanceDemandSelection) selection(facts, world, progressRoot, true);
+        DynamicInstanceDemandSelection checking = selections.acquireDynamic(facts, world, progressRoot);
         checking.scanKind("recheck");
         Subscription reading = read(facts.content, fixed -> cache.recheck(card, facts.content, fixed, checking), false,
             (page, keys, supplies, selectionFacts) -> !java.util.Arrays.equals(baseline.inventoryFingerprint(), checking.inventoryFingerprint()),
@@ -241,7 +241,7 @@ final class MaterialDemandService implements AutoCloseable {
     private interface Mapping<T> {
 
         T apply(MaterialDemand.Page page, List<String> keys, ForgeMaterialSupplies.Snapshot supplies,
-            MaterialDemandResolver.Selection selection);
+            InstanceDemandSelection selection);
     }
 
     private <T> Subscription read(BlueprintIdentity identity, Query query, boolean prepared, Mapping<T> mapping,
@@ -250,14 +250,13 @@ final class MaterialDemandService implements AutoCloseable {
     }
 
     private <T> Subscription read(BlueprintIdentity identity, Query query, boolean prepared, Mapping<T> mapping,
-        Consumer<Outcome<T>> reply, MaterialDemandResolver.Selection selection) {
-        InitialContents contents = selection instanceof InstanceDemandSelection
-            ? ((InstanceDemandSelection) selection).facts.construction.initialContents : null;
+        Consumer<Outcome<T>> reply, InstanceDemandSelection selection) {
+        InitialContents contents = selection == null ? null : selection.facts.construction.initialContents;
         return read(identity, query, prepared, mapping, reply, selection, contents);
     }
 
     private <T> Subscription read(BlueprintIdentity identity, Query query, boolean prepared, Mapping<T> mapping,
-        Consumer<Outcome<T>> reply, MaterialDemandResolver.Selection selection, InitialContents contents) {
+        Consumer<Outcome<T>> reply, InstanceDemandSelection selection, InitialContents contents) {
         if (closed) throw new IllegalArgumentException("材料查询会话已关闭");
         refreshBlocks();
         synchronized (lock) {
@@ -287,16 +286,16 @@ final class MaterialDemandService implements AutoCloseable {
         }
     }
 
-    private static void closeUnused(MaterialDemandResolver.Selection selection) throws IOException {
+    private static void closeUnused(InstanceDemandSelection selection) throws IOException {
         // 请求尚未打开也可能引用已完成缓存；只有缓存淘汰可以关闭这份共享快照。
-        if (selection instanceof InstanceDemandSelection && ((InstanceDemandSelection) selection).finished) return;
+        if (selection.finished) return;
         selection.close();
     }
 
     private final class Request<T> implements Subscription {
 
         final BlueprintIdentity identity;
-        final MaterialDemandResolver.Selection selection;
+        final InstanceDemandSelection selection;
         final MaterialDemandResolver.Snapshot fixed;
         final InitialContents contents;
         final long version;
@@ -306,6 +305,7 @@ final class MaterialDemandService implements AutoCloseable {
         final Mapping<T> mapping;
         final Consumer<Outcome<T>> reply;
         MaterialDemandCache.Query reader;
+        InstanceDemandSelection readerSelection;
         MaterialDemand.Page preparing;
         final List<String> keys = new ArrayList<>(MaterialDemand.MAX_ROWS);
         Outcome<T> latest;
@@ -313,11 +313,10 @@ final class MaterialDemandService implements AutoCloseable {
 
         Request(BlueprintIdentity identity, MaterialDemandResolver.Snapshot fixed, long version, Query query,
             boolean prepared, Mapping<T> mapping, Consumer<Outcome<T>> reply,
-            MaterialDemandResolver.Selection selection, InitialContents contents) {
+            InstanceDemandSelection selection, InitialContents contents) {
             this.selection = selection;
             this.contents = contents;
-            this.supplies = selection instanceof InstanceDemandSelection ? ((InstanceDemandSelection) selection).supplies
-                : ForgeMaterialSupplies.snapshot();
+            this.supplies = selection == null ? ForgeMaterialSupplies.snapshot() : selection.supplies;
             this.identity = identity;
             this.fixed = fixed;
             this.version = version;
@@ -334,7 +333,13 @@ final class MaterialDemandService implements AutoCloseable {
         }
 
         void open() throws IOException {
-            if (reader == null) reader = query.open(fixed);
+            if (reader != null) return;
+            reader = query.open(fixed);
+            // 游标可复用另一份完成快照；宿主边界只验证一次，并保留缓存实际持有的选择器。
+            MaterialDemandResolver.Selection actual = reader.selection();
+            if (actual != null && !(actual instanceof InstanceDemandSelection))
+                throw new IOException("材料缓存返回了非实例选择器：" + actual.getClass().getName());
+            readerSelection = (InstanceDemandSelection) actual;
         }
 
         void poll() {
@@ -349,7 +354,7 @@ final class MaterialDemandService implements AutoCloseable {
                 if (keys.size() < preparing.rows.size()) return;
             }
             MaterialDemand.Page page = preparing;
-            T value = mapping.apply(page, keys, supplies, reader.selection());
+            T value = mapping.apply(page, keys, supplies, readerSelection);
             preparing = null;
             keys.clear();
             if (page.complete) cleanup();
@@ -383,6 +388,7 @@ final class MaterialDemandService implements AutoCloseable {
             if (reader != null) {
                 MaterialDemandCache.Query closing = reader;
                 reader = null;
+                readerSelection = null;
                 closing.close();
             } else if (selection != null && !terminal) closeUnused(selection);
         }
@@ -485,7 +491,7 @@ final class MaterialDemandService implements AutoCloseable {
                     if (!request.terminal && !request.cancelled) {
                         request.open();
                         // 游标可采用同目标的另一份完成快照；工作片只合并实际共享的计算。
-                        if (group.isEmpty() || request.reader.selection() == group.get(0).reader.selection()) group.add(request);
+                        if (group.isEmpty() || request.readerSelection == group.get(0).readerSelection) group.add(request);
                     }
                 } catch (IOException | RuntimeException failure) {
                     request.fail(failure);
@@ -498,8 +504,8 @@ final class MaterialDemandService implements AutoCloseable {
                 MaterialDemandCache.Query reader = readers.get(0);
                 MaterialDemandProbe.Window window = timing;
                 if (window != null && !MaterialDemandProbe.enabled(window.revision)) window = null;
-                DynamicInstanceDemandSelection selection = reader.selection() instanceof DynamicInstanceDemandSelection
-                    ? (DynamicInstanceDemandSelection) reader.selection() : null;
+                DynamicInstanceDemandSelection selection = group.get(0).readerSelection instanceof DynamicInstanceDemandSelection
+                    ? (DynamicInstanceDemandSelection) group.get(0).readerSelection : null;
                 MaterialDemandProbe.Scan tracing = selection == null ? null : selection.timing();
                 boolean measured = window != null || tracing != null;
                 long cells = measured ? reader.processedCells() : 0, extras = measured ? reader.processedExtras() : 0;

@@ -3,6 +3,7 @@ package club.heiqi.qz_architect.platform.forge;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.BiFunction;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 
@@ -31,13 +32,29 @@ final class InstanceDemandSelections {
         releaseClosed();
         if (!fresh) for (InstanceDemandSelection value : selections)
             if (value.reusable(facts, progressRoot)) return value;
+        return facts.construction.tracking == Tracking.STATIC
+            ? create(facts, (current, fixed) ->
+                new StaticInstanceDemandSelection(facts, progressRoot, fixed, current::revision, contentRevision, wake))
+            : createDynamic(facts, world, progressRoot);
+    }
+
+    DynamicInstanceDemandSelection acquireDynamic(InstanceFacts facts, WorldServer world, Path progressRoot) {
+        releaseClosed();
+        return createDynamic(facts, world, progressRoot);
+    }
+
+    private DynamicInstanceDemandSelection createDynamic(InstanceFacts facts, WorldServer world, Path progressRoot) {
+        return create(facts, (current, fixed) ->
+            new DynamicInstanceDemandSelection(facts, world, progressRoot, fixed, current::revision, contentRevision, wake));
+    }
+
+    private <T extends InstanceDemandSelection> T create(InstanceFacts facts,
+        BiFunction<MaterialDemandResolver, MaterialDemandResolver.Snapshot, T> factory) {
         // 额度只计算在途扫描；完成快照仍监听失效，供分页和再次打开时复用。
         if (scanning() >= MAX_SCANNING) throw new IllegalArgumentException("实例材料观察用途已达上限");
         MaterialDemandResolver current = resolver.get();
         MaterialDemandResolver.Snapshot fixed = current.snapshot().forConstruction(facts.construction.initialContents);
-        InstanceDemandSelection value = facts.construction.tracking == Tracking.STATIC
-            ? new StaticInstanceDemandSelection(facts, progressRoot, fixed, current::revision, contentRevision, wake)
-            : new DynamicInstanceDemandSelection(facts, world, progressRoot, fixed, current::revision, contentRevision, wake);
+        T value = factory.apply(current, fixed);
         selections.add(value);
         return value;
     }

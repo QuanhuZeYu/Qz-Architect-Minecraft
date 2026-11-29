@@ -104,8 +104,7 @@ final class MaterialPreparationQuery implements MaterialDemandService.Subscripti
                     try {
                         validate();
                         MaterialDemandService.PreparedPage received = outcome.value;
-                        if (received.selection instanceof InstanceDemandSelection)
-                            selection = (InstanceDemandSelection) received.selection;
+                        selection = received.selection;
                         MaterialDemand.Page demand = received.demand;
                         QueryProbe observed = probe();
                         if (observed != null) {
