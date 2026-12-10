@@ -1,32 +1,51 @@
-# 单一验证定义：分支 CI 与发布 workflow 共用（工作站 发布流程.md §3）。
-# 调用方负责 checkout（发布需先 checkout 到目标 tag）；本 action 只做「环境准备 + 验证 + 版本注入校验」。
-# 注意：发布 workflow 通过 `uses: ./.github/actions/verify` 引用本文件，因此目标 tag 必须包含本文件所在提交。
-#
-# 本仓事实（勿照抄其它仓）：
-# - 版本 token 类由 gradle.properties 的 generateGradleTokenClass = club.heiqi.qz_architect.Tags 生成，
-#   字段名取 gradleTokenVersion = VERSION；生成源码模板为 `public static final String VERSION = "GRADLETOKEN_VERSION";`
-# - 产物基名取 modId = qz_architect（未设 customArchiveBaseName），故主 jar 形如 qz_architect-<version>.jar
-# - VERSION 注入由 GTNH GitVersionModule 消费（System.getenv("VERSION") -> project.version + project.ext.modVersion）：
-#   该 override 仅在 gtnh.modules.gitVersion = true 时生效，且只在 modVersion 尚未被手工声明时才写入 modVersion。
 name: Verify
-description: 按指定版本构建并验证（setupCIWorkspace / test / check / build / 版本注入校验）
+description: 读取 Gradle 实际版本，预检正式发布并验证构建产物
 
 inputs:
-  version:
-    description: 注入构建的 VERSION（分支 CI 用 0.0.0-ci+<sha>，发布用 tag 名）
+  architect-repository:
+    description: 包含固定 Architect 核心版本的 Maven URI
     required: true
+  uilib-repository:
+    description: 包含属性声明的 UILib 未发布制品的 Maven URI
+    required: true
+  uilib-host-repository:
+    description: 独立 UILib Minecraft 宿主 Maven URI，缺省与 UILib 共仓
+    required: false
+    default: ''
+  release-tag:
+    description: 正式发布目标 tag；提供时先执行 verifyReleaseVersion
+    required: false
+    default: ''
+
+outputs:
+  version:
+    description: Gradle versionInfo 返回的实际构建版本
+    value: ${{ steps.build-version.outputs.version }}
 
 runs:
   using: composite
   steps:
-    - name: Export VERSION
+    - name: 配置明确的上游仓库
       shell: bash
       env:
-        VERIFY_VERSION: ${{ inputs.version }}
+        UILIB_REPOSITORY: ${{ inputs.uilib-repository }}
+        ARCHITECT_REPOSITORY: ${{ inputs.architect-repository }}
+        UILIB_HOST_REPOSITORY: ${{ inputs.uilib-host-repository }}
       run: |
         set -euo pipefail
-        echo "VERSION=${VERIFY_VERSION}" >> "${GITHUB_ENV}"
-        echo "注入版本：${VERIFY_VERSION}"
+        if [[ -z "${UILIB_REPOSITORY}" ]]; then
+          echo "当前 UILib 版本尚未发布；请为 verify 提供 uilib-repository，工作流使用仓库变量 UILIB_REPOSITORY。" >&2
+          exit 1
+        fi
+        printf 'UILIB_REPOSITORY=%s\n' "${UILIB_REPOSITORY}" >> "${GITHUB_ENV}"
+        if [[ -z "${ARCHITECT_REPOSITORY}" ]]; then
+          echo "请为 verify 提供 architect-repository，工作流使用仓库变量 ARCHITECT_REPOSITORY，仓库须包含固定核心版本。" >&2
+          exit 1
+        fi
+        printf 'ARCHITECT_REPOSITORY=%s\n' "${ARCHITECT_REPOSITORY}" >> "${GITHUB_ENV}"
+        if [[ -n "${UILIB_HOST_REPOSITORY}" ]]; then
+          printf 'UILIB_HOST_REPOSITORY=%s\n' "${UILIB_HOST_REPOSITORY}" >> "${GITHUB_ENV}"
+        fi
 
     - name: Determine JDK versions
       id: list-jdk-versions
@@ -61,6 +80,22 @@ runs:
       shell: bash
       run: chmod +x gradlew
 
+    - name: 读取 Gradle 实际版本并预检发布
+      id: build-version
+      shell: bash
+      env:
+        RELEASE_TAG: ${{ inputs.release-tag }}
+      run: |
+        set -euo pipefail
+        if [[ -n "${RELEASE_TAG}" ]]; then
+          ./gradlew --console=plain --stacktrace verifyReleaseVersion "-PreleaseTag=${RELEASE_TAG}"
+        fi
+        GIT_VERSION="$(./gradlew --console=plain --quiet versionInfo | sed -n 's/^QZ_VERSION=//p')"
+        test -n "${GIT_VERSION}"
+        printf 'GIT_VERSION=%s\n' "${GIT_VERSION}" >> "${GITHUB_ENV}"
+        printf 'version=%s\n' "${GIT_VERSION}" >> "${GITHUB_OUTPUT}"
+        printf '构建版本：%s\n' "${GIT_VERSION}"
+
     - name: Setup the workspace
       shell: bash
       run: ./gradlew --build-cache --info --stacktrace setupCIWorkspace
@@ -77,7 +112,7 @@ runs:
       shell: bash
       run: ./gradlew --build-cache --info --stacktrace build
 
-    - name: Verify injected version in generated source and main JAR
+    - name: 校验 Git 派生版本与生成源码和主 JAR
       shell: bash
       run: |
         python3 <<'PY'
@@ -90,7 +125,7 @@ runs:
         MOD_ID = "qz_architect"
         TAGS_ENTRY = "club/heiqi/qz_architect/Tags.class"
 
-        expected = os.environ["VERSION"]
+        expected = os.environ["GIT_VERSION"]
         declaration = re.compile(
             r'^\s*public\s+static\s+final\s+String\s+VERSION\s*=\s*"([^"]+)"\s*;\s*$',
             re.MULTILINE,
@@ -105,10 +140,7 @@ runs:
         wrong = [(str(path), value) for path, value in generated if value != expected]
         if wrong:
             raise SystemExit(
-                f"生成的 Tags.VERSION 与注入值不一致：{wrong!r}，期望 {expected!r}\n"
-                "提示：注入的 VERSION 只有经 GTNH GitVersionModule 才能进入源码——"
-                "要求 gradle.properties 的 gtnh.modules.gitVersion = true，"
-                "且 gradle.properties / buildscript 不得手工声明 modVersion（已存在则 override 不覆盖它）。"
+                f"生成的 Tags.VERSION 与 Gradle 实际版本不一致：{wrong!r}，期望 {expected!r}"
             )
 
         jars = sorted(Path("build/libs").glob("*.jar"))
@@ -155,5 +187,5 @@ runs:
             raise SystemExit(
                 f"主 JAR {main_jars[0].name} 的 {TAGS_ENTRY} 常量池不含版本字面值 {expected!r}"
             )
-        print(f"版本注入校验通过：{expected}（{main_jars[0].name}）")
+        print(f"版本校验通过：{expected}（{main_jars[0].name}）")
         PY

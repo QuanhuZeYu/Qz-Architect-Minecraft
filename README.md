@@ -26,7 +26,7 @@ Minecraft 1.7.10 Forge／GTNH 单人蓝图工具，提供捕获、PNG 蓝图库�
 
 本仓维护 Minecraft／Forge 宿主、原版内容与工作台，沿用 `qz_architect` 主 Mod 身份。核心由 `asia.quanhuzeyu.architect:core:<architectCoreVersion>` 消费，正式宿主 Jar 包含核心运行实现。GTNH 内容另装独立的 Qz-Architect-GTNH Mod；两种适配入口分别负责纯语义与宿主能力。自有代码使用 [MIT](LICENSE)。
 
-使用 JDK 25 与仓库 Gradle Wrapper，Mod 产物为 Java 8 bytecode；有 Git 历史时沿用 GTNH GitVersion，显式版本覆盖及上游版本见[构建](build.gradle.kts)和[属性](gradle.properties)。先将核心发布到 Maven，再以明确 URI 构建；UILib 保留本仓所选版本：
+使用 JDK 25 与仓库 Gradle Wrapper，Mod 产物为 Java 8 bytecode。自身版本由统一 Git helper 派生，`versionInfo` 显示实际值；精确数字 tag 使用 tag 名，后续提交带距离与哈希，dirty 附内容指纹，无数字 tag 使用 `0.0.0-dev-g<sha>`。自身 `architectHostVersion` 和环境版本覆盖已废除；上游版本继续按[属性](gradle.properties)声明。正式发布先执行 `verifyReleaseVersion -PreleaseTag=<tag>`，要求 clean、精确 annotated 数字 tag。核心与 UILib 按所选版本发布到 Maven 后构建：
 
 ```text
 ./gradlew build publishWorkspace -ParchitectRepository=<Architect Maven URI> -PuilibRepository=<UILib Maven URI>
@@ -35,7 +35,7 @@ Minecraft 1.7.10 Forge／GTNH 单人蓝图工具，提供捕获、PNG 蓝图库�
 
 `publishWorkspace` 发布 `asia.quanhuzeyu.architect:minecraft-host:<宿主版本>:development-java8`；目标由 `architectPublicationRepository` 选择，缺省为本仓 `build/maven`。开发接口只包含本仓编译输出，下游显式声明核心依赖。
 
-IDEA 可在已忽略的 `addon.local.gradle` 中配置 `ext.uilibRepository = "file:///path/to/maven"`；独立宿主仓使用 `uilibHostRepository`，显式项目属性优先。
+仓库优先使用 `-ParchitectRepository` / `ARCHITECT_REPOSITORY`、`-PuilibRepository` / `UILIB_REPOSITORY`；兼容已忽略的 `addon.local.gradle` 配置。工作站默认发现根 `build/architect-maven` 与 `build/uilib-maven`，不存在时再查 `.local/maven`、`build/maven`。独立 UILib 宿主仓使用 `uilibHostRepository` / `UILIB_HOST_REPOSITORY`。外部 CI 必须配置 `ARCHITECT_REPOSITORY`、`UILIB_REPOSITORY` 仓库变量，并在需要时配置 `UILIB_HOST_REPOSITORY`；这些仓库须包含属性声明的未发布制品。
 
 `build` 检查并打包 Mod；`desktopCheck` 使用 Java 21 编译和检查桌面预览，`desktopGallery` 打开示例。代码职责与契约见下方维护入口，协作约束见[AGENTS.md](AGENTS.md)。游戏行为与性能在目标实例单独验收，游戏启动、部署及发布沿独立授权执行。
 

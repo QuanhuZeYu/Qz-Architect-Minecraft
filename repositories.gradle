@@ -1,10 +1,60 @@
+def workspaceRoot = rootProject.projectDir.parentFile?.name == "projects" ?
+    rootProject.projectDir.parentFile.parentFile : null
+def repositorySetting = { propertyName, environmentName, defaultPaths ->
+    def configured = providers.gradleProperty(propertyName)
+        .orElse(providers.environmentVariable(environmentName)).orNull
+        ?: project.findProperty(propertyName)?.toString()
+    if (configured != null && !configured.trim().isEmpty()) {
+        return configured
+    }
+    if (workspaceRoot != null) {
+        def directory = defaultPaths.collect { new File(workspaceRoot, it) }.find { it.isDirectory() }
+        if (directory != null) {
+            return directory.toURI().toString()
+        }
+    }
+    return null
+}
+
+def architectRepository = repositorySetting("architectRepository", "ARCHITECT_REPOSITORY",
+    ["build/architect-maven", ".local/maven", "build/maven"])
+if (architectRepository != null) {
+    project.ext.architectRepository = architectRepository
+}
+
+// IDE 配置保持可用，真正消费上游制品时再报告缺少的仓库输入。
+configurations.configureEach { configuration ->
+    configuration.incoming.beforeResolve {
+        if (architectRepository == null && configuration.allDependencies.any { it.group == "asia.quanhuzeyu.architect" }) {
+            throw new GradleException("请配置 -ParchitectRepository=<Maven URI> 或 ARCHITECT_REPOSITORY，仓内属性保留了所需上游版本。")
+        }
+    }
+}
+
+def uilibRepository = repositorySetting("uilibRepository", "UILIB_REPOSITORY",
+    ["build/uilib-maven", ".local/maven", "build/maven"])
+def uilibHostRepository = repositorySetting("uilibHostRepository", "UILIB_HOST_REPOSITORY", [])
+if (uilibRepository != null) {
+    project.ext.uilibRepository = uilibRepository
+}
+if (uilibHostRepository != null) {
+    project.ext.uilibHostRepository = uilibHostRepository
+}
+
 // Add any additional repositories for your dependencies here.
 
 repositories {
     mavenCentral()
-    if (!project.hasProperty("architectRepository")) throw new GradleException("须显式提供 -ParchitectRepository=<Maven URI>")
-    def architect = maven { name = "Architect"; url = uri(project.property("architectRepository")) }
-    exclusiveContent { forRepositories(architect); filter { includeGroup("asia.quanhuzeyu.architect") } }
+    if (architectRepository != null) {
+        def architect = maven {
+            name = "Architect"
+            url = uri(architectRepository)
+        }
+        exclusiveContent {
+            forRepositories(architect)
+            filter { includeGroup("asia.quanhuzeyu.architect") }
+        }
+    }
     // Railcraft正式版先发布dev资产；限定命名空间，避免将无POM的release误当Maven传递依赖。
     ivy {
         name = "GTNHRuntimeReleases"

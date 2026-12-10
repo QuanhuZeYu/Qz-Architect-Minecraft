@@ -4,8 +4,7 @@ plugins {
 }
 
 group = "asia.quanhuzeyu.architect"
-findProperty("architectHostVersion")?.toString()?.let { version = it }
-extra["modVersion"] = version.toString()
+apply(from = "gradle/git-version.gradle")
 val architectCoreVersion = providers.gradleProperty("architectCoreVersion").get()
 val architectCoreRuntime by configurations.creating { isTransitive = false }
 dependencies {
@@ -29,7 +28,8 @@ publishing {
     }
     repositories.maven {
         name = "ArchitectWorkspace"
-        url = uri(providers.gradleProperty("architectPublicationRepository").orElse(layout.buildDirectory.dir("maven").map { it.asFile.toURI().toString() }).get())
+        url = uri(findProperty("architectPublicationRepository")?.toString()
+            ?: layout.buildDirectory.dir("maven").get().asFile.toURI().toString())
     }
 }
 tasks.register("publishWorkspace") { dependsOn("publishMinecraftDevelopmentPublicationToArchitectWorkspaceRepository") }
