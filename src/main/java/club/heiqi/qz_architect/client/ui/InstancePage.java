@@ -401,6 +401,16 @@ final class InstancePage {
         }
 
         @Override
+        public boolean supportsPivot() {
+            return true;
+        }
+
+        @Override
+        public boolean pinPivot(InstanceFacts facts) {
+            return current() && client.pinPivot(facts);
+        }
+
+        @Override
         public SiteProjection projection() {
             return client.projection();
         }

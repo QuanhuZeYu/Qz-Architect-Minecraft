@@ -67,11 +67,51 @@ public final class ClientRuntime {
         return previews.instance(instance);
     }
 
+    /** 工作台配置先变化，预览按预算轮转同步。两者未对齐时不能使用旧分层或已经隐藏的格网。 */
+    private PreviewSession visibleSession(InstanceFacts current) {
+        if (current == null || !current.contentAvailable() || singleplayer == null || !singleplayer.ready()
+            || !current.id.equals(workspace.selected().get()) || singleplayer.instances().find(current.id) != current) {
+            return null;
+        }
+        InstanceView view = workspace.view(current.id);
+        PreviewSession preview = previews.instance(current.id);
+        if (view == null || !view.enabled || view.opacity == 0 || preview == null || preview.view != view
+            || preview.facts != current || !preview.active || preview.closed || preview.failed || preview.transform == null) {
+            return null;
+        }
+        return preview;
+    }
+
     public SiteInspection.Cell pointed(InstanceFacts facts) {
         Minecraft mc = Minecraft.getMinecraft();
-        if (mc.thePlayer == null || facts == null || !facts.id.equals(workspace.selected().get())) return null;
-        return ClientInstancePicking.pointed(facts, previews.instance(facts.id), mc.thePlayer.getPosition(1),
+        if (mc.thePlayer == null) return null;
+        return ClientInstancePicking.pointed(facts, visibleSession(facts), mc.thePlayer.getPosition(1),
             mc.thePlayer.getLook(1), mc.objectMouseOver, distance);
+    }
+
+    /** 只接受网格中真正存在的投影或检查描边，不能用投影包围盒内的现场占位顶替。 */
+    public boolean pinPivot(InstanceFacts current) {
+        Minecraft mc = Minecraft.getMinecraft();
+        if (mc.thePlayer == null) return false;
+        PreviewSession preview = visibleSession(current);
+        PreviewPicking.Hit hit = ClientInstancePicking.projected(current, preview, mc.thePlayer.getPosition(1),
+            mc.thePlayer.getLook(1), mc.objectMouseOver, distance, false);
+        if (hit == null) return false;
+        workspace.pin(current, hit.local);
+        return true;
+    }
+
+    private long[] pivotCell;
+
+    private long[] visiblePivot() {
+        InstanceFacts current = workspace.facts().get();
+        ClientInstanceWorkspace.Pivot pivot = workspace.pivot(current);
+        if (pivot == null) return null;
+        PreviewSession preview = visibleSession(current);
+        if (preview == null) return null;
+        PreviewPart.Key key = pivot.local;
+        if (!preview.visibleCell(key.x, key.y, key.z) || !preview.inspectable(key)) return null;
+        return pivot.world(preview.transform);
     }
 
     private long nextContentPoll;
@@ -381,7 +421,13 @@ public final class ClientRuntime {
             previewRevision = uiDomain.signal(0);
             diagnosticsSaving = uiDomain.signal(false);
             projection = new SiteProjection(this);
-            workspace = new ClientInstanceWorkspace(uiDomain, () -> previews.changed(), projection::stop);
+            workspace = new ClientInstanceWorkspace(uiDomain, () -> {
+                pivotCell = null;
+                previews.changed();
+            }, () -> {
+                pivotCell = null;
+                projection.stop();
+            });
         });
         Files.createDirectories(directory);
         imports = directory.resolve("qz-architect/imports");
@@ -588,6 +634,7 @@ public final class ClientRuntime {
         placementAssist.tick();
         prepareCaptureSelection(mc);
         if (mc.theWorld == null || mc.thePlayer == null) {
+            pivotCell = null;
             projection.stop();
             previews.clearWorld();
             if (!sessions.isEmpty()) closeAll();
@@ -598,6 +645,7 @@ public final class ClientRuntime {
         long previewDeadline = projection.running() ? deadline - Math.max(0, deadline - System.nanoTime()) / 4 : deadline;
         previews.advance(mc, distance, previewDeadline, () -> receiveReturned(previewDeadline));
         projection.tick(deadline);
+        pivotCell = visiblePivot();
     }
 
     private void receiveReturned(long deadline) {
@@ -644,6 +692,7 @@ public final class ClientRuntime {
         backend.selection(x, y, z);
         backend.render(previews.visible(), x, y, z, budgetNanos);
         backend.site(projection.overlay(), x, y, z);
+        backend.pivot(pivotCell, x, y, z);
         backend.issue(workspace.marker(), x, y, z);
     }
 

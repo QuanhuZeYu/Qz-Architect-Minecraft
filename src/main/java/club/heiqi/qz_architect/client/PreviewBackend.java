@@ -22,7 +22,7 @@ public final class PreviewBackend {
 
     private final VanillaBlockAppearance appearance = new VanillaBlockAppearance();
     private final StateScope state = new StateScope();
-    private final RegionOverlayRenderer issueOverlay;
+    private final RegionOverlayRenderer issueOverlay, pivotOverlay;
     private final List<Mesh> commands = new ArrayList<>(), drawCommands = new ArrayList<>();
     private final PreviewVertexBatch batch = new PreviewVertexBatch();
     private static final int[][] VERTICES = { { 0, 0, 0, 1, 0, 0, 1, 0, 1, 0, 0, 1 },
@@ -36,6 +36,10 @@ public final class PreviewBackend {
             new RegionOverlayRenderer.Style(1f, .55f, .08f, .26f, .14f, (short) 0xFFFF));
         cell.box(1, 1, 1);
         issueOverlay = new RegionOverlayRenderer(cell);
+        RegionOverlayRenderer.Geometry pivot = new RegionOverlayRenderer.Geometry(
+            new RegionOverlayRenderer.Style(.43f, 1f, .2f, .12f, .04f, (short) 0xFFFF));
+        pivot.box(1, 1, 1);
+        pivotOverlay = new RegionOverlayRenderer(pivot);
     }
 
     /** 模型与资料能力共用网格代次，来源缓存只依赖资料能力版本。 */
@@ -631,6 +635,13 @@ public final class PreviewBackend {
         if (!captureSelection.prepared()) return;
         captureSelection.camera(cx, cy, cz, Math.max(1f, Minecraft.getMinecraft().displayHeight / 720f));
         state.run(captureSelection);
+    }
+
+    void pivot(long[] cell, double cx, double cy, double cz) {
+        if (cell == null) return;
+        pivotOverlay.origin(cell[0], cell[1], cell[2]);
+        pivotOverlay.camera(cx, cy, cz, Math.max(1.5f, Minecraft.getMinecraft().displayHeight / 480f));
+        state.run(pivotOverlay);
     }
 
     void issue(ClientInstanceWorkspace.IssueMarker marker, double cx, double cy, double cz) {

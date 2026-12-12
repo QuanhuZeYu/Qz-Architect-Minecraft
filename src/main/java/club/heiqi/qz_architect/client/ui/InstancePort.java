@@ -93,6 +93,10 @@ interface InstancePort {
         return null;
     }
 
+    default boolean supportsPivot() { return false; }
+
+    default boolean pinPivot(InstanceFacts facts) { return false; }
+
     default SiteProjection projection() {
         return null;
     }

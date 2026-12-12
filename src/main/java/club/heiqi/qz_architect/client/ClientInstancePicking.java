@@ -47,17 +47,28 @@ final class ClientInstancePicking {
         return selected;
     }
 
+    static PreviewPicking.Hit projected(InstanceFacts facts, PreviewSession preview, Vec3 eye, Vec3 look,
+        MovingObjectPosition block, double distance, boolean inspection) {
+        if (!ready(facts, preview)) return null;
+        boolean hit = block != null && block.typeOfHit == MovingObjectPosition.MovingObjectType.BLOCK;
+        double reach = hit ? Math.min(distance, eye.distanceTo(block.hitVec) + FACE_EPSILON) : distance;
+        return PreviewPicking.trace(preview, eye, look, Math.min(512, reach), inspection || preview.projection != null);
+    }
+
+    private static boolean ready(InstanceFacts facts, PreviewSession preview) {
+        return preview != null && preview.active && !preview.closed && !preview.failed && preview.opacity > 0
+            && preview.facts == facts && preview.transform == facts.transform;
+    }
+
     /** 投影可能先于世界方块命中。若网格已隐藏完成项，仍可检查同格实际方块，不选取邻格。 */
     static SiteInspection.Cell pointed(InstanceFacts facts, PreviewSession preview, Vec3 eye, Vec3 look,
         MovingObjectPosition block, double distance) {
-        if (preview == null || preview.facts != facts || preview.transform != facts.transform || !preview.active) {
+        PreviewPicking.Hit projected = projected(facts, preview, eye, look, block, distance, true);
+        if (projected != null) return new SiteInspection.Cell(projected.x, projected.y, projected.z);
+        if (!ready(facts, preview) || preview.projection != null || block == null
+            || block.typeOfHit != MovingObjectPosition.MovingObjectType.BLOCK || eye.distanceTo(block.hitVec) > distance) {
             return null;
         }
-        boolean hit = block != null && block.typeOfHit == MovingObjectPosition.MovingObjectType.BLOCK;
-        double reach = hit ? Math.min(distance, eye.distanceTo(block.hitVec) + FACE_EPSILON) : distance;
-        PreviewPicking.Hit projected = PreviewPicking.trace(preview, eye, look, Math.min(512, reach), true);
-        if (projected != null) return new SiteInspection.Cell(projected.x, projected.y, projected.z);
-        if (!hit || preview.projection != null || eye.distanceTo(block.hitVec) > distance) return null;
         long[] local = facts.transform.inverseCell(block.blockX, block.blockY, block.blockZ);
         if (local[0] < 0 || local[0] >= facts.sizeX || local[1] < 0 || local[1] >= facts.sizeY
             || local[2] < 0 || local[2] >= facts.sizeZ || !preview.visibleCell(local[0], local[1], local[2])) return null;

@@ -195,7 +195,14 @@ final class InstancePanel implements AutoCloseable {
         SceneNode container = PanelStyle.full(PanelStyle.column()), body = ui.scroll(container);
         body.padding(0);
         SceneNode position = ui.card(body);
-        ui.heading(position, "position_title");
+        SceneNode heading = ui.actions(position);
+        ui.heading(heading, "position_title");
+        if (port.supportsPivot()) {
+            button(heading, "position_pin", PanelStyle.ActionStyle.STANDARD, model::canPin, model::pin);
+            button(heading, "position_unpin", PanelStyle.ActionStyle.QUIET,
+                () -> model.canMove() && model.hasPivot(), model::unpin);
+            ui.text(position, model::pivotLabel, true);
+        }
         position.add(new PositionEditor(page, ui, model, text).node);
         button(ui.actions(position), "position_grab", PanelStyle.ActionStyle.STANDARD, model::canGrab, model::grab);
         ui.label(position, "position_hint", true);

@@ -9,6 +9,8 @@ import club.heiqi.qz_architect.core.construction.ConstructionReport;
 import club.heiqi.qz_architect.core.construction.ConstructionStatus;
 import club.heiqi.qz_architect.core.instance.InstanceFacts;
 import club.heiqi.qz_architect.core.instance.InstanceSnapshot;
+import club.heiqi.qz_architect.core.library.BlueprintIdentity;
+import club.heiqi.qz_architect.core.space.SpatialTransform;
 import club.heiqi.qz_architect.core.tool.SingleplayerSession;
 import club.heiqi.uilib.ui.reactive.ReactiveDomain;
 import club.heiqi.uilib.ui.reactive.ReadableSignal;
@@ -19,6 +21,7 @@ public final class ClientInstanceWorkspace {
 
     private final Signal<UUID> selected;
     private final Signal<InstanceFacts> facts;
+    private final Signal<Pivot> pivot;
     private final Signal<Boolean> assisting;
     private final Signal<String> feedback;
     private final Signal<Long> viewRevision;
@@ -55,6 +58,7 @@ public final class ClientInstanceWorkspace {
         this.deselected = deselected;
         selected = domain.signal(null);
         facts = domain.signal(null);
+        pivot = domain.signal(null);
         assisting = domain.signal(false);
         feedback = domain.signal("");
         viewRevision = domain.signal(0L);
@@ -90,7 +94,7 @@ public final class ClientInstanceWorkspace {
         InstanceFacts current = id == null ? null : next.find(id);
         if (current == null || current.dimension != dimension) select(null);
         else if (facts.get() != current) {
-            facts.set(current);
+            publishFacts(current);
             generation++;
         }
     }
@@ -107,7 +111,59 @@ public final class ClientInstanceWorkspace {
             feedback.set("");
             generation++;
         }
-        facts.set(next);
+        publishFacts(next);
+    }
+
+    /** 临时基准只记蓝图格位，随选中实例一起移动；锚点仍是原本体定义的几何中心。 */
+    public static final class Pivot {
+
+        final PreviewPart.Key local;
+        private final BlueprintIdentity content;
+        private final UUID instance;
+
+        private Pivot(InstanceFacts current, PreviewPart.Key local) {
+            this.local = local;
+            content = current.content;
+            instance = current.id;
+        }
+
+        private boolean applies(InstanceFacts current) {
+            return current != null && current.contentAvailable() && instance.equals(current.id)
+                && content.equals(current.content);
+        }
+
+        public long[] world(SpatialTransform transform) {
+            return transform.cell(local.x, local.y, local.z);
+        }
+
+        public SpatialTransform align(SpatialTransform transform, long[] target) {
+            return transform.alignCell(local.x, local.y, local.z, target[0], target[1], target[2]);
+        }
+    }
+
+    public Pivot pivot(InstanceFacts current) {
+        Pivot value = pivot.get();
+        return value != null && value.applies(current) ? value : null;
+    }
+
+    void pin(InstanceFacts current, PreviewPart.Key local) {
+        pivot.set(new Pivot(current, local));
+    }
+
+    public void clearPivot() {
+        pivot.set(null);
+    }
+
+    /** 姿态和补偿平移组成一次提交；普通平移不固定基准的世界位置。 */
+    public SpatialTransform oriented(InstanceFacts current, SpatialTransform next) {
+        Pivot value = pivot(current);
+        return value == null ? next : value.align(next, value.world(current.transform));
+    }
+
+    private void publishFacts(InstanceFacts current) {
+        Pivot value = pivot.get();
+        if (value != null && !value.applies(current)) clearPivot();
+        facts.set(current);
     }
 
     private boolean currentReport(ConstructionReport report, InstanceSnapshot instances) {

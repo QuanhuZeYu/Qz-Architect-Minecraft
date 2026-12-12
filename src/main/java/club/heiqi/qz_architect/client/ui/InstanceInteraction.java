@@ -5,6 +5,7 @@ import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Consumer;
 
+import club.heiqi.qz_architect.client.ClientInstanceWorkspace.Pivot;
 import club.heiqi.qz_architect.core.construction.ConstructionConfig;
 import club.heiqi.qz_architect.core.construction.ConstructionIssue;
 import club.heiqi.qz_architect.core.construction.ConstructionReport;
@@ -263,6 +264,36 @@ final class InstanceInteraction implements AutoCloseable {
             completed);
     }
 
+    boolean canPin() {
+        return canMove() && facts.get().contentAvailable() && id.equals(port.workspace().selected().get());
+    }
+
+    boolean hasPivot() {
+        return port.workspace().pivot(facts.get()) != null;
+    }
+
+    String pivotLabel() {
+        InstanceFacts current = facts.get();
+        Pivot pivot = port.workspace().pivot(current);
+        if (pivot == null) return text.text("position_no_pivot");
+        long[] world = pivot.world(current.transform);
+        return text.text("position_pivot", world[0], world[1], world[2]);
+    }
+
+    void pin() {
+        poll();
+        if (!canPin()) return;
+        notice.set("");
+        problem.set(port.pinPivot(facts.get()) ? "" : text.text("site_missed"));
+    }
+
+    void unpin() {
+        if (!canMove() || !hasPivot()) return;
+        port.workspace().clearPivot();
+        problem.set("");
+        notice.set("");
+    }
+
     void rotate(Axis axis, int turns) {
         orient(transform -> transform.rotate(axis, turns, transformFrame.get()));
     }
@@ -279,10 +310,11 @@ final class InstanceInteraction implements AutoCloseable {
         poll();
         if (!canMove()) return;
         InstanceFacts expected = facts.get();
+        SpatialTransform next = port.workspace().oriented(expected, change.apply(expected.transform));
         submit(
             "transform_saving",
             "transform_saved",
-            reply -> session.transform(id, expected.revision, change.apply(expected.transform), reply));
+            reply -> session.transform(id, expected.revision, next, reply));
     }
 
     void grab() {

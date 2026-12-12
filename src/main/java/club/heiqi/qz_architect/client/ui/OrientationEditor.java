@@ -31,6 +31,7 @@ final class OrientationEditor {
         SceneNode heading = SceneLayouts.wrap(8);
         body.add(heading);
         ui.heading(heading, "transform_title");
+        ui.text(heading, () -> model.hasPivot() ? model.pivotLabel() : "", true).size(Size.natural(), Size.natural());
         ui.button(
             heading,
             () -> text.text("transform_reset"),
