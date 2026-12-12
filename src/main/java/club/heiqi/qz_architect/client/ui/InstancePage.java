@@ -14,6 +14,7 @@ import net.minecraft.item.ItemStack;
 import net.minecraft.world.World;
 
 import club.heiqi.qz_architect.client.ClientRuntime;
+import club.heiqi.qz_architect.client.InstanceSnap;
 import club.heiqi.qz_architect.client.SiteProjection;
 import club.heiqi.qz_architect.core.construction.ConstructionIssue;
 import club.heiqi.qz_architect.core.construction.ConstructionReport;
@@ -437,7 +438,7 @@ final class InstancePage {
         }
 
         @Override
-        public void grab(UUID instance, java.util.function.BooleanSupplier active,
+        public void grab(InstanceFacts instance, InstanceSnap snap, java.util.function.BooleanSupplier active,
             java.util.function.Consumer<String> failure) {
             Minecraft mc = Minecraft.getMinecraft();
             GuiScreen origin = mc.currentScreen;
@@ -445,7 +446,7 @@ final class InstancePage {
                 if (!active.getAsBoolean() || !current() || mc.currentScreen != origin) return;
                 try {
                     client.toolController()
-                        .beginMove(instance);
+                        .beginMove(instance, snap);
                     mc.displayGuiScreen(null);
                 } catch (IllegalArgumentException | IllegalStateException error) {
                     client.post(

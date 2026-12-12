@@ -637,11 +637,14 @@ public final class PreviewBackend {
         state.run(captureSelection);
     }
 
-    void pivot(long[] cell, double cx, double cy, double cz) {
-        if (cell == null) return;
+    /** 轴向吸附保留另外两轴，落点可能在身后；只有本帧视锥包含框心才能确认。 */
+    boolean pivot(long[] cell, double cx, double cy, double cz) {
+        if (cell == null || !frustum.ready) return false;
         pivotOverlay.origin(cell[0], cell[1], cell[2]);
         pivotOverlay.camera(cx, cy, cz, Math.max(1.5f, Minecraft.getMinecraft().displayHeight / 480f));
         state.run(pivotOverlay);
+        double x = cell[0] + .5 - cx, y = cell[1] + .5 - cy, z = cell[2] + .5 - cz;
+        return frustum.intersects(x, y, z, x, y, z);
     }
 
     void issue(ClientInstanceWorkspace.IssueMarker marker, double cx, double cy, double cz) {

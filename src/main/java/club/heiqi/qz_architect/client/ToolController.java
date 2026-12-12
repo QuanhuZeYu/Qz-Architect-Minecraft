@@ -8,6 +8,7 @@ import net.minecraft.util.Vec3;
 
 import club.heiqi.qz_architect.client.ui.ToolPanels;
 import club.heiqi.qz_architect.client.ui.ToolText;
+import club.heiqi.qz_architect.core.instance.InstanceFacts;
 import club.heiqi.qz_architect.core.tool.SingleplayerSession;
 import club.heiqi.qz_architect.platform.forge.ArchitectTools;
 
@@ -17,8 +18,12 @@ public final class ToolController {
     private final ClientRuntime runtime;
     private final InstanceMovement movement;
 
-    public void beginMove(UUID instance) {
-        movement.begin(instance);
+    public void beginMove(InstanceFacts instance, InstanceSnap snap) {
+        movement.begin(instance, snap);
+    }
+
+    InstanceSnap snap() {
+        return movement.snap();
     }
 
     public boolean canGrab() {

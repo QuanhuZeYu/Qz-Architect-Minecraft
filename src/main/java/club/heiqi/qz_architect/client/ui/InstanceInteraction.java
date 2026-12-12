@@ -6,6 +6,8 @@ import java.util.UUID;
 import java.util.function.Consumer;
 
 import club.heiqi.qz_architect.client.ClientInstanceWorkspace.Pivot;
+import club.heiqi.qz_architect.client.InstanceSnap;
+import club.heiqi.qz_architect.client.InstanceView;
 import club.heiqi.qz_architect.core.construction.ConstructionConfig;
 import club.heiqi.qz_architect.core.construction.ConstructionIssue;
 import club.heiqi.qz_architect.core.construction.ConstructionReport;
@@ -317,11 +319,30 @@ final class InstanceInteraction implements AutoCloseable {
             reply -> session.transform(id, expected.revision, next, reply));
     }
 
+    boolean canSnap() {
+        if (!canGrab() || !hasPivot()) return false;
+        InstanceView view = port.workspace().view(id);
+        return view != null && view.enabled && view.opacity > 0;
+    }
+
+    void snap(InstanceSnap.Mode mode) {
+        poll();
+        if (!canSnap()) return;
+        InstanceFacts current = facts.get();
+        startMove(current, new InstanceSnap(mode, port.workspace().pivot(current), current));
+    }
+
     void grab() {
         poll();
         if (!canGrab()) return;
+        startMove(facts.get(), null);
+    }
+
+    private void startMove(InstanceFacts current, InstanceSnap snap) {
         try {
-            port.grab(id, this::current, message -> { if (current()) problem.set(message); });
+            port.grab(current, snap, this::current, message -> {
+                if (current()) problem.set(message);
+            });
         } catch (IllegalArgumentException | IllegalStateException error) {
             problem.set(error.getMessage());
         }

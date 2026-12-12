@@ -36,13 +36,15 @@ final class InstanceMovement {
         final ItemStack tool;
         final int dimension, slot;
         final InstanceFacts original;
+        final InstanceSnap snap;
         double right, up, forward;
         double offsetX, offsetY, offsetZ;
         SpatialTransform preview;
         boolean waiting;
 
-        Grab(UUID id, SingleplayerSession session, Minecraft mc, InstanceFacts facts) {
-            this.id = id;
+        Grab(SingleplayerSession session, Minecraft mc, InstanceFacts facts, InstanceSnap snap) {
+            id = facts.id;
+            this.snap = snap;
             this.session = session;
             world = mc.theWorld;
             player = mc.thePlayer;
@@ -60,6 +62,10 @@ final class InstanceMovement {
 
     boolean holds(UUID id) {
         return grab != null && grab.id.equals(id);
+    }
+
+    InstanceSnap snap() {
+        return grab == null ? null : grab.snap;
     }
 
     SpatialTransform transform(UUID id, SpatialTransform original) {
@@ -88,21 +94,30 @@ final class InstanceMovement {
             && mc.currentScreen == null
             && value.player.inventory.currentItem == value.slot
             && value.player.getHeldItem() == value.tool
+            && (value.snap == null || value.snap.pivot == runtime.workspace().pivot(value.original)
+                && value.id.equals(runtime.workspace().selected().get()))
             && holdingTool();
     }
 
-    void begin(UUID id) {
+    void begin(InstanceFacts expected, InstanceSnap snap) {
         Minecraft mc = Minecraft.getMinecraft();
         SingleplayerSession session = runtime.session();
         if (!holdingTool() || session == null || !session.ready())
             throw new IllegalStateException(ToolText.text("position_tool_required"));
+        UUID id = expected.id;
         InstanceFacts item = session.instances().find(id);
+        if (item != expected) throw new IllegalStateException(ToolText.text("position_changed"));
         if (item != null && item.dimension != mc.thePlayer.dimension) item = null;
         if (InstanceMovementRules.locked(item, session))
             throw new IllegalStateException(ToolText.text("position_locked"));
         if (!item.contentAvailable()) throw new IllegalStateException(item.contentProblem);
         cancel();
-        Grab next = new Grab(id, session, mc, item);
+        Grab next = new Grab(session, mc, item, snap);
+        if (snap != null) {
+            grab = next;
+            ClientRuntime.tell(ToolText.text("snap_active", ToolText.text(snap.mode.label())));
+            return;
+        }
         Vec3 eye = next.player.getPosition(1);
         double[] basis = basis(next.player);
         double[] point = runtime.grabPoint(id, eye, next.player.getLook(1));
@@ -144,6 +159,14 @@ final class InstanceMovement {
     }
 
     private void update(Grab value) {
+        if (value.snap != null) {
+            SpatialTransform next = value.snap.update(Minecraft.getMinecraft(), runtime.workspace().view(value.id));
+            if (value.preview != next) {
+                value.preview = next;
+                runtime.previewTransform(value.id, next);
+            }
+            return;
+        }
         Vec3 eye = value.player.getPosition(1);
         double[] b = basis(value.player);
         long x = Math.round(eye.xCoord + b[0] * value.right + b[3] * value.up + b[6] * value.forward + value.offsetX);
@@ -157,7 +180,7 @@ final class InstanceMovement {
     }
 
     boolean scroll(int delta) {
-        if (grab == null) return false;
+        if (grab == null || grab.snap != null) return false;
         if (!current(grab)) {
             cancel();
             return false;
@@ -177,12 +200,20 @@ final class InstanceMovement {
             return true;
         }
         if (value.waiting) return true;
+        if (value.snap != null && value.player.isSneaking()) {
+            finish(value, ToolText.text("snap_cancelled"));
+            return true;
+        }
         InstanceFacts item = facts(value);
         if (InstanceMovementRules.locked(item, value.session) || item.revision != value.original.revision) {
             finish(value, ToolText.text("position_changed"));
             return true;
         }
         update(value);
+        if (value.snap != null && !value.snap.confirmed()) {
+            ClientRuntime.tell(ToolText.text(value.snap.targeted() ? "snap_changed" : "snap_missed"));
+            return true;
+        }
         value.waiting = true;
         ClientRuntime.tell(ToolText.text("position_saving"));
         try {

@@ -4,6 +4,7 @@ import java.util.Arrays;
 import java.util.Locale;
 import java.util.UUID;
 
+import club.heiqi.qz_architect.client.InstanceSnap;
 import club.heiqi.qz_architect.core.construction.ConstructionReport;
 import club.heiqi.qz_architect.core.construction.ConstructionStatus;
 import club.heiqi.qz_architect.core.instance.InstanceFacts;
@@ -202,6 +203,11 @@ final class InstancePanel implements AutoCloseable {
             button(heading, "position_unpin", PanelStyle.ActionStyle.QUIET,
                 () -> model.canMove() && model.hasPivot(), model::unpin);
             ui.text(position, model::pivotLabel, true);
+            SceneNode modes = ui.actions(position).bind(NodeBinding.value(model::hasPivot, SceneNode::visible));
+            for (InstanceSnap.Mode mode : InstanceSnap.Mode.values()) {
+                button(modes, mode.label(), PanelStyle.ActionStyle.STANDARD, model::canSnap, () -> model.snap(mode));
+            }
+            ui.label(position, "snap_hint", true).bind(NodeBinding.value(model::hasPivot, SceneNode::visible));
         }
         position.add(new PositionEditor(page, ui, model, text).node);
         button(ui.actions(position), "position_grab", PanelStyle.ActionStyle.STANDARD, model::canGrab, model::grab);

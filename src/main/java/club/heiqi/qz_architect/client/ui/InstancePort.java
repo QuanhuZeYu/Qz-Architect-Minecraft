@@ -2,6 +2,7 @@ package club.heiqi.qz_architect.client.ui;
 
 import java.util.UUID;
 
+import club.heiqi.qz_architect.client.InstanceSnap;
 import club.heiqi.qz_architect.client.SiteProjection;
 import club.heiqi.qz_architect.core.construction.ConstructionIssue;
 import club.heiqi.qz_architect.core.construction.ConstructionReport;
@@ -114,7 +115,7 @@ interface InstancePort {
     }
 
     /** 执行延后到宿主边界；执行前重查工作面是否仍接纳该意图。 */
-    default void grab(java.util.UUID instance, java.util.function.BooleanSupplier active,
+    default void grab(InstanceFacts instance, InstanceSnap snap, java.util.function.BooleanSupplier active,
         java.util.function.Consumer<String> failure) {
         throw new IllegalStateException("当前宿主不支持世界抓取");
     }

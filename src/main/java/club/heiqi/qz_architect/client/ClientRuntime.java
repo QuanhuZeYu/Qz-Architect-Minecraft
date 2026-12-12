@@ -104,6 +104,8 @@ public final class ClientRuntime {
     private long[] pivotCell;
 
     private long[] visiblePivot() {
+        InstanceSnap snap = toolController.snap();
+        if (snap != null && !snap.targeted()) return null;
         InstanceFacts current = workspace.facts().get();
         ClientInstanceWorkspace.Pivot pivot = workspace.pivot(current);
         if (pivot == null) return null;
@@ -692,7 +694,9 @@ public final class ClientRuntime {
         backend.selection(x, y, z);
         backend.render(previews.visible(), x, y, z, budgetNanos);
         backend.site(projection.overlay(), x, y, z);
-        backend.pivot(pivotCell, x, y, z);
+        boolean visible = backend.pivot(pivotCell, x, y, z);
+        InstanceSnap snap = toolController.snap();
+        if (snap != null) snap.displayed(visible ? pivotCell : null);
         backend.issue(workspace.marker(), x, y, z);
     }
 
