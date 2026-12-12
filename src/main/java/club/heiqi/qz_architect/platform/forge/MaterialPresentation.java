@@ -55,6 +55,15 @@ public final class MaterialPresentation {
         }
 
         @Override public List<Descriptor> descriptors() { return descriptors; }
+
+        /** 只重排同一轮的呈现结果。完整度、库存版本和存取资格仍取自宿主回执。 */
+        public Page window(List<MaterialPreparation.Item> rows, List<Descriptor> descriptions, String next) {
+            MaterialPreparation.Page result = new MaterialPreparation.Page(rows, page.containerRevision, page.unresolved,
+                page.locked, next, page.complete, page.revision, page.processedCells, page.totalCells, page.processedExtras,
+                page.totalExtras, page.processedMergeRows, page.tracking, page.remaining, page.unverified, page.unloaded,
+                page.conflicts, page.unsupported, page.refreshing, page.resetPage);
+            return new Page(result, scopeToken, suppliesRevision, Collections.unmodifiableList(new ArrayList<>(descriptions)));
+        }
     }
 
     public static final class UsagePage implements Window {

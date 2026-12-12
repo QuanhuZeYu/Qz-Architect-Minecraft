@@ -39,4 +39,8 @@ public final class ToolPanels {
     public static void openInstance(ClientRuntime client, java.util.UUID instance, String feedback) {
         InstancePage.open(client, instance, feedback);
     }
+
+    public static void openHeldMaterial(ClientRuntime client, java.util.UUID instance, net.minecraft.item.ItemStack held) {
+        InstancePage.open(client, instance, "", held);
+    }
 }

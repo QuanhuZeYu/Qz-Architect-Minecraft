@@ -20,6 +20,7 @@ import club.heiqi.qz_architect.core.construction.ConstructionIssue;
 import club.heiqi.qz_architect.core.construction.ConstructionReport;
 import club.heiqi.qz_architect.core.construction.SiteInspection;
 import club.heiqi.qz_architect.core.instance.InstanceFacts;
+import club.heiqi.qz_architect.core.instance.MaterialContainer;
 import club.heiqi.qz_architect.core.instance.Materials;
 import club.heiqi.qz_architect.core.material.MaterialDemand;
 import club.heiqi.qz_architect.core.tool.SingleplayerSession;
@@ -38,6 +39,10 @@ final class InstancePage {
     private InstancePage() {}
 
     static void open(ClientRuntime client, UUID instance, String feedback) {
+        open(client, instance, feedback, null);
+    }
+
+    static void open(ClientRuntime client, UUID instance, String feedback, ItemStack held) {
         Minecraft mc = Minecraft.getMinecraft();
         if (mc.theWorld == null || mc.thePlayer == null || !mc.thePlayer.isEntityAlive()) return;
         GuiScreen origin = mc.currentScreen;
@@ -53,8 +58,15 @@ final class InstancePage {
                 || client.session() != session
                 || session == null
                 || !session.ready()) return;
+            if (held != null && player.getHeldItem() != held) return;
             mc.displayGuiScreen(null);
-            mc.displayGuiScreen(new Screen(client, instance, feedback));
+            Screen screen = new Screen(client, instance, feedback);
+            mc.displayGuiScreen(screen);
+            if (held != null) client.post(() -> {
+                if (mc.currentScreen == screen && screen.surface[0] != null && player.getHeldItem() == held) {
+                    screen.surface[0].panel.findHeld();
+                }
+            });
         });
     }
 
@@ -243,6 +255,23 @@ final class InstancePage {
         @Override
         public Object materialVisualRevision(MaterialDemand.Row material) {
             return descriptor(material);
+        }
+
+        @Override
+        public int materialLanguage() {
+            return client.resourcesRevision().get();
+        }
+
+        @Override
+        public boolean supportsHeldMaterial() { return true; }
+
+        @Override
+        public Materials.Source heldMaterial() throws IOException {
+            if (!current()) return null;
+            ItemStack stack = player.getHeldItem();
+            MaterialContainer.Key key = ForgeStoredItems.key(stack);
+            return key == null ? null : new Materials.Source(player.inventory.currentItem, key.key, key.identity,
+                key.damage, key.tag(), key.identity, stack.stackSize);
         }
 
         @Override

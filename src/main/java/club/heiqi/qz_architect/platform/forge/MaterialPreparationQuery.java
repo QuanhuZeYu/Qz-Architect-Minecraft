@@ -8,12 +8,15 @@ import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 import net.minecraft.entity.player.EntityPlayerMP;
+import net.minecraft.item.ItemStack;
 import net.minecraft.world.WorldServer;
 
 import club.heiqi.qz_architect.core.instance.InstanceFacts;
+import club.heiqi.qz_architect.core.instance.MaterialContainer;
 import club.heiqi.qz_architect.core.material.MaterialDemand;
 import club.heiqi.qz_architect.core.material.MaterialPreparation;
 import club.heiqi.qz_architect.core.tool.SingleplayerSession.Outcome;
+import club.heiqi.qz_architect.platform.forge.instance.ForgeStoredItems;
 import club.heiqi.qz_architect.storage.construction.CompletionPages;
 
 /** 活跃订阅持有一页需求；库存只重叠合，所属事实失效后才交付下一轮有界扫描。 */
@@ -100,7 +103,16 @@ final class MaterialPreparationQuery implements MaterialDemandService.Subscripti
             MaterialDemandService.Subscription subscription = demands.remaining(card, fixed.content, selection,
                 query, cursor, false, outcome -> {
                     if (finished) return;
-                    if (!outcome.success()) { fail(outcome.error); return; }
+                    if (!outcome.success()) {
+                        if (cursor != null && reading != null && reading.stalePage()) {
+                            reading = null;
+                            selection.retireHost();
+                            selection = null;
+                            resetting = true;
+                            round(null);
+                        } else fail(outcome.error);
+                        return;
+                    }
                     try {
                         validate();
                         MaterialDemandService.PreparedPage received = outcome.value;
@@ -159,9 +171,22 @@ final class MaterialPreparationQuery implements MaterialDemandService.Subscripti
             demand.processedCells, demand.totalCells, demand.processedExtras, demand.totalExtras,
             demand.processedMergeRows, demand.tracking, demand.remaining, unverified, demand.unloaded,
             demand.conflicts, demand.unsupported, refreshing, firstPage);
-        if (presentationReply != null) presentation = MaterialPresentation.describe(result,
-            value.selection == null ? presentationScope : value.selection.key(), value.supplies, presentation);
+        if (presentationReply != null) {
+            String demandScope = value.selection == null ? presentationScope : value.selection.key();
+            presentation = MaterialPresentation.describe(result, scope(demandScope), value.supplies, presentation);
+        }
         return result;
+    }
+
+    /** 末页的定期覆盖也要感知前面各页物品的拾取与消耗。只保留有界槽位的身份摘要和数量。 */
+    private String scope(String demandScope) throws IOException {
+        StringBuilder token = new StringBuilder(demandScope);
+        for (ItemStack stack : player.inventory.mainInventory) {
+            token.append('|');
+            MaterialContainer.Key key = ForgeStoredItems.key(stack);
+            if (key != null) token.append(key.key).append(':').append(stack.stackSize);
+        }
+        return token.toString();
     }
 
     void pump(long deadline) {

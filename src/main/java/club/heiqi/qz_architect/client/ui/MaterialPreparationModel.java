@@ -6,6 +6,7 @@ import java.util.Objects;
 
 import club.heiqi.qz_architect.core.construction.ConstructionConfig.Tracking;
 import club.heiqi.qz_architect.core.instance.InstanceFacts;
+import club.heiqi.qz_architect.core.instance.Materials;
 import club.heiqi.qz_architect.core.library.BlueprintIdentity;
 import club.heiqi.qz_architect.core.material.MaterialPreparation;
 import club.heiqi.qz_architect.core.tool.SingleplayerSession;
@@ -22,6 +23,9 @@ final class MaterialPreparationModel implements AutoCloseable {
     final Signal<MaterialPreparation.Page> snapshot;
     final Signal<MaterialPreparation.Item> selected;
     final Signal<MaterialPreparation.Filter> filter;
+    final Signal<Materials.Source> held;
+    final Signal<Boolean> shortages;
+    final Signal<String> hint;
     final Signal<Boolean> loading, known, reference;
     final Signal<String> problem, next;
     final Signal<Long> unresolved;
@@ -33,6 +37,8 @@ final class MaterialPreparationModel implements AutoCloseable {
     private final SingleplayerSession session;
     private BlueprintIdentity content;
     private String query = "", cursor, requestedCursor;
+    private int language;
+    private MaterialSearch.Boundary boundary, following;
     private int requestedIndex;
     private long version, targetRevision = -1;
     private club.heiqi.qz_architect.core.space.SpatialTransform targetTransform;
@@ -55,6 +61,10 @@ final class MaterialPreparationModel implements AutoCloseable {
             .signal(null);
         filter = page.domain()
             .signal(MaterialPreparation.Filter.ALL);
+        held = page.domain().signal(null);
+        shortages = page.domain().signal(false);
+        hint = page.domain().signal("");
+        language = port.materialLanguage();
         loading = page.domain()
             .signal(false);
         known = page.domain()
@@ -110,6 +120,11 @@ final class MaterialPreparationModel implements AutoCloseable {
             pending = true;
         }
         this.active = active;
+        int revision = port.materialLanguage();
+        if (language != revision) {
+            language = revision;
+            if (!query.isEmpty()) first();
+        }
         InstanceFacts facts = instance.facts.get();
         BlueprintIdentity current = facts == null ? null : facts.content;
         boolean ready = facts != null && facts.contentAvailable();
@@ -131,10 +146,45 @@ final class MaterialPreparationModel implements AutoCloseable {
         request(null, 0, true);
     }
 
+    void toggleShortages() {
+        if (reference.get()) return;
+        shortages.set(!shortages.get());
+        first();
+    }
+
+    void toggleHeld() {
+        if (held.get() != null) {
+            held.set(null);
+        } else {
+            if (port.canGrab()) {
+                hint.set("materials_hand_shortcut");
+                return;
+            }
+            try {
+                Materials.Source item = port.heldMaterial();
+                if (item == null) {
+                    hint.set("materials_empty_hand");
+                    return;
+                }
+                held.set(item);
+            } catch (java.io.IOException error) {
+                hint.set("materials_hand_failed");
+                return;
+            }
+        }
+        first();
+    }
+
+    private boolean searching() {
+        return !query.trim().isEmpty() || held.get() != null || shortages.get();
+    }
+
     /** 缺料报告记录目标而非缺少的材料。清除旧筛选和选中项，重新读当前实例的缺口。 */
     void showMissing() {
         search.reset("");
         query = "";
+        held.set(null);
+        shortages.set(false);
         reference.set(false);
         filter.set(MaterialPreparation.Filter.MISSING);
         request(null, 0, true);
@@ -143,6 +193,7 @@ final class MaterialPreparationModel implements AutoCloseable {
     void reference(boolean value) {
         if (reference.get() == value) return;
         reference.set(value);
+        shortages.set(false);
         filter.set(MaterialPreparation.Filter.ALL);
         request(null, 0, true);
     }
@@ -167,7 +218,9 @@ final class MaterialPreparationModel implements AutoCloseable {
     }
 
     void next() {
-        if (canRead() && next.get() != null) request(next.get(), index.get() + 1, true);
+        if (!canRead() || next.get() == null) return;
+        boundary = following;
+        request(next.get(), index.get() + 1, true);
     }
 
     void select(MaterialPreparation.Item item) {
@@ -206,6 +259,9 @@ final class MaterialPreparationModel implements AutoCloseable {
 
     private void request(String value, int page, boolean clear) {
         if (closed) return;
+        if (value == null) boundary = null;
+        following = null;
+        hint.set("");
         requestedCursor = value;
         requestedIndex = page;
         cancelReading();
@@ -263,12 +319,24 @@ final class MaterialPreparationModel implements AutoCloseable {
         try {
             java.util.function.Consumer<SingleplayerSession.Outcome<MaterialPresentation.Page>> reply =
                 outcome -> port.post(() -> receipt.accept(outcome));
-            SingleplayerSession.Query opened = receipt.totalReference
-                ? MaterialReferenceQuery.open(session, instance.id, query, receipt.pageCursor, receipt.requestedTracking,
+            SingleplayerSession.Query opened;
+            if (searching()) {
+                Materials.Source source = held.get();
+                MaterialSearch search = new MaterialSearch(port, instance.id, filter.get(),
+                    receipt.totalReference ? receipt.requestedTracking : null, query,
+                    source == null ? null : source.material(), shortages.get(), boundary, reply, () -> {
+                        if (receipt.current()) request(null, 0, false);
+                    });
+                opened = search;
+                search.read(null);
+            } else if (receipt.totalReference) {
+                opened = MaterialReferenceQuery.open(session, instance.id, query, receipt.pageCursor, receipt.requestedTracking,
                     result -> reply.accept(result.success()
                         ? SingleplayerSession.Outcome.ok(MaterialPresentation.plain(result.value))
-                        : SingleplayerSession.Outcome.failed(result.error)))
-                : port.materialPreparationPresentation(instance.id, query, filter.get(), receipt.pageCursor, reply);
+                        : SingleplayerSession.Outcome.failed(result.error)));
+            } else {
+                opened = port.materialPreparationPresentation(instance.id, query, filter.get(), receipt.pageCursor, reply);
+            }
             // 宿主允许同步回执；打开期间失效的查询不能覆盖当前订阅。
             if (receipt.current()) {
                 subscription = opened;
@@ -351,6 +419,8 @@ final class MaterialPreparationModel implements AutoCloseable {
         rows.set(page.rows);
         snapshot.set(page);
         next.set(page.complete ? page.nextCursor : null);
+        following = searching() && next.get() != null && !page.rows.isEmpty()
+            ? new MaterialSearch.Boundary(described, page.rows.get(page.rows.size() - 1)) : null;
         unresolved.set(page.unresolved);
         index.set(firstPage ? 0 : pageIndex);
         known.set(page.complete);
@@ -470,5 +540,8 @@ final class MaterialPreparationModel implements AutoCloseable {
         rows.set(Collections.emptyList());
         snapshot.set(null);
         selected.set(null);
+        held.set(null);
+        boundary = null;
+        following = null;
     }
 }

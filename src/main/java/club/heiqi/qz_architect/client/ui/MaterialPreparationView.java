@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.function.Consumer;
 
+import club.heiqi.qz_architect.core.instance.Materials;
 import club.heiqi.qz_architect.core.material.MaterialPreparation;
 import club.heiqi.uilib.ui.reactive.ReadableSignal;
 import club.heiqi.uilib.ui.scene.control.SceneCommand;
@@ -68,12 +69,28 @@ final class MaterialPreparationView {
                 NodeBinding.value(
                     () -> PanelStyle.em(page) * 14,
                     (self, width) -> self.size(Size.natural().bounds(0, width), Size.natural())));
+        SceneNode controls = SceneLayouts.wrap(4).size(Size.natural(), Size.natural());
+        controls.add(filter);
+        if (port.supportsHeldMaterial()) {
+            ui.button(controls, () -> text.text(model.held.get() == null ? "materials_held" : "materials_held_clear"),
+                PanelStyle.ActionStyle.STANDARD, SceneCommand.of(model::available, model::toggleHeld));
+        }
+        ui.button(controls, () -> text.text(model.shortages.get() ? "materials_default_order" : "materials_shortages"),
+            PanelStyle.ActionStyle.STANDARD, SceneCommand.of(model::available, model::toggleShortages))
+            .bind(NodeBinding.value(() -> !model.reference.get(), SceneNode::visible));
         // 分栏消费当前容器的真实约束；侧栏开合、翻译和字号变化都沿标准布局重排。
         node.add(
             SceneLayouts.split(
                 search.node,
-                filter,
+                controls,
                 () -> new SceneLayouts.SplitOptions(PanelStyle.em(page) * 18, Math.max(6, PanelStyle.em(page) / 2))));
+        ui.ellipsis(node, () -> {
+            if (!model.hint.get().isEmpty()) return text.text(model.hint.get());
+            Materials.Source item = model.held.get();
+            if (item == null) return "";
+            return text.text("materials_held_summary", port.materialName(item.material()),
+                MaterialBackpackView.details(text, item.damage, item.hasTag, item.key));
+        }, true).size(Size.fill(1), Size.natural());
         MaterialTrackingView.add(page, node, ui, text, model);
         ui.text(
             node,

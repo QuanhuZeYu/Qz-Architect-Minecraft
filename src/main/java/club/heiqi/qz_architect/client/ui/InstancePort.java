@@ -8,6 +8,7 @@ import club.heiqi.qz_architect.core.construction.ConstructionIssue;
 import club.heiqi.qz_architect.core.construction.ConstructionReport;
 import club.heiqi.qz_architect.core.construction.SiteInspection;
 import club.heiqi.qz_architect.core.instance.InstanceFacts;
+import club.heiqi.qz_architect.core.instance.Materials;
 import club.heiqi.qz_architect.core.material.MaterialDemand;
 import club.heiqi.qz_architect.core.tool.SingleplayerSession;
 import club.heiqi.qz_architect.platform.forge.MaterialPresentation;
@@ -31,6 +32,12 @@ interface InstancePort {
     boolean creative();
 
     String materialName(MaterialDemand.Row material);
+
+    default int materialLanguage() { return 0; }
+
+    default boolean supportsHeldMaterial() { return false; }
+
+    default Materials.Source heldMaterial() throws java.io.IOException { return null; }
 
     /** 空字符串表示宿主尚未声明单位；页面不能从身份字符串猜测资源量纲。 */
     default String materialUnit(MaterialDemand.Row material) { return ""; }

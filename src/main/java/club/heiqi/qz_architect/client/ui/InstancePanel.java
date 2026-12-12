@@ -185,6 +185,12 @@ final class InstancePanel implements AutoCloseable {
             this::showMissing);
     }
 
+    void findHeld() {
+        if (closed || closing || !model.current()) return;
+        materials.toggleHeld();
+        select(Section.MATERIALS);
+    }
+
     private void showMissing(ConstructionReport report) {
         model.poll();
         if (!model.currentReport(report) || model.confirming() || closing) return;

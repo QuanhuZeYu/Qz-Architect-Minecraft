@@ -8,6 +8,7 @@ import net.minecraft.item.ItemStack;
 
 import club.heiqi.qz_architect.client.ClientInstanceWorkspace.Pivot;
 import club.heiqi.qz_architect.client.ui.InstanceMovementRules;
+import club.heiqi.qz_architect.client.ui.ToolPanels;
 import club.heiqi.qz_architect.client.ui.ToolText;
 import club.heiqi.qz_architect.core.instance.InstanceFacts;
 import club.heiqi.qz_architect.core.space.SpatialTransform;
@@ -29,7 +30,8 @@ final class InstanceShortcuts {
         DOWN,
         ALL,
         HIDE,
-        DIFFERENCES
+        DIFFERENCES,
+        FIND_MATERIAL
     }
 
     private static final class Shortcut {
@@ -67,9 +69,9 @@ final class InstanceShortcuts {
         for (Action action : Action.values()) keys[action.ordinal()] = new Shortcut(action);
     }
 
-    private boolean eligible(Minecraft mc) {
+    private boolean inWorld(Minecraft mc) {
         return mc.currentScreen == null && mc.theWorld != null && mc.thePlayer != null && mc.playerController != null
-            && !mc.thePlayer.isUsingItem() && InstanceMovement.holdingTool() && !client.toolController().moving()
+            && !mc.thePlayer.isUsingItem() && !client.toolController().moving()
             && client.workspace().current(client.session(), mc.theWorld, mc.thePlayer, mc.thePlayer.dimension);
     }
 
@@ -79,7 +81,7 @@ final class InstanceShortcuts {
         }
         if (hidingTool == null) return;
         Minecraft mc = Minecraft.getMinecraft();
-        if (!keys[Action.HIDE.ordinal()].binding.getIsKeyPressed() || !eligible(mc)
+        if (!keys[Action.HIDE.ordinal()].binding.getIsKeyPressed() || !inWorld(mc) || !InstanceMovement.holdingTool()
             || client.workspace().hidden() == null || hidingTool != mc.thePlayer.getHeldItem()
             || hidingSlot != mc.thePlayer.inventory.currentItem) release();
     }
@@ -109,7 +111,7 @@ final class InstanceShortcuts {
         }
         if (pressed == null || hidingTool != null || saving != null) return;
         Minecraft mc = Minecraft.getMinecraft();
-        if (!eligible(mc)) return;
+        if (!inWorld(mc) || pressed != Action.FIND_MATERIAL && !InstanceMovement.holdingTool()) return;
         ClientInstanceWorkspace workspace = client.workspace();
         if (pressed == Action.PIN) {
             if (mc.thePlayer.isSneaking()) {
@@ -126,6 +128,13 @@ final class InstanceShortcuts {
         if (item == null || item.dimension != mc.thePlayer.dimension || !item.contentAvailable()
             || client.session().instances().find(item.id) != item) {
             tell("assist_select_instance");
+            return;
+        }
+        // 此快捷键需要拿着待查材料，而非实例交互工具；只查看，不触发补料或放置。
+        if (pressed == Action.FIND_MATERIAL) {
+            ItemStack held = mc.thePlayer.getHeldItem();
+            if (held == null) tell("materials_empty_hand");
+            else ToolPanels.openHeldMaterial(client, item.id, held);
             return;
         }
         InstanceView view = workspace.view(item.id);

@@ -148,6 +148,8 @@ final class MaterialDemandService implements AutoCloseable {
 
     interface Subscription extends AutoCloseable {
 
+        default boolean stalePage() { return false; }
+
         @Override
         void close();
     }
@@ -322,6 +324,7 @@ final class MaterialDemandService implements AutoCloseable {
         final List<String> keys = new ArrayList<>(MaterialDemand.MAX_ROWS);
         Outcome<T> latest;
         volatile boolean terminal, cancelled;
+        private volatile boolean stalePage;
         boolean cleaned;
 
         Request(BlueprintIdentity identity, MaterialDemandResolver.Snapshot fixed, long version, Query query,
@@ -384,13 +387,18 @@ final class MaterialDemandService implements AutoCloseable {
             }
         }
 
+        @Override
+        public boolean stalePage() { return stalePage; }
+
         void fail(Exception failure) {
+            stalePage = failure instanceof MaterialDemandCache.StalePage;
             try {
                 cleanup();
             } catch (IOException cleanup) {
                 failure.addSuppressed(cleanup);
+                stalePage = false;
             }
-            if (!closed && active.getAsBoolean() && !cancelled && invalidReason().isEmpty())
+            if (!stalePage && !closed && active.getAsBoolean() && !cancelled && invalidReason().isEmpty())
                 ServerRuntime.LOG.error("蓝图材料需求读取失败 content=" + identity.id, failure);
             publish(Outcome.failed("材料需求读取失败：" + failure.getMessage()), true);
         }
