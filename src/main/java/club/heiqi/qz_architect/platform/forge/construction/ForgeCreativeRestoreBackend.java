@@ -103,6 +103,8 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
     private boolean blocksEnded;
     private long entityOrdinal, entityMinimum;
     private long[] deferred;
+    // 扩容只保留当前格报价，不把已释放的正文与解释树带入下一份额度。
+    private long deferredMinimum;
     private CellRead reading;
     private UnitProjection projection;
     // prepared 由当前 preparing 槽持有；发布后 Work 转由对应批次的 Completion 持有。
@@ -217,9 +219,15 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
     private static final class NeedsBytes extends IOException {
 
         final long minimum;
+        final boolean reusable;
 
         NeedsBytes(long minimum) {
+            this(minimum, false);
+        }
+
+        NeedsBytes(long minimum, boolean reusable) {
             this.minimum = minimum;
+            this.reusable = reusable;
         }
     }
 
@@ -411,7 +419,7 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
         ContentRecord sourceContext = ForgeCreativeRestoreContent.sourceContext(result.content, result.parts);
         // 输入mapper先扫描真实来源NBT，足额后才解码原生树及解释正式目标；缺额重新准入当前格。
         long semanticMinimum = semantics.minimumBytes(result.content, sourceContext);
-        if (semanticMinimum > workspaceLimit) throw new NeedsBytes(semanticMinimum);
+        if (semanticMinimum > workspaceLimit) throw new NeedsBytes(semanticMinimum, true);
         ForgeCreativeRestoreContent.Cell cell = ForgeCreativeRestoreContent
             .cell(reader, local[0], local[1], local[2], result.content, result.parts);
         // 正式内容及来源上下文随共同解释结果传递；宿主只验证最终安装身份。
@@ -841,112 +849,132 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
             ensureDirectory();
             attachments = new ForgeConstructionAttachments(facts, reader, directory, this::check);
         }
-        List<CreativeRestoreJob.Operation> operations = new ArrayList<>();
-        List<Work> batchWork = new ArrayList<>();
-        long occupied = 0, minimum = 512;
         boolean attempted = false;
         if (stage == 0) {
             CreativeRestoreJob.Next next = nextUnit(available, limit, deadline);
             if (next != null) return next;
             attempted = true;
         }
+        if (stage < PHASES.length && PHASES[stage] == 2) return nextEntities(available, limit, deadline, attempted);
+        List<CreativeRestoreJob.Operation> operations = new ArrayList<>();
+        List<Work> batchWork = new ArrayList<>();
+        long occupied = 0, minimum = 512;
         while (stage < PHASES.length && occupied < available && (!attempted || System.nanoTime() < deadline)) {
             attempted = true;
             check();
             int phase = PHASES[stage];
             Work work;
-            byte[] payload;
             long workCharge;
-            if (phase == 2) {
-                if (entityOrdinal == reader.entityCount()) {
-                    if (!operations.isEmpty()) break;
-                    if (outstanding != 0) return empty(512, false, true);
-                    stage++;
-                    continue;
-                }
-                long bodyMinimum = sourceMinimum(reader.recordMemoryBytes(reader.entityReference(entityOrdinal)), 0);
-                long admission = Math.max(bodyMinimum, entityMinimum);
-                if (admission > limit) {
-                    problem(new CreativeRestoreJob.CapabilityGap("单条实体工作集超过快照额度 ordinal=" + entityOrdinal));
-                    entityOrdinal++;
-                    entityMinimum = 0;
-                    continue;
-                }
-                if (admission > available - occupied) {
-                    minimum = admission;
-                    break;
-                }
-                try {
-                    ContentRecord record = reader.entity(entityOrdinal);
-                    // 正文/NBT包络与宿主工作区先准入；共同解释器对实际记录报价，足额后才创建正式目标。
-                    long declared = Math.addExact(content.semantics().interpretationBytes(record),
-                        ForgeCreativeRestoreContent.entitySourceBytes(record));
-                    long semanticMinimum = Math.addExact(bodyMinimum, Math.multiplyExact(2L, declared));
-                    if (semanticMinimum > Math.min(limit, available - occupied)) throw new NeedsBytes(semanticMinimum);
-                    work = entity(record);
-                    payload = work.encode();
-                } catch (NeedsBytes needed) {
-                    // Next扩容会归还整份preparing额度；只保留同一ordinal及最低需求，不跨片持有解码树。
-                    if (needed.minimum > limit) {
-                        problem(new CreativeRestoreJob.CapabilityGap("单条实体解释工作集超过当前快照额度 ordinal=" + entityOrdinal
-                            + " 需要=" + needed.minimum));
-                        entityOrdinal++;
-                        entityMinimum = 0;
-                        continue;
-                    }
-                    entityMinimum = needed.minimum;
-                    minimum = needed.minimum;
-                    break;
-                } catch (CreativeRestoreJob.CapabilityGap gap) {
-                    problem(gap);
-                    entityOrdinal++;
-                    entityMinimum = 0;
-                    continue;
-                } catch (IOException | RuntimeException error) {
-                    check();
-                    throw new IOException("实体来源准备失败 ordinal=" + entityOrdinal, error);
-                }
-                long charged = charge(payload.length);
-                if (charged > limit) throw new IOException("实体编码超出解码前声明的工作集 ordinal=" + entityOrdinal);
-                if (charged > available - occupied) throw new IOException("实体编码结果超过解码前预留");
-                entityOrdinal++;
-                entityMinimum = 0;
-                total = Math.incrementExact(total);
-                workCharge = charged;
-            } else {
-                ConstructionSliceSpool spool = spools[phase];
-                if (available - occupied < 512) { minimum = 512; break; }
-                int length = spool == null ? -1 : nextWorkLength(phase, spool);
-                if (length < 0) {
-                    if (!operations.isEmpty()) break;
-                    if (outstanding != 0) return empty(512, false, true);
-                    if (spool != null) spool.close();
-                    stage++;
-                    continue;
-                }
-                long required = phase == 1 ? restoreCharge(length, tileRead.retained, tileRead.temporary) : charge(length);
-                // 跳过一旦开始就持续排空；提额只影响下一条，不能把当前条目的suffix重新解释成完整正文。
-                if ((phase == 1 && tileRead.intent == TileRead.Intent.SKIPPING) || required > limit) {
-                    // 512已覆盖拒绝动作与条目标量；spool用固定缓存排空，正文无需额外申请。
-                    if (available - occupied < 512) { minimum = 512; break; }
-                    if (phase == 1) {
-                        if (!skipTile(spool, deadline)) break;
-                    } else spool.skip();
-                    operations.add(rejected(phase, "后续动作超过当前快照额度 phase=" + phase));
-                    occupied += 512;
-                    continue;
-                }
-                if (required > available - occupied) {
-                    minimum = required;
-                    break;
-                }
-                work = phase == 1 ? readTile(spool) : decode(phase, spool.read());
-                workCharge = required;
+            if (phase == 2) return nextEntities(available, limit, deadline, attempted);
+            ConstructionSliceSpool spool = spools[phase];
+            if (available - occupied < 512) {
+                minimum = 512;
+                break;
             }
+            int length = spool == null ? -1 : nextWorkLength(phase, spool);
+            if (length < 0) {
+                if (!operations.isEmpty()) break;
+                if (outstanding != 0) return empty(512, false, true);
+                if (spool != null) spool.close();
+                stage++;
+                continue;
+            }
+            long required = phase == 1 ? restoreCharge(length, tileRead.retained, tileRead.temporary) : charge(length);
+            // 跳过一旦开始就持续排空；提额只影响下一条，不能把当前条目的suffix重新解释成完整正文。
+            if ((phase == 1 && tileRead.intent == TileRead.Intent.SKIPPING) || required > limit) {
+                // 512已覆盖拒绝动作与条目标量；spool用固定缓存排空，正文无需额外申请。
+                if (phase == 1) {
+                    if (!skipTile(spool, deadline)) break;
+                } else spool.skip();
+                operations.add(rejected(phase, "后续动作超过当前快照额度 phase=" + phase));
+                occupied += 512;
+                continue;
+            }
+            if (required > available - occupied) {
+                minimum = required;
+                break;
+            }
+            work = phase == 1 ? readTile(spool) : decode(phase, spool.read());
+            workCharge = required;
             // 同批跨单元时由 Operation.prepare 按截止时间先刷新旧单元；不缓存未计费的下一单元动作。
             operations.add(work.operation());
             batchWork.add(work);
             occupied += workCharge;
+        }
+        unchanged();
+        currentStage = stage < STAGES.length ? STAGES[stage] : Stage.CLOSING;
+        return operations.isEmpty() ? empty(minimum, stage == PHASES.length, false)
+            : publish(operations, batchWork, occupied);
+    }
+
+    /** 实体来源不依赖阶段清单；独立推进同一ordinal及其扩容报价。 */
+    private CreativeRestoreJob.Next nextEntities(long available, long limit, long deadline, boolean attempted)
+        throws IOException {
+        List<CreativeRestoreJob.Operation> operations = new ArrayList<>();
+        List<Work> batchWork = new ArrayList<>();
+        long occupied = 0, minimum = 512;
+        while (occupied < available && (!attempted || System.nanoTime() < deadline)) {
+            attempted = true;
+            check();
+            Work work;
+            byte[] payload;
+            if (entityOrdinal == reader.entityCount()) {
+                if (!operations.isEmpty()) break;
+                if (outstanding != 0) return empty(512, false, true);
+                stage++;
+                break;
+            }
+            long bodyMinimum = sourceMinimum(reader.recordMemoryBytes(reader.entityReference(entityOrdinal)), 0);
+            long admission = Math.max(bodyMinimum, entityMinimum);
+            if (admission > limit) {
+                problem(new CreativeRestoreJob.CapabilityGap("单条实体工作集超过快照额度 ordinal=" + entityOrdinal));
+                entityOrdinal++;
+                entityMinimum = 0;
+                continue;
+            }
+            if (admission > available - occupied) {
+                minimum = admission;
+                break;
+            }
+            try {
+                ContentRecord record = reader.entity(entityOrdinal);
+                // 正文/NBT包络与宿主工作区先准入；共同解释器对实际记录报价，足额后才创建正式目标。
+                long declared = Math.addExact(content.semantics().interpretationBytes(record),
+                    ForgeCreativeRestoreContent.entitySourceBytes(record));
+                long semanticMinimum = Math.addExact(bodyMinimum, Math.multiplyExact(2L, declared));
+                if (semanticMinimum > Math.min(limit, available - occupied)) throw new NeedsBytes(semanticMinimum);
+                work = entity(record);
+                payload = work.encode();
+            } catch (NeedsBytes needed) {
+                // Next扩容会归还整份preparing额度；只保留同一ordinal及最低需求，不跨片持有解码树。
+                if (needed.minimum > limit) {
+                    problem(new CreativeRestoreJob.CapabilityGap("单条实体解释工作集超过当前快照额度 ordinal=" + entityOrdinal
+                        + " 需要=" + needed.minimum));
+                    entityOrdinal++;
+                    entityMinimum = 0;
+                    continue;
+                }
+                entityMinimum = needed.minimum;
+                minimum = needed.minimum;
+                break;
+            } catch (CreativeRestoreJob.CapabilityGap gap) {
+                problem(gap);
+                entityOrdinal++;
+                entityMinimum = 0;
+                continue;
+            } catch (IOException | RuntimeException error) {
+                check();
+                throw new IOException("实体来源准备失败 ordinal=" + entityOrdinal, error);
+            }
+            long charged = charge(payload.length);
+            if (charged > limit) throw new IOException("实体编码超出解码前声明的工作集 ordinal=" + entityOrdinal);
+            if (charged > available - occupied) throw new IOException("实体编码结果超过解码前预留");
+            entityOrdinal++;
+            entityMinimum = 0;
+            total = Math.incrementExact(total);
+            operations.add(work.operation());
+            batchWork.add(work);
+            occupied += charged;
         }
         unchanged();
         currentStage = stage < STAGES.length ? STAGES[stage] : Stage.CLOSING;
@@ -961,6 +989,7 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
         while (available > 0 && (!attempted || System.nanoTime() < deadline)) {
             attempted = true;
             check();
+            if (preparedBytes >= available) return publishUnit();
             if (unit == null) {
                 ConstructionUnits.Unit bounds = blocksEnded ? null : units.next();
                 if (bounds == null) {
@@ -986,23 +1015,27 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
                 continue;
             }
             Work work;
-            byte[] payload;
+            long charged;
             try {
+                if (deferredMinimum > Math.min(limit, available - preparedBytes))
+                    throw new NeedsBytes(deferredMinimum, true);
                 work = cell(point, deadline, available - preparedBytes);
                 if (work == null) {
                     deferred = point;
                     break;
                 }
-                payload = work.encode();
-                long required = restoreCharge(payload.length, work.targetRetained, work.targetTemporary);
-                if (required > available - preparedBytes) throw new NeedsBytes(required);
+                byte[] payload = work.encode();
+                charged = restoreCharge(payload.length, work.targetRetained, work.targetTemporary);
+                if (charged > available - preparedBytes) throw new NeedsBytes(charged, true);
             } catch (NeedsBytes needed) {
                 clearReading();
                 unit.restartRead();
                 deferred = point;
+                // 组成游标的临时峰值依赖推进位置，不能当作下一轮从头解释的固定报价。
+                deferredMinimum = needed.reusable ? needed.minimum : 0;
                 if (needed.minimum > limit) {
-                    clearReading();
                     deferred = null;
+                    deferredMinimum = 0;
                     problem(new CreativeRestoreJob.CapabilityGap("单格恢复工作集超过当前快照额度，需要=" + needed.minimum));
                     continue;
                 }
@@ -1012,6 +1045,7 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
             } catch (CreativeRestoreJob.CapabilityGap gap) {
                 clearReading();
                 unit.restartRead();
+                deferredMinimum = 0;
                 problem(gap);
                 continue;
             } catch (IOException | RuntimeException error) {
@@ -1019,9 +1053,7 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
                 check();
                 throw new IOException("来源格位准备失败 @ " + point[0] + "," + point[1] + "," + point[2], error);
             }
-            long charged = restoreCharge(payload.length, work.targetRetained, work.targetTemporary);
-            if (charged > available - preparedBytes)
-                throw new IOException("恢复编码结果超过解码前预留，需要=" + charged + " 剩余=" + (available - preparedBytes));
+            deferredMinimum = 0;
             prepared.add(work);
             preparedBytes += charged;
             total = Math.incrementExact(total);
@@ -1060,6 +1092,8 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
         preparedBytes = 0;
         clearTileCost();
         entityMinimum = 0;
+        deferred = null;
+        deferredMinimum = 0;
         IOException failure = null;
         if (unit != null) try {
             unit.close();
