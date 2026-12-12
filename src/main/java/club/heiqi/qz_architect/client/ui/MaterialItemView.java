@@ -51,6 +51,12 @@ final class MaterialItemView {
         }
     }
 
+    static String unit(PanelText text, InstancePort port, MaterialDemand.Row item) {
+        String unit = port.materialUnit(item);
+        return unit.isEmpty() ? text.text("construction_material_unit_unknown")
+            : "item".equals(unit) ? text.text("construction_material_unit_item") : "mb".equals(unit) ? "mB" : unit;
+    }
+
     static String fallbackName(MaterialDemand.Row material, String reason) {
         return material.identity + "（" + reason + "）";
     }

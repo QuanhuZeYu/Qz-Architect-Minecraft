@@ -31,6 +31,10 @@ final class MaterialPreparationModel implements AutoCloseable {
     final Signal<Long> unresolved;
     final Signal<Integer> index;
     final SceneEditState search, amount;
+    final MaterialUseModel usage;
+    final Signal<Boolean> exporting;
+    final Signal<String> exportMessage;
+    private MaterialShortages export;
     private final InstanceInteraction instance;
     private final MaterialSupplyModel supply;
     private final InstancePort port;
@@ -80,6 +84,9 @@ final class MaterialPreparationModel implements AutoCloseable {
             .signal(0);
         search = new SceneEditState(page.domain(), "");
         amount = new SceneEditState(page.domain(), "1");
+        usage = new MaterialUseModel(page, port, instance, this);
+        exporting = page.domain().signal(false);
+        exportMessage = page.domain().signal("");
     }
 
     boolean available() {
@@ -115,6 +122,8 @@ final class MaterialPreparationModel implements AutoCloseable {
     void poll(boolean active) {
         if (closed) return;
         if (!active && this.active) {
+            endExport("");
+            usage.cancel();
             cancelReading();
             port.presentMaterials(null);
             pending = true;
@@ -122,6 +131,7 @@ final class MaterialPreparationModel implements AutoCloseable {
         this.active = active;
         int revision = port.materialLanguage();
         if (language != revision) {
+            endExport("");
             language = revision;
             if (!query.isEmpty()) first();
         }
@@ -131,6 +141,7 @@ final class MaterialPreparationModel implements AutoCloseable {
         if (!Objects.equals(content, current) || contentAvailable != ready
             || facts != null && (targetRevision != facts.revision || targetTransform != facts.transform
                 || tracking != facts.construction.tracking)) {
+            endExport("");
             targetRevision = facts == null ? -1 : facts.revision;
             targetTransform = facts == null ? null : facts.transform;
             tracking = facts == null ? null : facts.construction.tracking;
@@ -192,6 +203,7 @@ final class MaterialPreparationModel implements AutoCloseable {
 
     void reference(boolean value) {
         if (reference.get() == value) return;
+        endExport("");
         reference.set(value);
         shortages.set(false);
         filter.set(MaterialPreparation.Filter.ALL);
@@ -223,8 +235,55 @@ final class MaterialPreparationModel implements AutoCloseable {
         request(next.get(), index.get() + 1, true);
     }
 
+    /** 现场未核实时解算器会保留整笔目标量；它可能高于实际剩余量，不能当成下限。 */
+    static boolean estimated(MaterialPreparation.Page page) {
+        if (page == null || !page.remaining) return false;
+        // 进度页的待核数也包含尚未扫描的格位，不能因此把已确认的部分累计量降级为估量。
+        long pendingCells = page.totalCells - page.processedCells;
+        return page.unloaded > 0 || page.conflicts > 0 || page.unsupported > 0
+            || page.unverified > pendingCells || page.unverified > 0 && page.unresolved > 0;
+    }
+
+    static String prefix(MaterialPreparation.Page page, MaterialPreparation.Item item) {
+        if (estimated(page)) return "≈";
+        return !item.complete || page != null && (!page.complete || page.unresolved > 0) ? "≥" : "";
+    }
+
+    String prefix(MaterialPreparation.Item item) {
+        return prefix(snapshot.get(), item);
+    }
+
+    boolean canExport() {
+        return active && available() && !reference.get() && snapshot.get() != null && problem.get().isEmpty()
+            && !snapshot.get().refreshing && !instance.operating.get();
+    }
+
+    void toggleExport(PanelText text) {
+        if (export != null) {
+            endExport("");
+            return;
+        }
+        if (!canExport()) return;
+        try {
+            export = new MaterialShortages(port, instance.facts.get(), text, this::endExport);
+            exporting.set(true);
+            exportMessage.set(text.text("materials_export_running"));
+            export.read(null);
+        } catch (IllegalArgumentException | IllegalStateException failure) {
+            endExport(text.text("materials_export_failed", failure.getMessage()));
+        }
+    }
+
+    private void endExport(String message) {
+        if (export != null) export.close();
+        export = null;
+        exporting.set(false);
+        exportMessage.set(message);
+    }
+
     void select(MaterialPreparation.Item item) {
         MaterialPreparation.Item old = selected.get();
+        if (old == null || !old.key.equals(item.key)) usage.cancel();
         selected.set(item);
         if (old == null || !old.key.equals(item.key)) amount.reset(Long.toString(Math.max(1, loadable(item))));
         ViewProbe tracing = probe();
@@ -277,6 +336,7 @@ final class MaterialPreparationModel implements AutoCloseable {
             }
         }
         if (clear) {
+            usage.cancel();
             port.presentMaterials(null);
             rows.set(Collections.emptyList());
             snapshot.set(null);
@@ -442,6 +502,7 @@ final class MaterialPreparationModel implements AutoCloseable {
             }
             // 选择是用户意图；仅当前完整结果可确认材料已退出查询。
             if (replacement != null || page.complete && !page.refreshing && page.unverified == 0) {
+                if (replacement == null) usage.cancel();
                 selected.set(replacement);
             }
         }
@@ -534,6 +595,8 @@ final class MaterialPreparationModel implements AutoCloseable {
     public void close() {
         if (closed) return;
         closed = true;
+        endExport("");
+        usage.cancel();
         cancelReading();
         port.presentMaterials(null);
         if (probe != null && ArchitectDiagnostics.debugEnabled()) probe.finish();

@@ -60,9 +60,18 @@ final class MaterialDetailView {
                 .details(text, item.get().material.damage, item.get().material.dataBytes() > 0, item.get().key),
             true);
         ui.text(body, () -> text.text(model.reference.get() ? "materials_reference_hint"
-            : MaterialPreparationView.state(item.get(), model.known.get())), false);
-        MaterialPreparationView.metrics(ui, text, body, item,
-            () -> model.snapshot.get() != null && model.snapshot.get().remaining, model.reference);
+            : MaterialPreparationView.state(item.get(), model)), false);
+        MaterialPreparationView.metrics(ui, text, body, item, model);
+        if (port.canLocate()) {
+            SceneNode actions = ui.actions(body);
+            SceneNode locate = ui.button(actions,
+                () -> text.text(model.usage.reading.get() ? "materials_cancel_use" : "materials_find_use"),
+                PanelStyle.ActionStyle.STANDARD, SceneCommand.of(
+                    () -> model.usage.reading.get() || model.canRead() && port.canLocate(),
+                    () -> model.usage.toggle(text)));
+            SceneTooltip.attach(page, locate, () -> SceneTooltip.Content.text(text.text("materials_use_hint")));
+            ui.text(body, model.usage.problem, true);
+        }
         SceneNode transfer = PanelStyle.column()
             .bind(NodeBinding.value(() -> !model.reference.get(), SceneNode::visible));
         body.add(transfer);

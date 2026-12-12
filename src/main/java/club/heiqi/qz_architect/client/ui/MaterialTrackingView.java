@@ -20,6 +20,8 @@ final class MaterialTrackingView {
             String scope = text.text("materials_scope",
                 text.text(page.tracking == Tracking.STATIC ? "tracking_static_short" : "tracking_dynamic_short"),
                 text.text(page.remaining ? "materials_remaining" : "materials_total"));
+            if (MaterialPreparationModel.estimated(page)) return scope + " · " + text.text("materials_estimate");
+            if (!page.complete || page.unresolved > 0) return scope + " · " + text.text("preparation_lower_bound");
             return page.remaining && page.complete ? scope + " · "
                 + text.text(page.refreshing ? "materials_refreshing" : "materials_current") : scope;
         }, true).size(Size.fill(1), Size.natural());

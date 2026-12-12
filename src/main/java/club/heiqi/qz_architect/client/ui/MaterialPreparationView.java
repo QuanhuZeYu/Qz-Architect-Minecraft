@@ -162,14 +162,18 @@ final class MaterialPreparationView {
         table.focus(key);
     }
 
-    static String state(MaterialPreparation.Item item, boolean complete) {
-        if (!item.complete) return complete ? "preparation_lower_bound" : "preparation_counting";
+    static String state(MaterialPreparation.Item item, MaterialPreparationModel model) {
+        if (MaterialPreparationModel.estimated(model.snapshot.get())) return "materials_estimate";
+        if (!model.known.get()) return "preparation_counting";
+        if (!model.prefix(item).isEmpty()) return "preparation_lower_bound";
         if (item.missing == 0) return "preparation_ready";
         return item.available > 0 ? "preparation_can_load" : "preparation_missing";
     }
 
     static void metrics(PanelStyle ui, PanelText text, SceneNode parent,
-        ReadableSignal<MaterialPreparation.Item> item, ReadableSignal<Boolean> remaining, ReadableSignal<Boolean> reference) {
+        ReadableSignal<MaterialPreparation.Item> item, MaterialPreparationModel model) {
+        ReadableSignal<Boolean> reference = model.reference;
+        ReadableSignal<Boolean> estimate = () -> MaterialPreparationModel.estimated(model.snapshot.get());
         SceneNode first = PanelStyle.row(8), second = PanelStyle.row(8);
         parent.add(first)
             .add(second);
@@ -177,8 +181,8 @@ final class MaterialPreparationView {
             ui,
             text,
             first,
-            () -> !item.get().complete ? "preparation_counted"
-                : remaining.get() ? "preparation_remaining" : "preparation_required",
+            () -> estimate.get() ? "materials_estimate_demand" : !model.prefix(item.get()).isEmpty() ? "preparation_counted"
+                : reference.get() ? "preparation_required" : "preparation_remaining",
             () -> item.get().material.count);
         SceneNode stored = PanelStyle.column();
         first.add(stored.bind(NodeBinding.value(() -> !reference.get(), SceneNode::visible)));
@@ -189,7 +193,8 @@ final class MaterialPreparationView {
             ui,
             text,
             second,
-            () -> item.get().complete ? "preparation_shortage" : "preparation_missing_counted",
+            () -> estimate.get() ? "materials_estimate_gap" : model.prefix(item.get()).isEmpty() ? "preparation_shortage"
+                : "preparation_missing_counted",
             () -> item.get().missing);
     }
 

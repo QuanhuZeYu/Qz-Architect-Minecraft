@@ -15,6 +15,7 @@ import net.minecraft.world.World;
 
 import club.heiqi.qz_architect.client.ClientRuntime;
 import club.heiqi.qz_architect.client.InstanceSnap;
+import club.heiqi.qz_architect.client.MaterialExport;
 import club.heiqi.qz_architect.client.SiteProjection;
 import club.heiqi.qz_architect.core.construction.ConstructionIssue;
 import club.heiqi.qz_architect.core.construction.ConstructionReport;
@@ -215,6 +216,14 @@ final class InstancePage {
         @Override
         public void post(Runnable action) {
             client.post(action);
+        }
+
+        @Override
+        public boolean supportsExport() { return true; }
+
+        @Override
+        public MaterialExport beginExport(UUID instance) {
+            return client.beginExport(instance);
         }
 
         @Override
@@ -452,11 +461,27 @@ final class InstancePage {
 
         @Override
         public void locate(ConstructionReport report, ConstructionIssue issue, java.util.function.BooleanSupplier active) {
+            locate(active, () -> client.locate(report, issue));
+        }
+
+        @Override
+        public SingleplayerSession.Query materialUse(InstanceFacts target, MaterialDemand.Row material,
+            java.util.function.Consumer<SingleplayerSession.Outcome<SiteInspection.Cell>> reply) {
+            return club.heiqi.qz_architect.QzArchitect.proxy
+                .materialUse(session, target.id, target.revision, material, reply);
+        }
+
+        @Override
+        public void locate(InstanceFacts target, SiteInspection.Cell cell, java.util.function.BooleanSupplier active) {
+            locate(active, () -> client.locate(target, cell));
+        }
+
+        private void locate(java.util.function.BooleanSupplier active, Runnable show) {
             Minecraft mc = Minecraft.getMinecraft();
             GuiScreen origin = mc.currentScreen;
             client.enqueueUi(() -> {
                 if (!active.getAsBoolean() || !canLocate() || mc.currentScreen != origin) return;
-                client.locate(report, issue);
+                show.run();
             });
         }
 

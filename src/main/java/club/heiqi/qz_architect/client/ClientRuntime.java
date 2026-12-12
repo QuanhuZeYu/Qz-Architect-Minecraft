@@ -174,7 +174,7 @@ public final class ClientRuntime {
         if (diagnosticsSaving.get()) throw new IllegalStateException("诊断配置正在保存，请稍后重试");
         diagnosticsSaving.set(true);
         try {
-            settingsWorker.execute(() -> {
+            clientWriter.execute(() -> {
                 Outcome<Void> result;
                 try {
                     ArchitectDiagnostics.save(debug, efficiency, () -> true);
@@ -276,16 +276,25 @@ public final class ClientRuntime {
 
     /** 与抓取一样延后至宿主切屏边界；只标记世界格，不转动视角或移动工作对象。 */
     public void locate(ConstructionReport report, ConstructionIssue issue) {
-        Minecraft mc = Minecraft.getMinecraft();
         uiDomain.execute(() -> workspace.locate(report, issue));
-        ClientInstanceWorkspace.IssueMarker marker = workspace.marker();
+        showMarker("issue_marker");
+    }
+
+    public void locate(InstanceFacts target, SiteInspection.Cell cell) {
+        uiDomain.execute(() -> workspace.locate(target, cell));
+        showMarker("materials_use_marker");
+    }
+
+    private void showMarker(String message) {
+        Minecraft mc = Minecraft.getMinecraft();
+        ClientInstanceWorkspace.CellMarker marker = workspace.marker();
         if (marker == null) return;
         StringJoiner offset = new StringJoiner(" · ");
         direction(offset, marker.x, mc.thePlayer.posX, "position_west", "position_east");
         direction(offset, marker.z, mc.thePlayer.posZ, "position_north", "position_south");
         direction(offset, marker.y, mc.thePlayer.boundingBox.minY, "issue_below", "issue_above");
         mc.displayGuiScreen(null);
-        tell(ToolText.text("issue_marker", marker.x, marker.y, marker.z,
+        tell(ToolText.text(message, marker.x, marker.y, marker.z,
             offset.length() == 0 ? ToolText.text("issue_here") : offset.toString()));
     }
 
@@ -315,18 +324,26 @@ public final class ClientRuntime {
 
     private final SharedContentAccess content;
     private final ThreadPoolExecutor worker;
-    // 配置保存使用独立队列，及时响应关闭探针；守护工作者随客户端进程结束。
-    private final ThreadPoolExecutor settingsWorker = new ThreadPoolExecutor(
+    // 配置和导出各允许一次在途，另预留一项用于清理导出临时文件。
+    private final ThreadPoolExecutor clientWriter = new ThreadPoolExecutor(
         1,
         1,
         0,
         TimeUnit.MILLISECONDS,
-        new ArrayBlockingQueue<>(1),
+        new ArrayBlockingQueue<>(3),
         r -> {
-            Thread thread = new Thread(r, "Qz-Architect settings writer");
+            Thread thread = new Thread(r, "Qz-Architect client writer");
             thread.setDaemon(true);
             return thread;
         });
+    private boolean exporting;
+
+    public MaterialExport beginExport(java.util.UUID instance) {
+        if (exporting) throw new IllegalStateException("上一次导出仍在收尾，请稍后再试");
+        exporting = true;
+        return new MaterialExport(this, clientWriter, instance, () -> exporting = false);
+    }
+
     private final ConcurrentLinkedQueue<Runnable> returned = new ConcurrentLinkedQueue<>();
     private final Map<Integer, PreviewSession> sessions = new LinkedHashMap<>();
     private final PreviewPlanner planner = new PreviewPlanner();
@@ -743,7 +760,7 @@ public final class ClientRuntime {
         boolean visible = backend.pivot(pivotCell, x, y, z);
         InstanceSnap snap = toolController.snap();
         if (snap != null) snap.displayed(visible ? pivotCell : null);
-        backend.issue(workspace.marker(), x, y, z);
+        backend.marker(workspace.marker(), x, y, z);
     }
 
     public String inspect(int id) {

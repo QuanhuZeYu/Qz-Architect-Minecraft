@@ -656,7 +656,7 @@ public final class PreviewBackend {
         return frustum.intersects(x, y, z, x, y, z);
     }
 
-    void issue(ClientInstanceWorkspace.IssueMarker marker, double cx, double cy, double cz) {
+    void marker(ClientInstanceWorkspace.CellMarker marker, double cx, double cy, double cz) {
         if (marker == null) return;
         issueOverlay.origin(marker.x, marker.y, marker.z);
         issueOverlay.camera(cx, cy, cz, Math.max(1f, Minecraft.getMinecraft().displayHeight / 720f));

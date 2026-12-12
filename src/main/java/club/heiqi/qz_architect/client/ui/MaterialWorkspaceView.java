@@ -78,6 +78,14 @@ final class MaterialWorkspaceView {
             replenish,
             () -> SceneTooltip.Content
                 .text(text.text(supply.creative() ? "supply_create_all_hint" : "supply_replenish_hint")));
+        if (port.supportsExport()) {
+            SceneNode export = ui.button(actions,
+                () -> text.text(model.exporting.get() ? "materials_cancel_export" : "materials_export"),
+                PanelStyle.ActionStyle.STANDARD, SceneCommand.of(
+                    () -> model.exporting.get() || model.canExport(), () -> model.toggleExport(text)))
+                .bind(NodeBinding.value(() -> !model.reference.get(), SceneNode::visible));
+            SceneTooltip.attach(page, export, () -> SceneTooltip.Content.text(text.text("materials_export_scope")));
+        }
         ui.button(
             actions,
             () -> text.text("refresh"),
@@ -96,6 +104,7 @@ final class MaterialWorkspaceView {
             () -> text.text("supply_inventory"),
             PanelStyle.ActionStyle.QUIET,
             SceneCommand.of(() -> true, () -> open(Auxiliary.INVENTORY)));
+        ui.text(node, model.exportMessage, false);
         ui.text(
             node,
             () -> model.reference.get() ? text.text("materials_reference_hint")
@@ -161,12 +170,14 @@ final class MaterialWorkspaceView {
     }
 
     private void open(Auxiliary value) {
+        if (value != Auxiliary.DETAIL) model.usage.cancel();
         mode.set(value);
         auxiliary.set(true);
     }
 
     boolean back() {
         if (!auxiliary.get()) return false;
+        model.usage.cancel();
         String key = model.selected.get() == null ? null : model.selected.get().key;
         auxiliary.set(false);
         if (key != null) sheet.focus(key);

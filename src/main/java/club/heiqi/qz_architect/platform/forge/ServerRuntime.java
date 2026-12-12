@@ -81,7 +81,7 @@ public final class ServerRuntime implements SingleplayerSession.Backend {
         3,
         Math.max(1, Math.min(Runtime.getRuntime().availableProcessors(), 3)),
         this::workerClosed);
-    // 四个查询与失效交接共用六个在途位置；关闭尾任务另有预留位置。
+    // 用途定位各自持有工作片；其余位置供材料泵与下一片交接。
     private final SessionWorker materialWorker = new SessionWorker(
         "qz-architect-material",
         "材料查询",
@@ -1038,17 +1038,49 @@ public final class ServerRuntime implements SingleplayerSession.Backend {
     public SingleplayerSession.Query queryMaterialPreparation(SingleplayerSession expected, UUID id, String query,
         club.heiqi.qz_architect.core.material.MaterialPreparation.Filter filter, String cursor,
         Consumer<Outcome<MaterialPresentation.Page>> reply) {
-        if (expected != session || !session.ready() || closed) throw new IllegalStateException("材料查询会话已变化");
+        return presentation(expected, reply, deliver ->
+            preparationQuery(id).readPresentation(query, filter, cursor, deliver)::close);
+    }
+
+    /** 定位以蓝图总需为准，授权和实例归属按宿主线程交付时的事实再核一次。 */
+    public SingleplayerSession.Query queryMaterialUse(SingleplayerSession expected, UUID id, long revision,
+        MaterialDemand.Row material, Consumer<Outcome<SiteInspection.Cell>> reply) {
+        return presentation(expected, reply, deliver -> {
+            InstanceFacts fixed = inspectionInstance(id, revision);
+            WorldServer world = inspectionWorld(fixed);
+            return materialDemands.firstUse(library.file(fixed.content.id), fixed, material, result -> {
+                try {
+                    InstanceFacts current = instance(id);
+                    if (inspectionWorld(fixed) != world || current.transform != fixed.transform
+                        || !current.construction.initialContents.equals(fixed.construction.initialContents))
+                        throw new IllegalArgumentException("实例位置或初装设置已变化，请重新定位");
+                    if (result.value != null) bounds(world, result.value.x, result.value.y, result.value.z);
+                } catch (IllegalArgumentException | IllegalStateException failure) {
+                    deliver.accept(Outcome.failed(failure.getMessage()));
+                    return;
+                }
+                deliver.accept(result);
+            })::close;
+        });
+    }
+
+    private <T> SingleplayerSession.Query presentation(SingleplayerSession expected, Consumer<Outcome<T>> reply,
+        java.util.function.Function<Consumer<Outcome<T>>, SingleplayerSession.Query> open) {
+        if (expected != session || !session.ready() || closed) {
+            reply.accept(Outcome.failed("材料查询会话已变化"));
+            return SingleplayerSession.Query.NONE;
+        }
         PresentationRequest request = new PresentationRequest();
+        Consumer<Outcome<T>> deliver = result -> {
+            if (!closed && session.active() && !request.cancelled.get()) reply.accept(result);
+        };
         try {
             command(() -> {
-                if (request.cancelled.get() || expected != session || !session.ready() || closed) return;
+                if (request.cancelled.get() || closed) return;
                 try {
-                    request.attach(preparationQuery(id).readPresentation(query, filter, cursor, result -> {
-                        if (!closed && session.active() && !request.cancelled.get()) reply.accept(result);
-                    })::close);
-                } catch (IllegalArgumentException | IllegalStateException failure) {
-                    if (!closed && session.active() && !request.cancelled.get()) reply.accept(Outcome.failed(failure.getMessage()));
+                    request.attach(open.apply(deliver));
+                } catch (IllegalArgumentException | IllegalStateException | RejectedExecutionException failure) {
+                    deliver.accept(Outcome.failed(failure.getMessage()));
                 }
             });
         } catch (RejectedExecutionException busy) {

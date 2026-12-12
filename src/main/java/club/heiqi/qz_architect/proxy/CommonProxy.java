@@ -4,7 +4,9 @@ import java.io.IOException;
 
 import net.minecraft.server.MinecraftServer;
 
+import club.heiqi.qz_architect.core.construction.SiteInspection;
 import club.heiqi.qz_architect.core.library.BlueprintIdentity;
+import club.heiqi.qz_architect.core.material.MaterialDemand;
 import club.heiqi.qz_architect.core.tool.SingleplayerSession;
 import club.heiqi.qz_architect.platform.forge.ServerRuntime;
 import club.heiqi.qz_architect.platform.forge.dev.CaptureDevCommand;
@@ -57,6 +59,16 @@ public class CommonProxy {
         ServerRuntime current = runtime;
         if (current == null || current.session() != expected) throw new IllegalStateException("蓝图库会话已变化");
         current.publishCover(expected, content, side, rgba, reply);
+    }
+
+    public SingleplayerSession.Query materialUse(SingleplayerSession expected, java.util.UUID instance, long revision,
+        MaterialDemand.Row material, java.util.function.Consumer<SingleplayerSession.Outcome<SiteInspection.Cell>> reply) {
+        ServerRuntime current = runtime;
+        if (current == null || current.session() != expected) {
+            reply.accept(SingleplayerSession.Outcome.failed("材料查询会话已变化"));
+            return SingleplayerSession.Query.NONE;
+        }
+        return current.queryMaterialUse(expected, instance, revision, material, reply);
     }
 
     public SingleplayerSession.Query materialPreparationPresentation(SingleplayerSession expected, java.util.UUID instance,

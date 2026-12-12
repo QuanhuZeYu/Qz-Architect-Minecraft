@@ -14,6 +14,8 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
+import club.heiqi.qz_architect.core.construction.SiteInspection;
+import club.heiqi.qz_architect.core.instance.InstanceFacts;
 import club.heiqi.qz_architect.core.material.InventoryMaterialDemand;
 import club.heiqi.qz_architect.core.construction.ConstructionConfig.InitialContents;
 import club.heiqi.qz_architect.platform.forge.instance.ForgeMaterialSupplies;
@@ -23,6 +25,7 @@ import club.heiqi.qz_architect.core.material.MaterialDemandResolver;
 import club.heiqi.qz_architect.core.tool.SingleplayerSession.Outcome;
 import club.heiqi.qz_architect.platform.forge.content.ForgeBlockMaterialDemand;
 import club.heiqi.qz_architect.storage.material.MaterialDemandCache;
+import club.heiqi.qz_architect.storage.material.MaterialUseScan;
 
 /** 宿主冻结授权和输入；单个工作泵轮转内容，同内容共享计算，回执只保留每个查询的最新一页。 */
 final class MaterialDemandService implements AutoCloseable {
@@ -44,6 +47,7 @@ final class MaterialDemandService implements AutoCloseable {
     private long readingRevision;
     private volatile long supplyRevision = ForgeMaterialSupplies.revision();
     private int turn;
+    private int pendingUses;
     private boolean invalidateAll, pumpQueued, deliveryQueued;
     private volatile boolean closed;
     private final InstanceDemandSelections selections;
@@ -170,6 +174,82 @@ final class MaterialDemandService implements AutoCloseable {
         validateQuery(query, cursor);
         return read(identity, fixed -> cache.page(card, identity, fixed, query, cursor, false), false,
             (page, keys, supplies, selectionFacts) -> page, reply, null, java.util.Objects.requireNonNull(contents));
+    }
+
+    private String invalidReason(MaterialDemandResolver.Snapshot fixed, ForgeMaterialSupplies.Snapshot supplies,
+        long version) {
+        if (!blocks.current() || fixed.revision != resolver.revision()
+            || !supplies.current()) return "材料注册或供给能力已变化，请刷新";
+        return version != contentRevision.get() ? "蓝图内容已变化，请刷新材料需求" : "";
+    }
+
+    /** 独立于页面和现场选择器；给材料泵和它的下一片保留接纳位置。 */
+    Subscription firstUse(Path card, InstanceFacts facts, MaterialDemand.Row item,
+        Consumer<Outcome<SiteInspection.Cell>> reply) {
+        if (closed) throw new IllegalArgumentException("材料查询会话已关闭");
+        if (pendingUses >= MAX_PENDING) throw new RejectedExecutionException(worker.busyMessage());
+        refreshBlocks();
+        MaterialDemandResolver.Snapshot fixed = resolver.snapshot().forConstruction(facts.construction.initialContents);
+        ForgeMaterialSupplies.Snapshot supplies = ForgeMaterialSupplies.snapshot();
+        long version = contentRevision.get();
+
+        class Search implements Subscription {
+            private volatile boolean cancelled;
+            private MaterialUseScan scan;
+            private Outcome<SiteInspection.Cell> result;
+            private Exception failure;
+
+            private boolean live() {
+                return !cancelled && !closed && active.getAsBoolean();
+            }
+
+            boolean step() {
+                if (!live() || !invalidReason(fixed, supplies, version).isEmpty()) return true;
+                long deadline = System.nanoTime() + SLICE_NANOS;
+                try {
+                    if (scan == null) scan = new MaterialUseScan(card, facts.content, directory, fixed, item,
+                        () -> live() && version == contentRevision.get());
+                    if (!scan.advance(deadline, MAX_WORK)) return false;
+                    result = Outcome.ok(scan.result(facts.transform));
+                } catch (IOException | RuntimeException error) {
+                    failure = error;
+                }
+                return true;
+            }
+
+            void finish() {
+                if (scan != null) try {
+                    scan.close();
+                } catch (IOException | RuntimeException error) {
+                    if (failure == null) failure = error;
+                    else failure.addSuppressed(error);
+                }
+                scan = null;
+                post.accept(this::deliver);
+            }
+
+            private void deliver() {
+                pendingUses--;
+                if (!live()) return;
+                String problem = invalidReason(fixed, supplies, version);
+                if (!problem.isEmpty()) reply.accept(Outcome.failed(problem));
+                else if (failure != null) {
+                    ServerRuntime.LOG.error("材料用途读取失败 content=" + facts.content.id, failure);
+                    reply.accept(Outcome.failed("材料用途读取失败：" + failure.getMessage()));
+                } else if (result == null) reply.accept(Outcome.failed("材料用途查询提前结束"));
+                else reply.accept(result);
+            }
+
+            @Override
+            public void close() {
+                cancelled = true;
+            }
+        }
+
+        Search search = new Search();
+        worker.executeSlices(search::step, search::finish);
+        pendingUses++;
+        return search;
     }
 
     /** 不透明精确键由工作者逐项计算；宿主只按键查库存。 */
@@ -343,9 +423,7 @@ final class MaterialDemandService implements AutoCloseable {
         }
 
         String invalidReason() {
-            if (!blocks.current() || fixed.revision != resolver.revision()
-                || !supplies.current()) return "材料注册或供给能力已变化，请刷新";
-            return version != contentRevision.get() ? "蓝图内容已变化，请刷新材料需求" : "";
+            return MaterialDemandService.this.invalidReason(fixed, supplies, version);
         }
 
         void open() throws IOException {

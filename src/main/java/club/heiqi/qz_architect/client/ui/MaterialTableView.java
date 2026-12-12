@@ -44,19 +44,16 @@ final class MaterialTableView {
             // 名称列接收剩余宽度。长名称沿用省略与提示，数量列仍按完整数值保留宽度。
             appearance.column("material", () -> Size.fill(1).bounds(PanelStyle.em(page) * 9, Integer.MAX_VALUE),
                 () -> text.text("materials_column_material"), this::material),
-            appearance.number("unit", () -> text.text("construction_material_unit"), item -> {
-                String unit = port.materialUnit(item.material);
-                return unit.isEmpty() ? text.text("construction_material_unit_unknown")
-                    : "item".equals(unit) ? text.text("construction_material_unit_item") : "mb".equals(unit) ? "mB" : unit;
-            }),
+            appearance.number("unit", () -> text.text("construction_material_unit"),
+                item -> MaterialItemView.unit(text, port, item.material)),
             appearance.number("demand", () -> text.text(model.reference.get() ? "materials_column_total" : "materials_column_demand"),
-                item -> (item.complete ? "" : "≥ ") + item.material.count),
+                item -> model.prefix(item) + item.material.count),
             appearance.number("stored", () -> text.text("preparation_stored"),
                 item -> model.reference.get() ? "—" : Long.toString(item.stored)),
             appearance.number("available", () -> text.text("preparation_available"),
                 item -> model.reference.get() ? "—" : Long.toString(item.available)),
             appearance.number("missing", () -> text.text("preparation_shortage"),
-                item -> model.reference.get() ? "—" : (item.complete ? "" : "≥ ") + item.missing),
+                item -> model.reference.get() ? "—" : model.prefix(item) + item.missing),
             appearance.column("status", () -> Size.fixed(PanelStyle.em(page) * 6),
                 () -> text.text("materials_column_status"), this::status),
             appearance.column("actions", () -> Size.fixed(PanelStyle.em(page) * 10),
@@ -95,7 +92,7 @@ final class MaterialTableView {
         ui.ellipsis(content, () -> {
             if (model.reference.get()) return text.text("materials_column_reference");
             String feedback = MaterialPreparationView.feedback(text, supply, row.get().key);
-            return feedback.isEmpty() ? text.text(MaterialPreparationView.state(row.get(), model.known.get())) : feedback;
+            return feedback.isEmpty() ? text.text(MaterialPreparationView.state(row.get(), model)) : feedback;
         }, true).size(Size.fill(1), Size.natural());
         return content;
     }

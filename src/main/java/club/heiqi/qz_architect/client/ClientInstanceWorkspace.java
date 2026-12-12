@@ -3,10 +3,12 @@ package club.heiqi.qz_architect.client;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Predicate;
 
 import club.heiqi.qz_architect.core.construction.ConstructionIssue;
 import club.heiqi.qz_architect.core.construction.ConstructionReport;
 import club.heiqi.qz_architect.core.construction.ConstructionStatus;
+import club.heiqi.qz_architect.core.construction.SiteInspection;
 import club.heiqi.qz_architect.core.instance.InstanceFacts;
 import club.heiqi.qz_architect.core.instance.InstanceSnapshot;
 import club.heiqi.qz_architect.core.library.BlueprintIdentity;
@@ -33,20 +35,20 @@ public final class ClientInstanceWorkspace {
     private int dimension;
     private InstanceSnapshot snapshot;
     private long generation;
-    private IssueMarker marker;
+    private CellMarker marker;
     private UUID hidden;
 
     /** 临时指示物不覆盖投影的可见性、图层或透明度。渲染只读已确认的世界格。 */
-    static final class IssueMarker {
+    static final class CellMarker {
 
-        final ConstructionReport report;
+        final Predicate<InstanceSnapshot> valid;
         final long x, y, z;
 
-        IssueMarker(ConstructionReport report, long[] cell) {
-            this.report = report;
-            x = cell[0];
-            y = cell[1];
-            z = cell[2];
+        CellMarker(long x, long y, long z, Predicate<InstanceSnapshot> valid) {
+            this.valid = valid;
+            this.x = x;
+            this.y = y;
+            this.z = z;
         }
     }
 
@@ -92,7 +94,7 @@ public final class ClientInstanceWorkspace {
         if (session == null) return;
         InstanceSnapshot next = session.instances();
         // 换轮不一定更新实例快照，不能跳过报告身份的核对。
-        if (marker != null && !currentReport(marker.report, next)) clearMarker();
+        if (marker != null && !marker.valid.test(next)) clearMarker();
         if (snapshot == next) return;
         snapshot = next;
         views.keySet().removeIf(id -> next.find(id) == null);
@@ -188,10 +190,19 @@ public final class ClientInstanceWorkspace {
         clearMarker();
         if (session == null || !session.ready() || !currentReport(report, session.instances())) return;
         long[] cell = issue.worldCell();
-        if (cell != null && report.issues.contains(issue)) marker = new IssueMarker(report, cell);
+        if (cell != null && report.issues.contains(issue))
+            marker = new CellMarker(cell[0], cell[1], cell[2], next -> currentReport(report, next));
     }
 
-    IssueMarker marker() {
+    /** 用途标在查找时的投影格，不借用施工报告，也不把它解释为尚未建造。 */
+    void locate(InstanceFacts target, SiteInspection.Cell cell) {
+        clearMarker();
+        if (session == null || !session.ready() || !target.id.equals(selected.get())
+            || session.instances().find(target.id) != target || !target.contentAvailable()) return;
+        marker = new CellMarker(cell.x, cell.y, cell.z, next -> next.find(target.id) == target);
+    }
+
+    CellMarker marker() {
         return marker;
     }
 

@@ -3,6 +3,7 @@ package club.heiqi.qz_architect.client.ui;
 import java.util.UUID;
 
 import club.heiqi.qz_architect.client.InstanceSnap;
+import club.heiqi.qz_architect.client.MaterialExport;
 import club.heiqi.qz_architect.client.SiteProjection;
 import club.heiqi.qz_architect.core.construction.ConstructionIssue;
 import club.heiqi.qz_architect.core.construction.ConstructionReport;
@@ -63,6 +64,12 @@ interface InstancePort {
 
     void post(Runnable action);
 
+    default boolean supportsExport() { return false; }
+
+    default MaterialExport beginExport(UUID instance) {
+        throw new IllegalStateException("当前宿主不支持缺口导出");
+    }
+
     default SingleplayerSession.Query materialPreparation(java.util.UUID instance, String query,
         club.heiqi.qz_architect.core.material.MaterialPreparation.Filter filter, String cursor,
         java.util.function.Consumer<SingleplayerSession.Outcome<club.heiqi.qz_architect.core.material.MaterialPreparation.Page>> reply) {
@@ -115,6 +122,15 @@ interface InstancePort {
 
     default void locate(ConstructionReport report, ConstructionIssue issue, java.util.function.BooleanSupplier active) {
         throw new IllegalStateException("当前宿主不支持世界定位");
+    }
+
+    default SingleplayerSession.Query materialUse(InstanceFacts target, MaterialDemand.Row material,
+        java.util.function.Consumer<SingleplayerSession.Outcome<SiteInspection.Cell>> reply) {
+        throw new IllegalStateException("当前宿主不支持材料定位");
+    }
+
+    default void locate(InstanceFacts target, SiteInspection.Cell cell, java.util.function.BooleanSupplier active) {
+        throw new IllegalStateException("当前宿主不支持材料定位");
     }
 
     default boolean canGrab() {
