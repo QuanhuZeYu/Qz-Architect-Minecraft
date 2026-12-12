@@ -41,7 +41,12 @@ final class PanelStyle {
     PanelStyle(ScenePageContext page, PanelText text) {
         this.page = page;
         this.text = java.util.Objects.requireNonNull(text);
-        page.density(() -> SceneDensity.COMPACT);
+        // 按舒适密度的基准字号判断，避免密度变化反过来触发自己的断点。
+        page.density(() -> {
+            float em = page.themeMode().get().sceneTheme().textStyle.logicalEm;
+            boolean compact = page.viewportHeight().get() < em * 40 || page.viewportWidth().get() < em * 52;
+            return compact ? SceneDensity.COMPACT : SceneDensity.COMFORTABLE;
+        });
         appearance = new SceneAppearance(page, page.theme());
     }
 

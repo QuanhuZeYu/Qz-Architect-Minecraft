@@ -41,7 +41,8 @@ final class MaterialTableView {
         SceneTableAppearance<MaterialPreparation.Item> appearance = new SceneTableAppearance<>(page, model.rows, page.theme(),
             this::selected, item -> { if (model.available()) model.select(item); });
         List<SceneDataTable.Column<MaterialPreparation.Item, String>> columns = Arrays.asList(
-            appearance.column("material", () -> Size.fill(1).bounds(PanelStyle.em(page) * 22, Integer.MAX_VALUE),
+            // 名称列接收剩余宽度。长名称沿用省略与提示，数量列仍按完整数值保留宽度。
+            appearance.column("material", () -> Size.fill(1).bounds(PanelStyle.em(page) * 9, Integer.MAX_VALUE),
                 () -> text.text("materials_column_material"), this::material),
             appearance.number("unit", () -> text.text("construction_material_unit"), item -> {
                 String unit = port.materialUnit(item.material);
@@ -56,9 +57,9 @@ final class MaterialTableView {
                 item -> model.reference.get() ? "—" : Long.toString(item.available)),
             appearance.number("missing", () -> text.text("preparation_shortage"),
                 item -> model.reference.get() ? "—" : (item.complete ? "" : "≥ ") + item.missing),
-            appearance.column("status", () -> Size.fixed(PanelStyle.em(page) * 10),
+            appearance.column("status", () -> Size.fixed(PanelStyle.em(page) * 6),
                 () -> text.text("materials_column_status"), this::status),
-            appearance.column("actions", () -> Size.fixed(PanelStyle.em(page) * 12),
+            appearance.column("actions", () -> Size.fixed(PanelStyle.em(page) * 10),
                 () -> text.text("materials_column_actions"), this::actions));
         table = appearance.create(item -> item.key, () -> columns);
         table.node().bind(NodeBinding.semantics(() -> SceneSemantics.builder().name(text.text("materials_table")).build()));
