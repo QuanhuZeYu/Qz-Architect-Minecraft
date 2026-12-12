@@ -13,6 +13,7 @@ import club.heiqi.qz_architect.client.ClientRuntime;
 import club.heiqi.qz_architect.client.ToolController;
 import club.heiqi.qz_architect.core.construction.ConstructionStatus;
 import club.heiqi.qz_architect.core.instance.InstanceFacts;
+import club.heiqi.qz_architect.core.instance.InstanceSnapshot;
 import club.heiqi.qz_architect.core.library.BlueprintSummary;
 import club.heiqi.qz_architect.core.tool.SingleplayerSession;
 import club.heiqi.uilib.ui.reactive.Signal;
@@ -22,15 +23,17 @@ import club.heiqi.uilib.ui.scene.host.ScenePageContext;
 /** 页面会话持有异步查询与动作；回执按页面、世界和查询代核验，失效后丢弃。 */
 final class LibraryBrowser implements AutoCloseable {
 
-    final Signal<List<BlueprintSummary>> cards;
-    final Signal<List<InstanceFacts>> instances;
+    private static final SingleplayerSession.LibraryPage EMPTY = new SingleplayerSession.LibraryPage(
+        Collections.emptyList(), Collections.emptyList(), null);
+    final Signal<SingleplayerSession.LibraryPage> results;
+    final Signal<InstanceSnapshot> instances;
     private final Signal<Map<UUID, ConstructionStatus>> constructions;
     final Signal<BlueprintSummary> selected;
     final Signal<UUID> selectedInstance, removeConfirm;
     final Signal<Boolean> ready, loading, operating;
     final Signal<String> queryProblem, actionProblem, notice;
     final Signal<Integer> cardPage, instancePage;
-    final Signal<UUID> next, deleteConfirm, placed;
+    final Signal<UUID> deleteConfirm, placed;
     final SceneEditState name;
     final long[] target;
     private final double[] look;
@@ -40,12 +43,12 @@ final class LibraryBrowser implements AutoCloseable {
     private final EntityPlayer player;
     private final int dimension;
     private final Signal<String> sessionProblem;
-    private List<InstanceFacts> instanceSnapshot;
+    private SingleplayerSession.Query subscription = SingleplayerSession.Query.NONE;
     private String requestedSearch = "";
     private UUID requestedCursor;
     private int requestedPage;
-    private boolean pending = true, inFlight, closed;
-    private long queryVersion, synchronizeNameVersion = -1;
+    private boolean pending = true, synchronizeName, closed;
+    private long queryVersion;
     private UUID placedId;
 
     LibraryBrowser(ScenePageContext page, ClientRuntime client, long[] target, double[] look) {
@@ -57,10 +60,8 @@ final class LibraryBrowser implements AutoCloseable {
         player = mc.thePlayer;
         dimension = player.dimension;
         session = client.session();
-        cards = page.domain()
-            .signal(Collections.emptyList());
-        instances = page.domain()
-            .signal(Collections.emptyList());
+        results = page.domain().signal(EMPTY);
+        instances = page.domain().signal(InstanceSnapshot.empty());
         constructions = page.domain()
             .signal(Collections.emptyMap());
         selected = page.domain()
@@ -87,8 +88,6 @@ final class LibraryBrowser implements AutoCloseable {
             .signal(0);
         instancePage = page.domain()
             .signal(0);
-        next = page.domain()
-            .signal(null);
         deleteConfirm = page.domain()
             .signal(null);
         placed = page.domain()
@@ -123,18 +122,18 @@ final class LibraryBrowser implements AutoCloseable {
         boolean wasReady = ready.get();
         ready.set(session != null && session.ready());
         sessionProblem.set(session == null ? "" : session.problem());
-        if (session != null && instanceSnapshot != session.instances()) {
-            instanceSnapshot = session.instances();
-            instances.set(instanceSnapshot);
-            if (instancePage.get() * 32 >= instanceSnapshot.size()) instancePage.set(0);
+        InstanceSnapshot snapshot = session == null ? InstanceSnapshot.empty() : session.instances();
+        if (snapshot != instances.get()) {
+            instances.set(snapshot);
+            if (instancePage.get() * 32 >= snapshot.size()) instancePage.set(0);
             if (instance() == null) {
                 selectedInstance.set(null);
                 removeConfirm.set(null);
             }
         }
         if (!wasReady && ready.get()) pending = true;
-        // 宿主 tick 合并输入，最多一个查询在途；回执按查询代接收。
-        if (pending && !inFlight && actionable()) dispatchQuery();
+        // 把同一次轮询前的多次输入合并成一次读取。
+        if (pending && actionable()) dispatchQuery();
     }
 
     void search(String text) {
@@ -151,7 +150,8 @@ final class LibraryBrowser implements AutoCloseable {
     }
 
     void nextPage() {
-        if (!loading.get() && next.get() != null) request(next.get(), cardPage.get() + 1);
+        UUID next = results.get().next;
+        if (!loading.get() && next != null) request(next, cardPage.get() + 1);
     }
 
     private void request(UUID cursor, int index) {
@@ -160,58 +160,65 @@ final class LibraryBrowser implements AutoCloseable {
 
     private void request(UUID cursor, int index, boolean preserveSelection) {
         if (closed) return;
+        cancelQuery();
         requestedCursor = cursor;
         requestedPage = index;
         pending = true;
-        queryVersion++;
-        synchronizeNameVersion = -1;
+        synchronizeName = false;
         loading.set(true);
         queryProblem.set("");
         deleteConfirm.set(null);
         if (!preserveSelection) {
             selected.set(null);
-            cards.set(Collections.emptyList());
+            results.set(EMPTY);
         }
-        next.set(null);
+    }
+
+    private void cancelQuery() {
+        queryVersion++;
+        subscription.close();
+        subscription = SingleplayerSession.Query.NONE;
     }
 
     private void dispatchQuery() {
         long version = queryVersion;
-        UUID cursor = requestedCursor;
-        int index = requestedPage;
-        String search = requestedSearch;
-        // 名称同步资格归本次保存回读，派发即消费；失败、异常或请求替换后，普通刷新保留草稿。
-        boolean synchronizeName = version == synchronizeNameVersion;
-        synchronizeNameVersion = -1;
+        boolean saved = synchronizeName;
+        synchronizeName = false;
         pending = false;
-        inFlight = true;
         loading.set(true);
         try {
-            session.library(search, cursor, result -> client.post(() -> {
-                if (!current()) return;
-                inFlight = false;
-                if (version != queryVersion) return;
-                loading.set(false);
-                if (result.success()) {
-                    BlueprintSummary previous = selected.get(), replacement = null;
-                    if (previous != null) for (BlueprintSummary card : result.value.cards)
-                        if (card.identity.id.equals(previous.identity.id)) {
-                            replacement = card;
-                            break;
-                        }
-                    cards.set(result.value.cards);
-                    next.set(result.value.next);
-                    cardPage.set(index);
-                    selected.set(replacement);
-                    // 仅保存后的回读接纳服务端规范化名称；普通刷新保留未保存草稿。
-                    if (synchronizeName && replacement != null) name.reset(replacement.name);
-                } else queryProblem.set(result.error);
-            }));
+            subscription = session.library(requestedSearch, requestedCursor,
+                result -> client.post(() -> accept(version, saved, result)));
         } catch (IllegalStateException error) {
-            inFlight = false;
             loading.set(false);
             queryProblem.set(error.getMessage());
         }
+    }
+
+    private void accept(long version, boolean saved, SingleplayerSession.Outcome<SingleplayerSession.LibraryPage> reply) {
+        // 旧回执可能已进入客户端队列，不能替新请求归还在途资格。
+        if (version != queryVersion || !current()) return;
+        subscription = SingleplayerSession.Query.NONE;
+        loading.set(false);
+        if (!reply.success()) {
+            queryProblem.set(reply.error);
+            return;
+        }
+        BlueprintSummary previous = selected.get();
+        BlueprintSummary replacement = null;
+        if (previous != null) {
+            for (BlueprintSummary card : reply.value.cards) {
+                if (card.identity.id.equals(previous.identity.id)) {
+                    replacement = card;
+                    break;
+                }
+            }
+        }
+        results.set(reply.value);
+        cardPage.set(requestedPage);
+        selected.set(replacement);
+        // 普通刷新保留名称草稿，只有保存后的回读接纳服务端规范化名称。
+        if (saved && replacement != null) name.reset(replacement.name);
     }
 
     void select(BlueprintSummary card) {
@@ -252,7 +259,7 @@ final class LibraryBrowser implements AutoCloseable {
                 if (result.success()) {
                     notice.set("library_saved");
                     refresh();
-                    synchronizeNameVersion = queryVersion;
+                    synchronizeName = true;
                 } else {
                     notice.set("");
                     actionProblem.set(result.error);
@@ -319,8 +326,7 @@ final class LibraryBrowser implements AutoCloseable {
 
     InstanceFacts instance() {
         UUID id = selectedInstance.get();
-        if (id != null) for (InstanceFacts facts : instances.get()) if (id.equals(facts.id)) return facts;
-        return null;
+        return id == null ? null : instances.get().find(id);
     }
 
     List<InstanceFacts> visibleInstances() {
@@ -422,7 +428,8 @@ final class LibraryBrowser implements AutoCloseable {
 
     @Override
     public void close() {
+        if (closed) return;
         closed = true;
-        queryVersion++;
+        cancelQuery();
     }
 }

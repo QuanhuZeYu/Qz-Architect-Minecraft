@@ -253,34 +253,23 @@ final class LibraryPage {
             toolbar.bind(
                 NodeBinding
                     .value(this::wide, (node, value) -> node.axis(value ? SceneNode.Axis.ROW : SceneNode.Axis.COLUMN)));
-            ui.text(
-                list,
-                () -> ToolText.trackedText(
-                    "library_result_count",
-                    model.cards.get()
-                        .size()),
-                true);
+            ui.text(list, () -> {
+                SingleplayerSession.LibraryPage result = model.results.get();
+                if (result.unreadable.isEmpty()) return ToolText.trackedText("library_result_count", result.cards.size());
+                return ToolText.trackedText("library_mixed_count", result.cards.size(), result.unreadable.size());
+            }, true);
             SceneNode results = ui.scroll(list);
             ui.text(results, () -> {
                 if (!model.ready.get()) return model.availability();
                 if (model.loading.get()) return ToolText.trackedText("loading");
-                if (!model.queryProblem.get()
-                    .isEmpty()) return model.queryProblem.get();
-                return model.cards.get()
-                    .isEmpty() ? ToolText.trackedText("empty") : "";
-            }, true)
-                .bind(
-                    NodeBinding.value(
-                        () -> !model.ready.get() || model.loading.get()
-                            || !model.queryProblem.get()
-                                .isEmpty()
-                            || model.cards.get()
-                                .isEmpty(),
-                        SceneNode::visible));
+                if (!model.queryProblem.get().isEmpty()) return model.queryProblem.get();
+                SingleplayerSession.LibraryPage result = model.results.get();
+                return result.cards.isEmpty() && result.unreadable.isEmpty() ? ToolText.trackedText("empty") : "";
+            }, true);
             SceneNode rows = PanelStyle.column();
             results.add(rows);
             // 本页条目按蓝图身份协调，选择、加载和状态更新复用既有内容树。
-            rows.bind(NodeBinding.repeat(model.cards, card -> card.identity.id, card -> {
+            rows.bind(NodeBinding.repeat(() -> model.results.get().cards, card -> card.identity.id, card -> {
                 SceneNode content = PanelStyle.column();
                 ui.ellipsis(content, () -> card.get().name, false);
                 ui.text(content, () -> size(card.get()), true);
@@ -294,6 +283,13 @@ final class LibraryPage {
                     .size(Size.fill(1), Size.natural());
                 return owner;
             }));
+            SceneNode problems = PanelStyle.column();
+            results.add(problems);
+            problems.bind(NodeBinding.repeat(() -> model.results.get().unreadable, id -> id, id -> {
+                SceneNode row = PanelStyle.column();
+                ui.text(row, () -> ToolText.trackedText("library_unreadable", id.get()), true);
+                return row;
+            }));
             list.add(
                 ScenePagination.create(
                     page,
@@ -303,8 +299,8 @@ final class LibraryPage {
                     SceneCommand
                         .of(() -> interactive() && !model.loading.get() && model.cardPage.get() > 0, model::firstPage),
                     () -> ToolText.trackedText("next_page"),
-                    SceneCommand
-                        .of(() -> interactive() && !model.loading.get() && model.next.get() != null, model::nextPage)));
+                    SceneCommand.of(() -> interactive() && !model.loading.get() && model.results.get().next != null,
+                        model::nextPage)));
             button(detail, "back_list", PanelStyle.ActionStyle.STANDARD, () -> true, () -> model.select(null))
                 .bind(NodeBinding.value(() -> !wide(), SceneNode::visible));
             SceneNode identity = PanelStyle.column();

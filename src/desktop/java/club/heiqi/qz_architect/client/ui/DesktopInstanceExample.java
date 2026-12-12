@@ -404,7 +404,7 @@ final class DesktopInstanceExample implements InstancePort, SingleplayerSession.
     }
 
     @Override
-    public void library(String query, UUID cursor,
+    public SingleplayerSession.Query library(String query, UUID cursor,
         Consumer<SingleplayerSession.Outcome<SingleplayerSession.LibraryPage>> reply) {
         throw unavailable();
     }

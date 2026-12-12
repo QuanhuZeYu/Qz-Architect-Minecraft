@@ -9,7 +9,6 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentLinkedQueue;
@@ -160,13 +159,7 @@ public final class ServerRuntime implements SingleplayerSession.Backend {
                     .advance(System.nanoTime() + ForgeJobDriver.budgetNanos());
                 if (restored == null) return false;
                 BlueprintLibrary opened = opening[0];
-                post(() -> {
-                    library = opened;
-                    catalog = new BlueprintCatalog(cards, opened, () -> !closed);
-                    instances = restored;
-                    session.publishInstances(restored);
-                    session.ready(true);
-                });
+                post(() -> publishLibrary(opened, restored));
             } catch (IOException | RuntimeException error) {
                 if (!closed) {
                     LOG.error("单人蓝图库或实例准备失败：" + root, error);
@@ -174,13 +167,7 @@ public final class ServerRuntime implements SingleplayerSession.Backend {
                         : loading[0].result();
                     if (validated != null) {
                         BlueprintLibrary opened = opening[0];
-                        post(() -> {
-                            library = opened;
-                            catalog = new BlueprintCatalog(cards, opened, () -> !closed);
-                            instances = validated;
-                            session.publishInstances(validated);
-                            session.ready(true);
-                        });
+                        post(() -> publishLibrary(opened, validated));
                     } else post(() -> session.failed("蓝图库或实例读取失败：" + error.getMessage()));
                 }
             }
@@ -192,6 +179,14 @@ public final class ServerRuntime implements SingleplayerSession.Backend {
                 LOG.error("实例读取用途释放失败", error);
             }
         });
+    }
+
+    private void publishLibrary(BlueprintLibrary opened, club.heiqi.qz_architect.core.instance.InstanceSnapshot snapshot) {
+        library = opened;
+        catalog = new BlueprintCatalog(cards, opened, libraryWorker, this::post, () -> !closed);
+        instances = snapshot;
+        session.publishInstances(snapshot);
+        session.ready(true);
     }
 
     public SingleplayerSession session() {
@@ -449,26 +444,9 @@ public final class ServerRuntime implements SingleplayerSession.Backend {
     }
 
     @Override
-    public void library(String query, UUID cursor, Consumer<Outcome<LibraryPage>> reply) {
+    public SingleplayerSession.Query library(String query, UUID cursor, Consumer<Outcome<LibraryPage>> reply) {
         requireReady();
-        String search = query == null ? ""
-            : query.trim()
-                .toLowerCase(Locale.ROOT);
-        libraryRead(new LibraryOperation<LibraryPage>() {
-
-            private BlueprintCatalog.ReadSession read;
-
-            @Override
-            LibraryPage advance(long deadline) throws IOException {
-                if (read == null) read = catalog.beginRead(search, cursor);
-                return read.advance(deadline);
-            }
-
-            @Override
-            public void close() throws IOException {
-                if (read != null) read.close();
-            }
-        }, reply, false);
+        return catalog.query(query, cursor, reply);
     }
 
     /** 内容贡献者经同一材料职责注册；每次替换使在途解算和缓存版本失效。 */
@@ -1276,7 +1254,6 @@ public final class ServerRuntime implements SingleplayerSession.Backend {
         session.close();
         store.close();
         management.close();
-        if (catalog != null) catalog.cancel();
         synchronized (messages) {
             commands.clear();
             messages.clear();
@@ -1304,13 +1281,7 @@ public final class ServerRuntime implements SingleplayerSession.Backend {
         }
         // 各作业由所属后台工作者排尾收尾并关闭队列，宿主投递后返回。
         metadataWorker.shutdown();
-        libraryWorker.finish(() -> {
-            if (catalog != null) try {
-                catalog.close();
-            } catch (IOException error) {
-                LOG.error("蓝图库关闭失败", error);
-            }
-        });
+        libraryWorker.shutdown();
         // 入队被拒时，清理移交公共线程池；Runtime 目录在作业收尾后删除。
         java.util.concurrent.CompletableFuture
             .allOf(capturesClosed.toArray(new java.util.concurrent.CompletableFuture<?>[0]))
