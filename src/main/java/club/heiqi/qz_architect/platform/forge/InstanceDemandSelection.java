@@ -7,6 +7,8 @@ import java.util.UUID;
 import java.util.function.LongSupplier;
 
 import club.heiqi.qz_architect.core.construction.ConstructionData;
+import club.heiqi.qz_architect.core.construction.InventoryConstruction;
+import club.heiqi.qz_architect.core.content.ContentRecord;
 import club.heiqi.qz_architect.core.instance.InstanceFacts;
 import club.heiqi.qz_architect.core.material.MaterialDemandResolver;
 import club.heiqi.qz_architect.core.material.MaterialDemandResolver.Resolution;
@@ -15,6 +17,7 @@ import club.heiqi.qz_architect.core.storage.ContentReader;
 import club.heiqi.qz_architect.platform.forge.content.ForgeBlockContent;
 import club.heiqi.qz_architect.storage.construction.CompletionPages;
 import club.heiqi.qz_architect.storage.construction.ConstructionPreparation;
+import club.heiqi.qz_architect.storage.construction.InventoryPreparation;
 
 /** 只共享目标解释与版本边界；静态执行记录和动态宿主事实由各自系统拥有。 */
 abstract class InstanceDemandSelection implements MaterialDemandResolver.Selection {
@@ -32,6 +35,7 @@ abstract class InstanceDemandSelection implements MaterialDemandResolver.Selecti
     final club.heiqi.qz_architect.platform.forge.instance.ForgeMaterialSupplies.Snapshot supplies;
     private final String key = UUID.randomUUID().toString(), basis;
     private final ConstructionPreparation preparation = new ConstructionPreparation();
+    private final InventoryPreparation inventoryPreparation = new InventoryPreparation();
     private final club.heiqi.qz_architect.storage.construction.EntityTargetPreparation entityPreparation =
         new club.heiqi.qz_architect.storage.construction.EntityTargetPreparation();
     protected boolean readingPreparation;
@@ -103,49 +107,33 @@ abstract class InstanceDemandSelection implements MaterialDemandResolver.Selecti
     protected abstract Resolution select(ConstructionData.Target target, Resolution full) throws IOException;
 
     @Override
-    public final Resolution extra(ContentReader reader, club.heiqi.qz_architect.core.content.ContentRecord record,
-        Resolution full) throws IOException {
-        if (club.heiqi.qz_architect.core.content.ContentRecord.ENTITY.equals(record.ref.partition)) {
-            return selectEntity(reader, record, full, full.memoryBytes());
+    public final Resolution extra(ContentReader reader, Unit unit, Resolution full, long retainedBytes) throws IOException {
+        if (ContentRecord.ENTITY.equals(unit.content.ref.partition)) {
+            long shared = 192L + 2L * (unit.content.contract.length() + unit.content.ref.partition.length())
+                + unit.content.value.memoryBytes();
+            return selectEntity(reader, unit.content, full, Math.max(0, retainedBytes - shared));
         }
-        if (!club.heiqi.qz_architect.content.vanilla.VanillaContracts.INVENTORY.equals(record.contract)) return extra(full);
+        ConstructionData.Target projected = unit.target;
+        if (projected == null
+            || !InventoryConstruction.CONTRACT.equals(projected.content.contract)) {
+            return extra(full);
+        }
         if (!facts.construction.initialContents.inventory) return Resolution.empty();
         if (!accepts()) return null;
-        long x = club.heiqi.qz_architect.core.content.SemanticFields.get(record.value, "x").bits();
-        long y = club.heiqi.qz_architect.core.content.SemanticFields.get(record.value, "y").bits();
-        long z = club.heiqi.qz_architect.core.content.SemanticFields.get(record.value, "z").bits();
-        ConstructionData.Prepared prepared = preparation.prepare(reader,
-            new ConstructionData.Target(x, y, z, reader.cellReference(x, y, z)), MAX_BYTES,
-            ConstructionPreparation.TARGET_BYTES, targetSemantics, facts.transform, System.nanoTime() + 2_000_000L);
+        long available = Math.max(0, MAX_BYTES - retainedBytes);
+        ConstructionData.Prepared prepared = inventoryPreparation.prepare(reader, projected.content,
+            projected.x, projected.y, projected.z, available, targetSemantics, facts.transform,
+            System.nanoTime() + 2_000_000L);
         readingPreparation = prepared.targets.isEmpty();
-        if (readingPreparation) {
-            if (prepared.minimum > MAX_BYTES) throw new IOException("单个库存解释超过有界工作集");
-            return null;
+        if (prepared.minimum > available) {
+            inventoryPreparation.clear();
+            readingPreparation = false;
+            return extra(full);
         }
-        ConstructionData.Target owner = prepared.targets.get(0);
-        if (owner.x != x || owner.y != y || owner.z != z) {
-            ConstructionData.Target found = null;
-            for (ConstructionData.Target member : owner.members)
-                if (member.x == x && member.y == y && member.z == z) found = member;
-            if (found == null) throw new IllegalStateException("库存材料解释丢失来源格位");
-            owner = found;
-        }
-        String identity = owner.interpretation == null ? owner.content.contract : owner.interpretation.identity;
-        club.heiqi.qz_architect.core.content.ContentRecord inventory = new club.heiqi.qz_architect.core.content.ContentRecord(
-            record.ref, club.heiqi.qz_architect.core.construction.InventoryConstruction.CONTRACT,
-            club.heiqi.qz_architect.core.content.SemanticValue.properties(
-                club.heiqi.qz_architect.core.content.SemanticValue.property("owner", club.heiqi.qz_architect.core.content.SemanticValue.text(identity)),
-                club.heiqi.qz_architect.core.content.SemanticValue.property("inventory", club.heiqi.qz_architect.core.content.SemanticFields.get(record.value, "data"))));
-        return selectContents(club.heiqi.qz_architect.core.construction.InventoryConstruction.target(owner, inventory), full);
-    }
-
-    @Override
-    public final Resolution extra(ContentReader reader, Unit unit, Resolution full, long retainedBytes) throws IOException {
-        if (!club.heiqi.qz_architect.core.content.ContentRecord.ENTITY.equals(unit.content.ref.partition))
-            return extra(reader, unit.content, full);
-        long shared = 192L + 2L * (unit.content.contract.length() + unit.content.ref.partition.length())
-            + unit.content.value.memoryBytes();
-        return selectEntity(reader, unit.content, full, Math.max(0, retainedBytes - shared));
+        if (readingPreparation) return null;
+        Resolution selected = selectContents(prepared.targets.get(0), full);
+        if (selected != null) inventoryPreparation.clear();
+        return selected;
     }
 
     private Resolution selectEntity(ContentReader reader, club.heiqi.qz_architect.core.content.ContentRecord record,
@@ -207,6 +195,7 @@ abstract class InstanceDemandSelection implements MaterialDemandResolver.Selecti
     public void close() throws IOException {
         closed = true;
         preparation.clear();
+        inventoryPreparation.clear();
         entityPreparation.clear();
     }
 }

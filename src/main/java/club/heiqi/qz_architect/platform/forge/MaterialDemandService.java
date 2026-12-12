@@ -93,6 +93,7 @@ final class MaterialDemandService implements AutoCloseable {
         observers.removeIf(MaterialPreparationQuery::closed);
         for (MaterialPreparationQuery observer : new ArrayList<>(observers)) observer.pump(deadline);
         selections.pumpHost(deadline);
+        wake();
         if (tracing != null && MaterialDemandProbe.enabled(tracing.revision)) {
             tracing.host(System.nanoTime() - started, observers.size(), selections.scanning());
             if (tracing.full()) tracing.finish("window");
@@ -219,13 +220,25 @@ final class MaterialDemandService implements AutoCloseable {
         Consumer<Outcome<Boolean>> reply) {
         DynamicInstanceDemandSelection checking = selections.acquireDynamic(facts, world, progressRoot);
         checking.scanKind("recheck");
-        Subscription reading = read(facts.content, fixed -> cache.recheck(card, facts.content, fixed, checking), false,
-            (page, keys, supplies, selectionFacts) -> !java.util.Arrays.equals(baseline.inventoryFingerprint(), checking.inventoryFingerprint()),
-            outcome -> {
-                checking.invalidateHost();
-                reply.accept(outcome);
-            }, checking);
-        return () -> { reading.close(); checking.invalidateHost(); };
+        try {
+            Subscription reading = read(facts.content, fixed -> cache.recheck(card, facts.content, fixed, checking), false,
+                (page, keys, supplies, selectionFacts) -> !java.util.Arrays.equals(
+                    baseline.inventoryFingerprint(), checking.inventoryFingerprint()),
+                outcome -> {
+                    checking.invalidateHost();
+                    reply.accept(outcome);
+                }, checking);
+            return () -> {
+                try {
+                    reading.close();
+                } finally {
+                    checking.invalidateHost();
+                }
+            };
+        } catch (RuntimeException | Error failure) {
+            checking.invalidateHost();
+            throw failure;
+        }
     }
 
     private static void validateQuery(String query, String cursor) {
@@ -262,9 +275,8 @@ final class MaterialDemandService implements AutoCloseable {
         synchronized (lock) {
             if (closed) throw new IllegalArgumentException("材料查询会话已关闭");
             if (requests.size() >= MAX_PENDING) {
-                if (selection != null) worker.execute(() -> {
-                    try { closeUnused(selection); } catch (IOException error) { ServerRuntime.LOG.error("材料选择器释放失败", error); }
-                });
+                // 未接纳的选择器尚未打开后台资源；宿主直接撤销监听，不再竞争工作队列。
+                if (selection != null) selection.retireHost();
                 reply.accept(Outcome.failed("材料查询正在处理，请稍后重试"));
                 return () -> {};
             }
@@ -310,6 +322,7 @@ final class MaterialDemandService implements AutoCloseable {
         final List<String> keys = new ArrayList<>(MaterialDemand.MAX_ROWS);
         Outcome<T> latest;
         volatile boolean terminal, cancelled;
+        boolean cleaned;
 
         Request(BlueprintIdentity identity, MaterialDemandResolver.Snapshot fixed, long version, Query query,
             boolean prepared, Mapping<T> mapping, Consumer<Outcome<T>> reply,
@@ -383,6 +396,8 @@ final class MaterialDemandService implements AutoCloseable {
         }
 
         void cleanup() throws IOException {
+            if (cleaned) return;
+            cleaned = true;
             preparing = null;
             keys.clear();
             if (reader != null) {
@@ -390,7 +405,7 @@ final class MaterialDemandService implements AutoCloseable {
                 reader = null;
                 readerSelection = null;
                 closing.close();
-            } else if (selection != null && !terminal) closeUnused(selection);
+            } else if (selection != null) closeUnused(selection);
         }
 
         Runnable delivery() {
@@ -412,7 +427,7 @@ final class MaterialDemandService implements AutoCloseable {
                 if (cancelled) return;
                 cancelled = true;
                 latest = null;
-                scheduleLocked();
+                if (requests.contains(this)) scheduleLocked();
             }
         }
     }
@@ -457,14 +472,16 @@ final class MaterialDemandService implements AutoCloseable {
             }
             List<Request<?>> live = new ArrayList<>(MAX_PENDING);
             for (Request<?> request : snapshot) {
-                if (request.cancelled || closed || !active.getAsBoolean()) {
+                if (request.cancelled || request.terminal || closed || !active.getAsBoolean()) {
                     try {
                         request.cleanup();
                     } catch (IOException failure) {
                         ServerRuntime.LOG.error("取消材料查询清理失败", failure);
                     }
                     synchronized (lock) {
-                        requests.remove(request);
+                        if (request.cancelled || closed || !active.getAsBoolean() || request.latest == null) {
+                            requests.remove(request);
+                        }
                     }
                 } else if (!request.terminal) {
                     String problem = request.invalidReason();
@@ -554,7 +571,8 @@ final class MaterialDemandService implements AutoCloseable {
 
     private boolean hasWorkLocked() {
         for (Request<?> request : requests)
-            if (request.cancelled || !request.terminal && (request.reader == null || !request.reader.waiting())) return true;
+            if (request.cancelled || !request.cleaned && (request.terminal
+                || request.reader == null || !request.reader.waiting())) return true;
         return false;
     }
 
@@ -572,7 +590,8 @@ final class MaterialDemandService implements AutoCloseable {
             while (iterator.hasNext()) {
                 Request<?> request = iterator.next();
                 if (request.latest != null && !request.cancelled) deliveries.add(request.delivery());
-                if (request.terminal) iterator.remove();
+                // 拒绝也必须经过后台收尾；宿主交付回执不接管 reader 的所有权。
+                if (request.terminal && request.cleaned) iterator.remove();
             }
         }
         for (Runnable delivery : deliveries) delivery.run();
