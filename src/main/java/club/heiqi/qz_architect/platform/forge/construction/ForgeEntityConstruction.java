@@ -195,33 +195,34 @@ public final class ForgeEntityConstruction implements ConstructionCapability {
     }
 
     /** 只比较目标已计费的字段；不序列化现场Entity，不触发扩展saveNBTData，也不复制任意大现场Item tag。 */
-    private static SemanticValue observeEntity(EntityHanging entity, Interpretation wanted, ForgeVehicleHosts.Snapshot vehicles) throws IOException {
+    private static boolean matchesEntity(EntityHanging entity, Interpretation wanted, ForgeVehicleHosts.Snapshot vehicles) throws IOException {
         SemanticValue state = wanted.state;
         Class<?> implementation = VanillaPlaceableEntities.PAINTING.equals(wanted.identity) ? EntityPainting.class : EntityItemFrame.class;
         if (entity.getClass() != implementation || !normalBehavior(entity, false, vehicles)
             || entity.hangingDirection != SemanticFields.integer(state, "direction", -1)
-            || !VanillaPlaceableEntities.matchesRotation(entity.hangingDirection, entity.rotationYaw, entity.rotationPitch)) return null;
+            || !VanillaPlaceableEntities.matchesRotation(entity.hangingDirection, entity.rotationYaw, entity.rotationPitch)) return false;
         long[] anchor = VanillaPlaceableEntities.anchor(state);
         double[] point = EntityPose.position(SemanticFields.get(state, "pose"));
         if (entity.field_146063_b != anchor[0] || entity.field_146064_c != anchor[1] || entity.field_146062_d != anchor[2]
             || entity.posX != point[0] || entity.posY != point[1] || entity.posZ != point[2]
             || entity.getWidthPixels() != SemanticFields.integer(state, "width", 0)
-            || entity.getHeightPixels() != SemanticFields.integer(state, "height", 0)) return null;
+            || entity.getHeightPixels() != SemanticFields.integer(state, "height", 0)) return false;
         if (entity instanceof EntityPainting) {
-            if (!((EntityPainting) entity).art.title.equals(SemanticFields.text(state, "motive"))) return null;
+            if (!((EntityPainting) entity).art.title.equals(SemanticFields.text(state, "motive"))) return false;
         } else {
             EntityItemFrame frame = (EntityItemFrame) entity;
-            if (frame.getRotation() != SemanticFields.integer(state, "rotation", -1)) return null;
+            if (frame.getRotation() != SemanticFields.integer(state, "rotation", -1)) return false;
             SemanticValue item = SemanticFields.get(state, "item");
             ItemStack actual = frame.getDisplayedItem();
-            if (item == null) { if (actual != null) return null; }
-            else {
+            if (item == null) {
+                if (actual != null) return false;
+            } else {
                 ItemStack desired = ForgePlaceableEntityInput.displayedItem(item);
                 if (actual == null || actual.stackSize != 1 || actual.getItem() != desired.getItem()
-                    || actual.getItemDamage() != desired.getItemDamage() || !ItemStack.areItemStackTagsEqual(desired, actual)) return null;
+                    || actual.getItemDamage() != desired.getItemDamage() || !ItemStack.areItemStackTagsEqual(desired, actual)) return false;
             }
         }
-        return wanted.comparisonState();
+        return true;
     }
 
     // 1.7.10的setDirection在薄法向生成min>max；查询须有序，两份相同反向盒直接intersectsWith会漏掉自身。
@@ -242,74 +243,121 @@ public final class ForgeEntityConstruction implements ConstructionCapability {
         if (target.interpretation == null || !target.interpretation.semanticComplete) return new Actual(target, "qz:unknown_entity",
             SemanticValue.properties(), 0, false, false, Collections.emptyList(), false,
             target.interpretation == null ? "实体缺少正式解释" : target.interpretation.problem);
-        ForgeEntityHosts.Adapter adapter = content.entityAdapter(target.interpretation.identity);
-        Entity wanted = candidate(world, target, adapter, content.vehicleHosts());
-        int[] region = region(wanted);
-        for (int x = region[0]; x <= region[2]; x++) for (int z = region[1]; z <= region[3]; z++) {
+        EntityObservation observation = new EntityObservation(world, target, content);
+        for (int x = observation.region[0]; x <= observation.region[2]; x++) for (int z = observation.region[1]; z <= observation.region[3]; z++) {
             if (loadedOnly && !world.getChunkProvider().chunkExists(x, z)) return null;
             if (!loadedOnly && !chunks.holds(x << 4, z << 4)) throw new IOException("实体占用查询区域未完整持有");
         }
-        AxisAlignedBB raw = wanted.boundingBox;
-        AxisAlignedBB box = AxisAlignedBB.getBoundingBox(Math.min(raw.minX, raw.maxX), Math.min(raw.minY, raw.maxY),
-            Math.min(raw.minZ, raw.maxZ), Math.max(raw.minX, raw.maxX), Math.max(raw.minY, raw.maxY), Math.max(raw.minZ, raw.maxZ)),
-            nearby = box.expand(.25, .25, .25);
-        List<SemanticValue> observed = new ArrayList<>(), support = new ArrayList<>();
-        SemanticValue matched = null;
-        int intersecting = 0, visited = 0;
-        boolean collision = false;
-        double radius = Math.max(1, net.minecraft.world.World.MAX_ENTITY_RADIUS);
-        int low = Math.max(0, MathHelper.floor_double((box.minY - radius) / 16)), high = Math.min(15, MathHelper.floor_double((box.maxY + radius) / 16));
-        for (int x = region[0]; x <= region[2]; x++) for (int z = region[1]; z <= region[3]; z++) {
-            Chunk chunk = world.getChunkFromChunkCoords(x, z);
-            for (int section = low; section <= high; section++) for (Object object : chunk.entityLists[section]) {
-                if (++visited > MAX_ENTITY_VISITS) return new Actual(target, "qz:unknown_entity", SemanticValue.properties(), 0, false,
-                    false, Collections.emptyList(), false, "实体现场局部查询超过有界额度");
-                Entity entity = (Entity) object;
-                if (entity.isDead || !intersects(entity.boundingBox, nearby)) continue;
-                AxisAlignedBB otherBox = entity.getBoundingBox(), collisionBox = wanted.getCollisionBox(entity);
-                if (intersects(otherBox, box) || intersects(collisionBox, box)) collision = true;
-                if (adapter == null && !(entity instanceof EntityHanging) || !intersects(entity.boundingBox, box)) continue;
-                intersecting++;
-                if (intersecting > 1) return new Actual(target, "qz:entity_conflict",
-                    SemanticValue.properties(SemanticValue.property("overlap", SemanticValue.bool(true))), 0, false,
-                    true, Collections.emptyList(), false);
-                SemanticValue state = adapter == null ? observeEntity((EntityHanging) entity, target.interpretation, content.vehicleHosts())
-                    : adapter.matches(entity, target.interpretation, content.vehicleHosts()) ? target.interpretation.comparisonState() : null;
-                observed.add(SemanticValue.properties(SemanticValue.property("uuid", SemanticValue.text(entity.getUniqueID().toString())),
-                    SemanticValue.property("state", state == null ? SemanticValue.text(entity.getClass().getName()) : state)));
-                if (state != null && state.equals(target.interpretation.comparisonState())) matched = state;
-            }
+        Actual terminal = observation.observeEntities(world);
+        if (terminal != null) return terminal;
+        observation.collision |= blockCollision(world, observation.wanted, observation.box);
+        List<SemanticValue> support = new ArrayList<>();
+        boolean supported = observeSupport(world, observation.wanted, support);
+        return observation.actual(supported, support);
+    }
+
+    /** 一次只读观察独占候选几何与匹配事实，不跨执行边界缓存现场。 */
+    private static final class EntityObservation {
+        private final Target target;
+        private final ForgeEntityHosts.Adapter adapter;
+        private final ForgeVehicleHosts.Snapshot vehicles;
+        private final Entity wanted;
+        private final int[] region;
+        private final AxisAlignedBB box;
+        private SemanticValue occupant;
+        private SemanticValue matched;
+        private boolean collision;
+
+        private EntityObservation(WorldServer world, Target target, ForgeBlockContent content) throws IOException {
+            this.target = target;
+            adapter = content.entityAdapter(target.interpretation.identity);
+            vehicles = content.vehicleHosts();
+            wanted = candidate(world, target, adapter, vehicles);
+            region = region(wanted);
+            AxisAlignedBB raw = wanted.boundingBox;
+            box = AxisAlignedBB.getBoundingBox(Math.min(raw.minX, raw.maxX), Math.min(raw.minY, raw.maxY),
+                Math.min(raw.minZ, raw.maxZ), Math.max(raw.minX, raw.maxX), Math.max(raw.minY, raw.maxY), Math.max(raw.minZ, raw.maxZ));
         }
+
+        private Actual observeEntities(WorldServer world) throws IOException {
+            AxisAlignedBB nearby = box.expand(.25, .25, .25);
+            double radius = Math.max(1, net.minecraft.world.World.MAX_ENTITY_RADIUS);
+            int low = Math.max(0, MathHelper.floor_double((box.minY - radius) / 16));
+            int high = Math.min(15, MathHelper.floor_double((box.maxY + radius) / 16));
+            int visited = 0;
+            for (int x = region[0]; x <= region[2]; x++) for (int z = region[1]; z <= region[3]; z++) {
+                Chunk chunk = world.getChunkFromChunkCoords(x, z);
+                for (int section = low; section <= high; section++) for (Object object : chunk.entityLists[section]) {
+                    if (++visited > MAX_ENTITY_VISITS) return new Actual(target, "qz:unknown_entity", SemanticValue.properties(), 0, false,
+                        false, Collections.emptyList(), false, "实体现场局部查询超过有界额度");
+                    Entity entity = (Entity) object;
+                    if (entity.isDead || !intersects(entity.boundingBox, nearby)) continue;
+                    AxisAlignedBB otherBox = entity.getBoundingBox(), collisionBox = wanted.getCollisionBox(entity);
+                    if (intersects(otherBox, box) || intersects(collisionBox, box)) collision = true;
+                    if (adapter == null && !(entity instanceof EntityHanging) || !intersects(entity.boundingBox, box)) continue;
+                    // 第二个占用立即形成冲突；只需保留首个实体的完整指纹。
+                    if (occupant != null) return new Actual(target, "qz:entity_conflict",
+                        SemanticValue.properties(SemanticValue.property("overlap", SemanticValue.bool(true))), 0, false,
+                        true, Collections.emptyList(), false);
+                    boolean matches = adapter == null ? matchesEntity((EntityHanging) entity, target.interpretation, vehicles)
+                        : adapter.matches(entity, target.interpretation, vehicles);
+                    if (matches) matched = target.interpretation.comparisonState();
+                    occupant = SemanticValue.properties(SemanticValue.property("uuid", SemanticValue.text(entity.getUniqueID().toString())),
+                        SemanticValue.property("state", matched == null ? SemanticValue.text(entity.getClass().getName()) : matched));
+                }
+            }
+            return null;
+        }
+
+        private Actual actual(boolean supported, List<SemanticValue> support) {
+            List<SemanticValue> observed = occupant == null ? Collections.emptyList() : Collections.singletonList(occupant);
+            SemanticValue snapshot = SemanticValue.properties(SemanticValue.property("occupants", SemanticValue.list(observed)),
+                SemanticValue.property("supports", SemanticValue.list(support)), SemanticValue.property("collision", SemanticValue.bool(collision)));
+            if (matched != null) snapshot = SemanticFields.with(snapshot, "entity", matched);
+            return new Actual(target, matched != null ? target.interpretation.identity : "minecraft:air",
+                snapshot, 0, false, supported, Collections.emptyList(), occupant == null && !collision);
+        }
+    }
+
+    private static boolean blockCollision(WorldServer world, Entity wanted, AxisAlignedBB box) {
+        boolean collision = false;
         List<AxisAlignedBB> boxes = new ArrayList<>();
         for (int x = MathHelper.floor_double(box.minX); x <= MathHelper.floor_double(box.maxX); x++)
             for (int y = MathHelper.floor_double(box.minY) - 1; y <= MathHelper.floor_double(box.maxY); y++)
                 for (int z = MathHelper.floor_double(box.minZ); z <= MathHelper.floor_double(box.maxZ); z++) {
-                    if (y < 0 || y >= world.getHeight()) { collision = true; continue; }
+                    if (y < 0 || y >= world.getHeight()) {
+                        collision = true;
+                        continue;
+                    }
                     Block block = world.getBlock(x, y, z);
                     block.addCollisionBoxesToList(world, x, y, z, box, boxes, wanted);
                     if (!boxes.isEmpty()) collision = true;
                     boxes.clear();
                 }
+        return collision;
+    }
+
+    private static boolean observeSupport(WorldServer world, Entity wanted, List<SemanticValue> support) {
+        if (!(wanted instanceof EntityHanging)) return true;
         boolean supported = true;
-        if (wanted instanceof EntityHanging) {
         EntityHanging hanging = (EntityHanging) wanted;
-        int width = Math.max(1, hanging.getWidthPixels() / 16), height = Math.max(1, hanging.getHeightPixels() / 16);
-        int sx = MathHelper.floor_double(wanted.posX - hanging.getWidthPixels() / 32F), sy = MathHelper.floor_double(wanted.posY - hanging.getHeightPixels() / 32F),
-            sz = MathHelper.floor_double(wanted.posZ - hanging.getWidthPixels() / 32F);
+        int widthPixels = hanging.getWidthPixels(), heightPixels = hanging.getHeightPixels();
+        int width = Math.max(1, widthPixels / 16), height = Math.max(1, heightPixels / 16);
+        int sx = MathHelper.floor_double(wanted.posX - widthPixels / 32F), sy = MathHelper.floor_double(wanted.posY - heightPixels / 32F),
+            sz = MathHelper.floor_double(wanted.posZ - widthPixels / 32F);
+        boolean alongX = hanging.hangingDirection == 0 || hanging.hangingDirection == 2;
         for (int u = 0; u < width; u++) for (int v = 0; v < height; v++) {
-            int x = hanging.hangingDirection == 0 || hanging.hangingDirection == 2 ? sx + u : hanging.field_146063_b,
-                y = sy + v, z = hanging.hangingDirection == 0 || hanging.hangingDirection == 2 ? hanging.field_146062_d : sz + u;
-            if (y < 0 || y >= world.getHeight()) { supported = false; continue; }
+            int x = alongX ? sx + u : hanging.field_146063_b,
+                y = sy + v, z = alongX ? hanging.field_146062_d : sz + u;
+            if (y < 0 || y >= world.getHeight()) {
+                supported = false;
+                continue;
+            }
             Block block = world.getBlock(x, y, z);
             supported &= block.getMaterial().isSolid();
             support.add(SemanticValue.text(x + "," + y + "," + z + ":" + Block.blockRegistry.getNameForObject(block) + ":" + world.getBlockMetadata(x, y, z)));
         }
-        }
-        SemanticValue snapshot = SemanticValue.properties(SemanticValue.property("occupants", SemanticValue.list(observed)),
-            SemanticValue.property("supports", SemanticValue.list(support)), SemanticValue.property("collision", SemanticValue.bool(collision)));
-        if (matched != null && intersecting == 1) snapshot = SemanticFields.with(snapshot, "entity", matched);
-        return new Actual(target, matched != null && intersecting == 1 ? target.interpretation.identity : "minecraft:air",
-            snapshot, 0, false, supported, Collections.emptyList(), intersecting == 0 && !collision);
+        return supported;
     }
 
     public static boolean usable(Entity entity, ForgeConstructionChunks chunks, java.util.function.BooleanSupplier live) {
@@ -353,9 +401,9 @@ public final class ForgeEntityConstruction implements ConstructionCapability {
             return new Outcome(Disposition.UNKNOWN, false, Collections.emptyList(), Collections.emptyList(),
                 "宿主未确认实体安装，事件已触达，保留预扣待核对");
         }
-        SemanticValue after = adapter == null ? observeEntity((EntityHanging) entity, action.target.interpretation, content.vehicleHosts())
-            : adapter.matches(entity, action.target.interpretation, content.vehicleHosts()) ? action.target.interpretation.comparisonState() : null;
-        boolean complete = !entity.isDead && world.getEntityByID(entity.getEntityId()) == entity && action.target.interpretation.comparisonState().equals(after);
+        boolean matches = adapter == null ? matchesEntity((EntityHanging) entity, action.target.interpretation, content.vehicleHosts())
+            : adapter.matches(entity, action.target.interpretation, content.vehicleHosts());
+        boolean complete = !entity.isDead && world.getEntityByID(entity.getEntityId()) == entity && matches;
         if (!complete) return new Outcome(Disposition.UNKNOWN, false, Collections.emptyList(), Collections.emptyList(),
             "实体受理后的身份或完整状态未获确认，保留预扣待核对");
         return new Outcome(Disposition.APPLIED, true, action.materials, Collections.emptyList(), "");
