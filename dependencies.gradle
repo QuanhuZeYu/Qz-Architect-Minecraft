@@ -1,14 +1,16 @@
 def targetGtnhVersion = providers.gradleProperty("gtnhVersion").get()
 def uilibVersion = providers.gradleProperty("uilibVersion").get()
+def coreVersion = providers.gradleProperty("uilibCoreVersion").getOrElse(uilibVersion)
+def platformVersion = providers.gradleProperty("uilibPlatformVersion").getOrElse(uilibVersion)
 def uilibHostVersion = project.findProperty("uilibHostVersion") ?: uilibVersion
-def requiresUilibWorkspace = [uilibVersion, uilibHostVersion].any { it.contains("-miner-ui") }
+def requiresUilibWorkspace = [coreVersion, platformVersion, uilibHostVersion].any { it.contains("-miner-ui") }
 def hasUilibRepository = project.hasProperty("uilibRepository")
 // 首次 IDE 配置可完成；真正解析未发布制品时再要求明确的仓库。
 configurations.configureEach { configuration ->
     configuration.incoming.beforeResolve {
         if (requiresUilibWorkspace && !hasUilibRepository
             && configuration.allDependencies.any { it.group == "asia.quanhuzeyu.uilib" }) {
-            throw new GradleException("当前 UILib ${uilibVersion} / ${uilibHostVersion} 尚未发布，请配置 -PuilibRepository=<Maven URI> 或 UILIB_REPOSITORY；工作站默认读取 build/uilib-maven。")
+            throw new GradleException("当前 UILib ${coreVersion} / ${platformVersion} / ${uilibHostVersion} 尚未发布，请配置 -PuilibRepository=<Maven URI> 或 UILIB_REPOSITORY；工作站默认读取 build/uilib-maven。")
         }
     }
 }
@@ -18,8 +20,8 @@ dependencies {
         setGtnhVersion(targetGtnhVersion)
     }
 
-    // 同版 Core、Minecraft 宿主与共享适配包按独立依赖消费。
-    def core = "asia.quanhuzeyu.uilib:core:${uilibVersion}:java8"
+    // 联调按各生产者的实际版本解析；共同版本只供已有发行组合回退。
+    def core = "asia.quanhuzeyu.uilib:core:${coreVersion}:java8"
     def host = hasUilibRepository || requiresUilibWorkspace
         ? "asia.quanhuzeyu.uilib:minecraft-host:${uilibHostVersion}:development-java8"
         : rfg.deobf("qz-uilib-release:qz_uilib:${uilibHostVersion}")
@@ -27,9 +29,9 @@ dependencies {
     testImplementation(core) { transitive = false }
     devOnlyNonPublishable(host) { transitive = false }
     testImplementation(host) { transitive = false }
-    devOnlyNonPublishable("asia.quanhuzeyu.uilib:gl-renderer:${uilibVersion}:java8") { transitive = false }
-    devOnlyNonPublishable("asia.quanhuzeyu.uilib:font-adapter:${uilibVersion}:java8") { transitive = false }
-    runtimeOnlyNonPublishable("asia.quanhuzeyu.uilib:font-adapter:${uilibVersion}:java8") { transitive = false }
+    devOnlyNonPublishable("asia.quanhuzeyu.uilib:gl-renderer:${platformVersion}:java8") { transitive = false }
+    devOnlyNonPublishable("asia.quanhuzeyu.uilib:font-adapter:${platformVersion}:java8") { transitive = false }
+    runtimeOnlyNonPublishable("asia.quanhuzeyu.uilib:font-adapter:${platformVersion}:java8") { transitive = false }
 
     testImplementation("junit:junit:4.13.2")
 }

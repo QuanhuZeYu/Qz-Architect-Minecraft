@@ -39,12 +39,13 @@ val desktop by sourceSets.creating {
     compileClasspath += sourceSets.main.get().output + architectCoreRuntime
     runtimeClasspath += sourceSets.main.get().output + architectCoreRuntime
 }
-val desktopUilibVersion = providers.gradleProperty("uilibVersion").get()
+val commonUilibVersion = providers.gradleProperty("uilibVersion")
+val desktopUilibVersion = providers.gradleProperty("uilibPlatformVersion").orElse(commonUilibVersion).get()
 dependencies {
     add(desktop.implementationConfigurationName, "asia.quanhuzeyu.uilib:desktop:$desktopUilibVersion")
     add(
         desktop.implementationConfigurationName,
-        "asia.quanhuzeyu.uilib:minecraft-host:${findProperty("uilibHostVersion") ?: desktopUilibVersion}:development-java8"
+        "asia.quanhuzeyu.uilib:minecraft-host:${findProperty("uilibHostVersion") ?: commonUilibVersion.get()}:development-java8"
     ) {
         isTransitive = false
     }
