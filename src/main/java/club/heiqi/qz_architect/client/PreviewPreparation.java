@@ -54,51 +54,68 @@ final class PreviewPreparation {
     /** 取消置位后，后台票据仍占槽位，收到回执再归还，保持在途上限。 */
     void discardObsolete() {
         for (Ticket ticket : tickets) if (!ticket.current()) ticket.cancelled = true;
-        ready.removeIf(ticket -> {
-            if (!ticket.cancelled) return false;
-            retire(ticket);
-            return true;
-        });
+        if (!batch.isEmpty()) batch.removeIf(this::retireCancelled);
+        if (!ready.isEmpty()) ready.removeIf(this::retireCancelled);
+    }
+
+    private boolean retireCancelled(Ticket ticket) {
+        if (!ticket.cancelled) return false;
+        retire(ticket);
+        return true;
     }
 
     void dispatch() {
         if (batch.isEmpty()) return;
-        List<Ticket> submitted = new ArrayList<>(batch);
-        batch.clear();
+        ArrayDeque<Ticket> submitted = new ArrayDeque<>(batch);
         try {
-            worker.execute(() -> {
-                int cursor = 0;
-                try {
-                    for (; cursor < submitted.size(); cursor++) decode(submitted.get(cursor));
-                } finally {
-                    // 非预期异常仍要终结本批剩余槽位；异常继续交给执行器暴露。
-                    for (; cursor < submitted.size(); cursor++) {
-                        Ticket abandoned = submitted.get(cursor);
-                        post.accept(() -> retire(abandoned));
-                    }
-                }
-            });
+            worker.execute(() -> decodeBatch(submitted));
+            batch.clear();
         } catch (RejectedExecutionException busy) {
-            // 队列饱和时保留票据占位，下次激活重新提交。
-            batch.addAll(submitted);
+            // 尚未交接，票据继续由客户端持有，下次激活重试。
         }
     }
 
-    private void decode(Ticket ticket) {
+    /** 读片让出后排到同一后台队尾，给放置和新批次机会，不等待下一次客户端推进。 */
+    private void decodeBatch(ArrayDeque<Ticket> pending) {
+        long deadline = System.nanoTime() + 5_000_000L;
+        try {
+            do {
+                Ticket ticket = pending.getFirst();
+                boolean done = decode(ticket, deadline);
+                pending.removeFirst();
+                if (!done) pending.addLast(ticket);
+            } while (!pending.isEmpty() && System.nanoTime() < deadline);
+        } catch (RuntimeException | Error failure) {
+            for (Ticket abandoned : pending) post.accept(() -> retire(abandoned));
+            throw failure;
+        }
+        if (pending.isEmpty()) return;
+        try {
+            worker.execute(() -> decodeBatch(pending));
+        } catch (RejectedExecutionException busy) {
+            // 只有无法续排时才归还未完成的票据，客户端负责淘汰失效项。
+            post.accept(() -> {
+                for (Ticket ticket : pending) {
+                    if (ticket.current()) batch.add(ticket);
+                    else retire(ticket);
+                }
+            });
+        }
+    }
+
+    private boolean decode(Ticket ticket, long deadline) {
         if (ticket.cancelled || !ticket.lease.valid()) {
             post.accept(() -> retire(ticket));
-            return;
+            return true;
         }
         long start = System.nanoTime();
         try {
-            if (ticket.read == null) ticket.read = planner.begin(ticket.lease, ticket.key, ticket.edge, () -> !ticket.cancelled);
-            if (!ticket.read.advance(System.nanoTime() + 5_000_000L)) {
+            if (ticket.read == null) {
+                ticket.read = planner.begin(ticket.lease, ticket.key, ticket.edge, () -> !ticket.cancelled);
+            }
+            if (!ticket.read.advance(deadline)) {
                 ticket.decodeNanos += System.nanoTime() - start;
-                post.accept(() -> {
-                    if (ticket.current()) batch.add(ticket);
-                    else retire(ticket);
-                });
-                return;
+                return false;
             }
             PreviewOrientation part = new PreviewOrientation(ticket.read.result(), ticket.transform);
             long elapsed = ticket.decodeNanos + System.nanoTime() - start;
@@ -122,6 +139,7 @@ final class PreviewPreparation {
                 if (current) failed.accept(ticket.session, "局部读取失败：" + error.getMessage());
             });
         }
+        return true;
     }
 
     /** 在同一客户端预算内连续消费就绪局部。 */

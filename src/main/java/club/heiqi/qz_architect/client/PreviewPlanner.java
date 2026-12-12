@@ -34,6 +34,7 @@ public final class PreviewPlanner {
         private final java.util.function.BooleanSupplier active;
         private final club.heiqi.qz_architect.platform.forge.content.ForgeBlockContent host = club.heiqi.qz_architect.platform.forge.content.ForgeBlockContent
             .snapshot();
+        private final CacheKey cacheKey;
         private PreviewComposites composites;
         private PreviewStructures.Read relations;
 
@@ -42,27 +43,23 @@ public final class PreviewPlanner {
             this.key = key;
             this.edge = edge;
             this.active = active;
+            // 读片可跨越注册替换，查找与发布都使用受理时的宿主版本。
+            cacheKey = new CacheKey(lease.cacheVersion(), key, edge,
+                Math.addExact(AppearanceSnapshots.revision(), host.revision()));
         }
 
         boolean advance(long deadline) throws IOException {
             if (!active.getAsBoolean() || !lease.valid()) throw new java.util.concurrent.CancellationException();
             if (relations == null) {
-                CacheKey ck = new CacheKey(
-                    lease.cacheVersion(),
-                    key,
-                    edge,
-                    Math.addExact(
-                        AppearanceSnapshots.revision(),
-                        host.semantics()
-                            .revision()));
-                PreviewPart source = cache.get(ck);
+                PreviewPart source = cache.get(cacheKey);
                 if (source == null) {
                     if (composites == null) composites = new PreviewComposites(lease, key, edge, host.semantics(), active);
                     if (!composites.advance(deadline) || System.nanoTime() >= deadline) return false;
                     source = prepare(lease, key, edge, active, host, composites);
-                    composites.close();
-                    composites = null;
+                    cache.put(cacheKey, source);
                 }
+                // 同一来源的另一票据可能在让出期间写入缓存，命中时也要关闭先前的游标。
+                releaseComposites();
                 relations = structures.begin(lease, source, active);
             }
             return relations.advance(deadline);
@@ -74,6 +71,10 @@ public final class PreviewPlanner {
 
         @Override
         public void close() {
+            releaseComposites();
+        }
+
+        private void releaseComposites() {
             if (composites != null) {
                 composites.close();
                 composites = null;
@@ -102,17 +103,10 @@ public final class PreviewPlanner {
         club.heiqi.qz_architect.platform.forge.content.ForgeBlockContent host, PreviewComposites composites)
         throws IOException {
         club.heiqi.qz_architect.core.content.ContentSemantics content = host.semantics();
-        CacheKey ck = new CacheKey(
-            lease.cacheVersion(),
-            key,
-            edge,
-            Math.addExact(AppearanceSnapshots.revision(), content.revision()));
-        PreviewPart found = cache.get(ck);
-        if (found != null && lease.valid()) return found;
         ContentRegistry<AppearanceSnapshots.Capability> snapshots = AppearanceSnapshots.snapshot();
         ContentRegistry<club.heiqi.qz_architect.client.appearance.EntityAppearance.Renderer> entityModels =
             club.heiqi.qz_architect.client.appearance.EntityAppearance.snapshot();
-        PreviewPart result = lease.read(reader -> {
+        return lease.read(reader -> {
             long x = key.x * edge, y = key.y * edge, z = key.z * edge;
             long ex = x + Math.min(edge, reader.sizeX() - x) - 1;
             long ey = y + Math.min(edge, reader.sizeY() - y) - 1;
@@ -172,8 +166,6 @@ public final class PreviewPlanner {
                 neighborhood.states,
                 java.util.Collections.emptyMap());
         });
-        cache.put(ck, result);
-        return result;
     }
 
     /** 来源记录保留身份与状态；snapshot 提取后移除原始 NBT，缓存使用独立外观字段。 */
