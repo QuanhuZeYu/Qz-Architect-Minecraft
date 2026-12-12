@@ -52,9 +52,9 @@ final class SurvivalSupplyPlan {
     private ForgeMaterialSupplies.Quote quote;
     private ItemStack[] converted;
     private MaterialContainer.Entry convertedAddition;
-    private int index, slot, selectedRows, conversions;
+    private int index, slot, conversions;
     private long rowRequested, remaining, requested, moved;
-    private boolean quantitative, complete = true, unavailable;
+    private boolean found, quantitative, complete = true, unavailable;
     private Exception conversionFailure;
     private int diagnosticLength;
 
@@ -74,11 +74,7 @@ final class SurvivalSupplyPlan {
     }
 
     boolean found() {
-        return selectedRows != 0;
-    }
-
-    boolean quantitative() {
-        return quantitative;
+        return found;
     }
 
     boolean advance(long deadline) throws IOException {
@@ -120,13 +116,13 @@ final class SurvivalSupplyPlan {
     private void classify() {
         if (index == demand.rows.size()) {
             index = 0;
-            phase = selectedRows == 0 ? Phase.READY : Phase.COPY;
+            phase = found ? Phase.COPY : Phase.READY;
             return;
         }
         int position = index++;
         if (!accepts(position)) return;
         MaterialDemand.Row candidate = demand.rows.get(position);
-        selectedRows++;
+        found = true;
         quantitative |= !supplies.physicalItems(candidate);
     }
 
@@ -289,7 +285,7 @@ final class SurvivalSupplyPlan {
         if (phase != Phase.READY) throw new IllegalStateException("补料计划尚未完成");
         if (conversionFailure != null) {
             ServerRuntime.LOG.error("资源转换副本失败 instance=" + facts.id, conversionFailure);
-            return result(facts, Materials.Code.INVALID, 0, 0, true,
+            return result(facts, Materials.Code.INVALID, null, true,
                 "UNTOUCHED：转换副本失败，源背包与账户尚未提交；不自动重做：" + conversionFailure);
         }
         if (!supplies.current()) throw new IllegalArgumentException("材料供给能力已变化，保留来源");
@@ -305,21 +301,21 @@ final class SurvivalSupplyPlan {
                 changed.run();
             } catch (RuntimeException failure) {
                 dirty.run();
-                return result(facts, Materials.Code.UNKNOWN, 0, 0, true,
+                return result(facts, Materials.Code.UNKNOWN, null, true,
                     "供给提交异常，保留当前余物与已入账量，不自动重做：" + failure);
             }
         }
         String diagnostic = quantitative ? String.join("；", amounts) : "";
-        if (quantitative && selectedRows != 1) diagnostic = "数量逐材料单位列示，不合计：" + diagnostic;
-        if (diagnostic.length() > 4096) diagnostic = diagnostic.substring(0, 4096);
-        boolean countable = !quantitative || selectedRows == 1;
+        // 选定单行只使用该材料的单位；批量只允许跨页累加物品件数。
+        Materials.TransferTotal total = quantitative && selected == null ? null
+            : new Materials.TransferTotal(moved, requested);
         return result(facts, complete && !unavailable ? Materials.Code.OK : Materials.Code.PARTIAL,
-            countable ? moved : 0, countable ? requested : 0, unavailable, diagnostic);
+            total, unavailable, diagnostic);
     }
 
-    private Materials.Result result(InstanceFacts facts, Materials.Code code, long actual, long wanted,
+    private Materials.Result result(InstanceFacts facts, Materials.Code code, Materials.TransferTotal total,
         boolean reconstructionUnavailable, String diagnostic) {
-        return new Materials.Result(facts.id, code, actual, wanted, container.revision(), demand.unresolved,
+        return new Materials.Result(facts.id, code, total, container.revision(), demand.unresolved,
             reconstructionUnavailable, diagnostic);
     }
 

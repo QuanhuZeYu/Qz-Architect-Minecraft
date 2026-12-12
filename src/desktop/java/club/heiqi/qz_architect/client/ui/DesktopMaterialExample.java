@@ -228,8 +228,7 @@ final class DesktopMaterialExample {
         return new Materials.Result(
             instance,
             moved == requested ? Materials.Code.OK : Materials.Code.PARTIAL,
-            moved,
-            requested,
+            new Materials.TransferTotal(moved, requested),
             inventory.revision(),
             0,
             false,

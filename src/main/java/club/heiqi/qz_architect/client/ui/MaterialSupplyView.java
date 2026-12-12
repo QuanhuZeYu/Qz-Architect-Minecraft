@@ -1,5 +1,7 @@
 package club.heiqi.qz_architect.client.ui;
 
+import java.util.StringJoiner;
+
 import club.heiqi.qz_architect.core.instance.Materials;
 import club.heiqi.qz_architect.core.material.MaterialDemand;
 import club.heiqi.uilib.ui.reactive.Owner;
@@ -49,13 +51,17 @@ final class MaterialSupplyView {
 
     static String feedback(PanelText text, MaterialSupplyModel model) {
         Materials.Result result = model.result.get();
-        return result == null ? ""
-            : text
-                .text(model.filling.get() ? "supply_filled" : "supply_withdrawn", result.actualMoved, result.requested)
-                + (result.code == Materials.Code.STALE ? " · " + text.text("supply_changed") : "")
-                + (result.unresolved > 0 ? " · " + text.text("supply_unresolved", result.unresolved) : "")
-                + (result.reconstructionUnavailable ? " · " + text.text("supply_reconstruction_unavailable") : "")
-                + (result.diagnostic.isEmpty() ? "" : " · " + result.diagnostic);
+        if (result == null) return "";
+        StringJoiner feedback = new StringJoiner(" · ");
+        if (result.total != null) {
+            String action = model.filling.get() ? "supply_filled" : "supply_withdrawn";
+            feedback.add(text.text(action, result.total.actualMoved, result.total.requested));
+        }
+        if (result.code == Materials.Code.STALE) feedback.add(text.text("supply_changed"));
+        if (result.unresolved > 0) feedback.add(text.text("supply_unresolved", result.unresolved));
+        if (result.reconstructionUnavailable) feedback.add(text.text("supply_reconstruction_unavailable"));
+        if (!result.diagnostic.isEmpty()) feedback.add(result.diagnostic);
+        return feedback.toString();
     }
 
     static SceneNode inventory(ScenePageContext page, PanelStyle ui, PanelText text, MaterialSupplyModel model,

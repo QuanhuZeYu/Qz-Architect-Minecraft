@@ -262,9 +262,10 @@ final class InstanceMaterialService {
         private MaterialDemandService.PreparedPage page;
         private MaterialDemandService.Subscription reading;
         private SurvivalSupplyPlan plan;
-        private long revision, moved, requested, unresolved;
+        private long revision, unresolved;
+        private Materials.TransferTotal total = new Materials.TransferTotal(0, 0);
         private String cursor, problem = "", diagnostic = "";
-        private boolean waiting, finished, found, quantitative, partial, unavailable;
+        private boolean waiting, finished, found, partial, unavailable;
 
         Replenishment(MaterialDemandService demands, JobScheduler scheduler, Supplier<InstanceFacts> current,
             Supplier<EntityPlayerMP> player, Path card, InstanceDemandSelection selection, String selected, long maximum,
@@ -303,7 +304,6 @@ final class InstanceMaterialService {
                 }
                 boolean ready = plan.advance(deadline);
                 found |= plan.found();
-                quantitative |= plan.quantitative();
                 if (!ready) return JobStep.CONTINUE;
                 if (System.nanoTime() >= deadline) return JobStep.CONTINUE;
                 // 续行期间实例、权限、现场需求和来源都可能变化；写前重新取得所属边界事实。
@@ -323,10 +323,7 @@ final class InstanceMaterialService {
                 return cursor == null ? finish(partial || unresolved != 0 ? Materials.Code.PARTIAL : Materials.Code.OK,
                     selected != null && !found ? "该材料已不在蓝图需求中，请刷新" : diagnostic) : JobStep.CONTINUE;
             } catch (IOException | RuntimeException failure) {
-                if (plan != null) {
-                    found |= plan.found();
-                    quantitative |= plan.quantitative();
-                }
+                if (plan != null) found |= plan.found();
                 ServerRuntime.LOG.error("生存补料终止 instance=" + fixed.id, failure);
                 return finish(Materials.Code.PARTIAL, failure.toString());
             }
@@ -348,17 +345,9 @@ final class InstanceMaterialService {
         }
 
         private void aggregate(Materials.Result result) {
-            // 单行保留该材料单位；批量涉及量化材料后不再跨单位求和。
-            if (selected != null) {
-                moved = result.actualMoved;
-                requested = result.requested;
-            } else if (quantitative) {
-                moved = 0;
-                requested = 0;
-            } else {
-                moved = Math.addExact(moved, result.actualMoved);
-                requested = Math.addExact(requested, result.requested);
-            }
+            // 任一页没有同单位合计，后续的纯物品页也不能重新建立整轮总量。
+            if (result.total == null) total = null;
+            else if (total != null) total = total.plus(result.total);
             partial |= result.code != Materials.Code.OK;
             unavailable |= result.reconstructionUnavailable;
             if (!result.diagnostic.isEmpty()) diagnostic = result.diagnostic;
@@ -389,10 +378,8 @@ final class InstanceMaterialService {
             }
             selection.invalidateHost();
             if (selected != null && !found && code == Materials.Code.OK) code = Materials.Code.INVALID;
-            String note = quantitative && selected == null ? "数量按材料单位入账，不合计；" : "";
-            reply.accept(Outcome.ok(new Materials.Result(fixed.id, code, quantitative && selected == null ? 0 : moved,
-                quantitative && selected == null ? 0 : requested, data.container(fixed.id).revision(), unresolved,
-                unavailable, note + message)));
+            reply.accept(Outcome.ok(new Materials.Result(fixed.id, code, total, data.container(fixed.id).revision(),
+                unresolved, unavailable, message)));
             return JobStep.DONE;
         }
     }
@@ -497,8 +484,7 @@ final class InstanceMaterialService {
         return new Materials.Result(
             facts.id,
             moved == requested ? Materials.Code.OK : Materials.Code.PARTIAL,
-            moved,
-            requested,
+            new Materials.TransferTotal(moved, requested),
             container.revision(),
             0,
             false,

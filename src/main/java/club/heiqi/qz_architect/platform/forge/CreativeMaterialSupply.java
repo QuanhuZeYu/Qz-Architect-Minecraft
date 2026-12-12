@@ -175,8 +175,7 @@ final class CreativeMaterialSupply implements JobScheduler.Job {
                 new Materials.Result(
                     fixed.id,
                     successful ? Materials.Code.OK : Materials.Code.PARTIAL,
-                    quantitative ? 0 : moved,
-                    quantitative ? 0 : requested,
+                    quantitative ? null : new Materials.TransferTotal(moved, requested),
                     data.container(fixed.id)
                         .revision(),
                     unresolved,
