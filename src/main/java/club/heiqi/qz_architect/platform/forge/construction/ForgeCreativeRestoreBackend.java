@@ -86,7 +86,8 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
     private ForgeConstructionAttachments.Unit unit;
     private String attachmentDiagnostic = "";
     private final List<Work> prepared = new ArrayList<>();
-    private long preparedBytes;
+    // 仅累加逐项资料；准备下一格时可复用尚未交给宿主的本批工作区。
+    private long preparedItemBytes;
     private final ForgeMetadataStorage metadataStorage = new ForgeMetadataStorage();
     private final int height;
     private final ConstructionSliceSpool[] spools = new ConstructionSliceSpool[6];
@@ -483,6 +484,14 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
 
     private long restoreCharge(long length, long retained, long temporary) {
         return Math.addExact(charge(length), Math.addExact(Math.addExact(retained, temporary), content.maximumRestoreWorkspaceBytes()));
+    }
+
+    // 核心通常申请半份额度，超过半份时只按 minimum 重取。空批扩容时给逐项资料留出剩余额度的一半，
+    // 否则工作区达到半份时，每次扩容都只够一格。单项能否恢复仍按原始报价判断。
+    private long restoreBatchMinimum(long required, long limit) {
+        long workspace = content.maximumRestoreWorkspaceBytes();
+        if (required <= limit / 2 || workspace >= limit) return required;
+        return Math.max(required, workspace + (limit - workspace) / 2);
     }
 
     private final class Work {
@@ -890,12 +899,14 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
                 occupied += 512;
                 continue;
             }
-            if (required > available - occupied) {
-                minimum = required;
+            // 只有实际 TE 动作才占宿主工作区，拒绝动作不算；同批 prepare/apply 串行消费。
+            workCharge = phase == 1 && !batchWork.isEmpty()
+                ? required - content.maximumRestoreWorkspaceBytes() : required;
+            if (workCharge > available - occupied) {
+                minimum = phase == 1 ? restoreBatchMinimum(required, limit) : required;
                 break;
             }
             work = phase == 1 ? readTile(spool) : decode(phase, spool.read());
-            workCharge = required;
             // 同批跨单元时由 Operation.prepare 按截止时间先刷新旧单元；不缓存未计费的下一单元动作。
             operations.add(work.operation());
             batchWork.add(work);
@@ -989,7 +1000,8 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
         while (available > 0 && (!attempted || System.nanoTime() < deadline)) {
             attempted = true;
             check();
-            if (preparedBytes >= available) return publishUnit();
+            if (!prepared.isEmpty() && available - preparedItemBytes <= content.maximumRestoreWorkspaceBytes())
+                return publishUnit();
             if (unit == null) {
                 ConstructionUnits.Unit bounds = blocksEnded ? null : units.next();
                 if (bounds == null) {
@@ -1017,16 +1029,16 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
             Work work;
             long charged;
             try {
-                if (deferredMinimum > Math.min(limit, available - preparedBytes))
+                if (deferredMinimum > Math.min(limit, available - preparedItemBytes))
                     throw new NeedsBytes(deferredMinimum, true);
-                work = cell(point, deadline, available - preparedBytes);
+                work = cell(point, deadline, available - preparedItemBytes);
                 if (work == null) {
                     deferred = point;
                     break;
                 }
                 byte[] payload = work.encode();
                 charged = restoreCharge(payload.length, work.targetRetained, work.targetTemporary);
-                if (charged > available - preparedBytes) throw new NeedsBytes(charged, true);
+                if (charged > available - preparedItemBytes) throw new NeedsBytes(charged, true);
             } catch (NeedsBytes needed) {
                 clearReading();
                 unit.restartRead();
@@ -1040,7 +1052,7 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
                     continue;
                 }
                 if (!prepared.isEmpty()) return publishUnit();
-                minimum = needed.minimum;
+                minimum = restoreBatchMinimum(needed.minimum, limit);
                 break;
             } catch (CreativeRestoreJob.CapabilityGap gap) {
                 clearReading();
@@ -1055,7 +1067,7 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
             }
             deferredMinimum = 0;
             prepared.add(work);
-            preparedBytes += charged;
+            preparedItemBytes += charged - content.maximumRestoreWorkspaceBytes();
             total = Math.incrementExact(total);
         }
         unchanged();
@@ -1069,9 +1081,10 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
         List<CreativeRestoreJob.Operation> result = new ArrayList<>(prepared.size());
         List<Work> work = new ArrayList<>(prepared);
         for (Work item : work) result.add(item.operation());
-        long bytes = preparedBytes;
+        // 每批独立持有一次峰值至确认，不能与并行预读或其他作业共用。
+        long bytes = Math.addExact(preparedItemBytes, content.maximumRestoreWorkspaceBytes());
         prepared.clear();
-        preparedBytes = 0;
+        preparedItemBytes = 0;
         currentStage = Stage.BLOCKS;
         return publish(result, work, bytes);
     }
@@ -1089,7 +1102,7 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
         clearReading();
         clearProjection();
         prepared.clear();
-        preparedBytes = 0;
+        preparedItemBytes = 0;
         clearTileCost();
         entityMinimum = 0;
         deferred = null;
