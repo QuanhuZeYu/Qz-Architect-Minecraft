@@ -32,6 +32,15 @@ final class LibraryManagement {
             () -> ToolText.trackedText(model.needsFileNameSync() ? "library_sync_filename" : "library_save"),
             PanelStyle.ActionStyle.STANDARD,
             SceneCommand.of(() -> interactive.get() && model.canRename(), model::rename));
+        SceneNode tags = ui.card(group);
+        tags.add(ui.field(model.tags,
+            () -> new SceneField.Labels(ToolText.trackedText("library_tags"), ToolText.trackedText("library_tags_hint"),
+                model.selected.get() == null ? "" : model.selected.get().marks.problem),
+            () -> model.selected.get() == null || !model.selected.get().marks.problem.isEmpty()
+                || !model.actionable() || model.loading.get() || model.deleting(),
+            submission -> model.tags.accept(submission, submission.text)));
+        ui.button(tags, () -> ToolText.trackedText("library_tags_save"), PanelStyle.ActionStyle.STANDARD,
+            SceneCommand.of(() -> interactive.get() && model.canSaveTags(), model::saveTags));
     }
 
     static SceneNode confirmation(ScenePageContext page, PanelStyle ui, LibraryBrowser model) {

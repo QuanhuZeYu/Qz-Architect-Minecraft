@@ -15,6 +15,7 @@ import club.heiqi.qz_architect.core.construction.ConstructionStatus;
 import club.heiqi.qz_architect.core.instance.InstanceFacts;
 import club.heiqi.qz_architect.core.instance.InstanceSnapshot;
 import club.heiqi.qz_architect.core.library.BlueprintFileName;
+import club.heiqi.qz_architect.core.library.BlueprintMarks;
 import club.heiqi.qz_architect.core.library.BlueprintSummary;
 import club.heiqi.qz_architect.core.tool.SingleplayerSession;
 import club.heiqi.uilib.ui.reactive.Signal;
@@ -35,7 +36,8 @@ final class LibraryBrowser implements AutoCloseable {
     final Signal<String> queryProblem, actionProblem, notice;
     final Signal<Integer> cardPage, instancePage;
     final Signal<UUID> deleteConfirm, placed;
-    final SceneEditState name;
+    final SceneEditState name, tags;
+    final Signal<Boolean> favoritesOnly;
     final long[] target;
     private final double[] look;
     private final ClientRuntime client;
@@ -51,6 +53,7 @@ final class LibraryBrowser implements AutoCloseable {
     private boolean pending = true, synchronizeName, closed;
     private long queryVersion;
     private UUID placedId;
+    private BlueprintSummary editing;
 
     LibraryBrowser(ScenePageContext page, ClientRuntime client, long[] target, double[] look) {
         this.client = client;
@@ -94,6 +97,8 @@ final class LibraryBrowser implements AutoCloseable {
         placed = page.domain()
             .signal(null);
         name = new SceneEditState(page.domain(), "");
+        tags = new SceneEditState(page.domain(), "");
+        favoritesOnly = page.domain().signal(false);
         page.own(this);
     }
 
@@ -142,6 +147,12 @@ final class LibraryBrowser implements AutoCloseable {
         request(null, 0);
     }
 
+    void favorites(boolean value) {
+        if (favoritesOnly.get() == value) return;
+        favoritesOnly.set(value);
+        firstPage();
+    }
+
     void refresh() {
         request(requestedCursor, requestedPage, true);
     }
@@ -171,6 +182,8 @@ final class LibraryBrowser implements AutoCloseable {
         deleteConfirm.set(null);
         if (!preserveSelection) {
             selected.set(null);
+            notice.set("");
+            actionProblem.set("");
             results.set(EMPTY);
         }
     }
@@ -188,7 +201,7 @@ final class LibraryBrowser implements AutoCloseable {
         pending = false;
         loading.set(true);
         try {
-            subscription = session.library(requestedSearch, requestedCursor,
+            subscription = session.library(requestedSearch, favoritesOnly.get(), requestedCursor,
                 result -> client.post(() -> accept(version, saved, result)));
         } catch (IllegalStateException error) {
             loading.set(false);
@@ -205,11 +218,16 @@ final class LibraryBrowser implements AutoCloseable {
             queryProblem.set(reply.error);
             return;
         }
+        if (requestedPage > 0 && reply.value.cards.isEmpty() && reply.value.unreadable.isEmpty()) {
+            // 取消收藏或改动标签可能让当前页只剩空位。
+            firstPage();
+            return;
+        }
         BlueprintSummary previous = selected.get();
         BlueprintSummary replacement = null;
         if (previous != null) {
             for (BlueprintSummary card : reply.value.cards) {
-                if (card.identity.id.equals(previous.identity.id)) {
+                if (card.identity.equals(previous.identity)) {
                     replacement = card;
                     break;
                 }
@@ -217,20 +235,27 @@ final class LibraryBrowser implements AutoCloseable {
         }
         results.set(reply.value);
         cardPage.set(requestedPage);
-        selected.set(replacement);
-        // 普通刷新保留名称草稿，只有保存后的回读接纳服务端规范化名称。
-        if (saved && replacement != null) name.reset(replacement.name);
+        showCard(replacement, saved);
     }
 
     void select(BlueprintSummary card) {
         if (!actionable() || loading.get()) return;
-        BlueprintSummary previous = selected.get();
-        selected.set(card);
+        showCard(card, false);
         deleteConfirm.set(null);
         actionProblem.set("");
         notice.set("");
-        if (card == null || previous == null || !previous.identity.equals(card.identity))
-            name.reset(card == null ? "" : card.name);
+    }
+
+    /** 筛选变化可暂时隐藏选中卡片。只保留最后一张卡的草稿，不把它带到其他身份上。 */
+    private void showCard(BlueprintSummary card, boolean saved) {
+        selected.set(card);
+        if (card == null) return;
+        boolean changed = editing == null || !editing.identity.equals(card.identity);
+        if (changed || saved || !editing.name.equals(card.name) && name.text().get().equals(editing.name))
+            name.reset(card.name);
+        if (changed || !editing.marks.tags.equals(card.marks.tags) && tags.text().get().equals(editing.marks.text()))
+            tags.reset(card.marks.text());
+        editing = card;
     }
 
     String fileName() {
@@ -242,6 +267,67 @@ final class LibraryBrowser implements AutoCloseable {
         BlueprintSummary card = selected.get();
         return card != null && name.text().get().equals(card.name)
             && !BlueprintFileName.matches(fileName(), card.name, card.identity.id);
+    }
+
+    boolean canMark() {
+        BlueprintSummary card = selected.get();
+        return actionable() && !loading.get() && card != null && card.marks.problem.isEmpty()
+            && !tags.snapshot().get().composing;
+    }
+
+    boolean canSaveTags() {
+        return canMark() && !tags.text().get().equals(selected.get().marks.text());
+    }
+
+    void toggleFavorite() {
+        if (!canMark()) return;
+        BlueprintMarks saved = selected.get().marks;
+        // 单独切换收藏不提交编辑中的标签，也不能覆盖草稿。
+        writeMarks(BlueprintMarks.of(!saved.favorite, saved.text()), false);
+    }
+
+    void saveTags() {
+        if (!canSaveTags()) return;
+        BlueprintMarks saved = selected.get().marks;
+        BlueprintMarks next;
+        try {
+            next = BlueprintMarks.of(saved.favorite, tags.text().get());
+        } catch (IllegalArgumentException invalid) {
+            notice.set("");
+            actionProblem.set(invalid.getMessage());
+            return;
+        }
+        if (saved.equals(next)) {
+            tags.reset(saved.text());
+            actionProblem.set("");
+            return;
+        }
+        writeMarks(next, true);
+    }
+
+    private void writeMarks(BlueprintMarks next, boolean saveTags) {
+        BlueprintSummary card = selected.get();
+        operating.set(true);
+        notice.set("");
+        actionProblem.set("");
+        try {
+            session.markBlueprint(card.identity, card.marks, next, result -> client.post(() -> {
+                if (!current()) return;
+                operating.set(false);
+                if (!result.success()) {
+                    actionProblem.set(result.error);
+                    return;
+                }
+                if (saveTags) {
+                    tags.reset(next.text());
+                    notice.set("library_tags_saved");
+                }
+                refresh();
+            }));
+        } catch (IllegalStateException error) {
+            operating.set(false);
+            actionProblem.set(error.getMessage());
+        }
     }
 
     boolean canRename() {
@@ -313,7 +399,9 @@ final class LibraryBrowser implements AutoCloseable {
                 if (result.success()) {
                     deleteConfirm.set(null);
                     selected.set(null);
+                    editing = null;
                     name.reset("");
+                    tags.reset("");
                     notice.set("library_deleted");
                     refresh();
                 } else {

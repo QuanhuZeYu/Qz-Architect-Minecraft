@@ -7,6 +7,7 @@ import java.util.Map;
 
 import club.heiqi.qz_architect.core.library.BlueprintIdentity;
 import club.heiqi.qz_architect.core.library.BlueprintIndex;
+import club.heiqi.qz_architect.core.library.BlueprintMarks;
 import club.heiqi.qz_architect.storage.png.PngCardReader;
 import club.heiqi.qz_architect.storage.png.PngCardRewriter;
 
@@ -53,8 +54,16 @@ final class BlueprintManagement {
         }
     }
 
-    void delete(BlueprintIdentity identity) throws IOException {
-        Path file = index.file(identity.id);
+    void updateMarks(BlueprintIdentity content, BlueprintMarks expected, BlueprintMarks marks) throws IOException {
+        index.updateMarks(content, expected, marks, commit -> {
+            synchronized (OWNERS) {
+                requireOwner();
+                commit.run();
+            }
+        });
+    }
+
+    void delete(BlueprintIdentity identity, Path file) throws IOException {
         synchronized (OWNERS) {
             requireOwner();
         }
@@ -65,7 +74,8 @@ final class BlueprintManagement {
         }
         synchronized (OWNERS) {
             requireOwner();
-            index.delete(identity, file);
+            String warning = index.delete(identity, file);
+            if (!warning.isEmpty()) ServerRuntime.LOG.warn(warning);
         }
     }
 

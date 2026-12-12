@@ -35,6 +35,7 @@ import club.heiqi.qz_architect.core.job.JobScheduler;
 import club.heiqi.qz_architect.core.library.BlueprintIdentity;
 import club.heiqi.qz_architect.core.library.BlueprintIndex;
 import club.heiqi.qz_architect.core.library.BlueprintLibrary;
+import club.heiqi.qz_architect.core.library.BlueprintMarks;
 import club.heiqi.qz_architect.core.material.MaterialDemand;
 import club.heiqi.qz_architect.core.material.MaterialDemandResolver;
 import club.heiqi.qz_architect.core.space.SpatialTransform;
@@ -462,9 +463,28 @@ public final class ServerRuntime implements SingleplayerSession.Backend {
     }
 
     @Override
-    public SingleplayerSession.Query library(String query, UUID cursor, Consumer<Outcome<LibraryPage>> reply) {
+    public SingleplayerSession.Query library(String query, boolean favoritesOnly, UUID cursor,
+        Consumer<Outcome<LibraryPage>> reply) {
         requireReady();
-        return catalog.query(query, cursor, reply);
+        return catalog.query(query, favoritesOnly, cursor, reply);
+    }
+
+    @Override
+    public void markBlueprint(BlueprintIdentity content, BlueprintMarks expected, BlueprintMarks marks,
+        Consumer<Outcome<BlueprintIdentity>> reply) {
+        requireReady();
+        if (content == null || expected == null || marks == null) throw new IllegalArgumentException("蓝图标记缺失");
+        // 与改名、封面和删除共用变更顺序；本地分类不写卡片，不失效实例或材料需求。
+        mutate(() -> libraryRead(new LibraryOperation<BlueprintIdentity>() {
+            @Override
+            BlueprintIdentity advance(long deadline) throws IOException {
+                management.updateMarks(content, expected, marks);
+                return content;
+            }
+
+            @Override
+            public void close() {}
+        }, reply, true));
     }
 
     /** 内容贡献者经同一材料职责注册；每次替换使在途解算和缓存版本失效。 */
@@ -643,24 +663,23 @@ public final class ServerRuntime implements SingleplayerSession.Backend {
                 }
                 return;
             }
-            execute(libraryWorker, () -> {
-                Outcome<UUID> result;
-                try {
-                    management.delete(content);
+            // 固定选中的文件，在删除前分片核对目录中是否还有同身份副本。
+            Path file = cards.file(content.id);
+            libraryRead(new LibraryOperation<UUID>() {
+                private final BlueprintIndex.Scan scan = cards.scan();
+
+                @Override
+                UUID advance(long deadline) throws IOException {
+                    if (!scan.advance(deadline, () -> !closed)) return null;
+                    management.delete(content, file);
                     materialDemands.invalidate(content.id);
-                    result = Outcome.ok(content.id);
-                } catch (IOException | RuntimeException error) {
-                    LOG.error("删除蓝图失败 card=" + content.id, error);
-                    result = Outcome.failed("删除蓝图失败：" + error.getMessage());
+                    return content.id;
                 }
-                Outcome<UUID> fixed = result;
-                post(() -> {
-                    try {
-                        reply.accept(fixed);
-                    } finally {
-                        nextMutation();
-                    }
-                });
+
+                @Override
+                public void close() throws IOException {
+                    scan.close();
+                }
             }, reply, true);
         });
     }

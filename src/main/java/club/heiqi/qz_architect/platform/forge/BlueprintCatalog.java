@@ -35,9 +35,9 @@ final class BlueprintCatalog {
         this.active = active;
     }
 
-    Query query(String text, UUID cursor, Consumer<Outcome<LibraryPage>> reply) {
+    Query query(String text, boolean favoritesOnly, UUID cursor, Consumer<Outcome<LibraryPage>> reply) {
         String search = text == null ? "" : text.trim().toLowerCase(Locale.ROOT);
-        ReadSession read = new ReadSession(search, cursor);
+        ReadSession read = new ReadSession(search, favoritesOnly, cursor);
         try {
             worker.executeSlices(read::advance, () -> read.finish(reply));
             return read;
@@ -50,6 +50,7 @@ final class BlueprintCatalog {
     private final class ReadSession implements Query {
 
         private final String search;
+        private final boolean favoritesOnly;
         private final UUID cursor;
         private final BlueprintIndex.Scan scan = cards.scan();
         private final List<BlueprintSummary> available = new ArrayList<>(PAGE_SIZE);
@@ -60,8 +61,9 @@ final class BlueprintCatalog {
         private volatile boolean cancelled;
         private long visited;
 
-        ReadSession(String search, UUID cursor) {
+        ReadSession(String search, boolean favoritesOnly, UUID cursor) {
             this.search = search;
+            this.favoritesOnly = favoritesOnly;
             this.cursor = cursor;
         }
 
@@ -111,7 +113,13 @@ final class BlueprintCatalog {
         }
 
         private boolean matches(BlueprintIndex.Entry entry) {
-            return search.isEmpty() || entry.name.toLowerCase(Locale.ROOT).contains(search)
+            // 在截取当前页前过滤。标签跟随卡内身份，不依赖路径，也不为未命中条目打开正文。
+            if (favoritesOnly && !entry.marks.favorite) return false;
+            if (search.isEmpty()) return true;
+            for (String tag : entry.marks.tags) {
+                if (tag.toLowerCase(Locale.ROOT).contains(search)) return true;
+            }
+            return entry.name.toLowerCase(Locale.ROOT).contains(search)
                 || entry.file.getFileName().toString().toLowerCase(Locale.ROOT).contains(search)
                 || entry.id.toString().contains(search);
         }
@@ -125,7 +133,7 @@ final class BlueprintCatalog {
                 if (!entry.identity.equals(card.identity())) throw new IOException("蓝图身份已变化");
                 try (ContentReader body = new BodyReader(card, 0, this::usable)) {
                     available.add(new BlueprintSummary(card.identity(), card.owner(), card.name(), card.world(),
-                        card.length(), body.sizeX(), body.sizeY(), body.sizeZ()));
+                        card.length(), body.sizeX(), body.sizeY(), body.sizeZ(), entry.marks));
                 }
             } catch (IOException error) {
                 if (!usable()) return;

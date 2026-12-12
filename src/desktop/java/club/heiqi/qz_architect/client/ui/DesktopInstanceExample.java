@@ -15,6 +15,7 @@ import club.heiqi.qz_architect.core.instance.InstanceFacts;
 import club.heiqi.qz_architect.core.instance.InstanceSnapshot;
 import club.heiqi.qz_architect.core.instance.Materials;
 import club.heiqi.qz_architect.core.library.BlueprintIdentity;
+import club.heiqi.qz_architect.core.library.BlueprintMarks;
 import club.heiqi.qz_architect.core.material.MaterialDemand;
 import club.heiqi.qz_architect.core.material.MaterialPreparation;
 import club.heiqi.qz_architect.core.space.SpatialTransform;
@@ -430,8 +431,14 @@ final class DesktopInstanceExample implements InstancePort, SingleplayerSession.
     }
 
     @Override
-    public SingleplayerSession.Query library(String query, UUID cursor,
+    public SingleplayerSession.Query library(String query, boolean favoritesOnly, UUID cursor,
         Consumer<SingleplayerSession.Outcome<SingleplayerSession.LibraryPage>> reply) {
+        throw unavailable();
+    }
+
+    @Override
+    public void markBlueprint(BlueprintIdentity content, BlueprintMarks expected, BlueprintMarks marks,
+        Consumer<SingleplayerSession.Outcome<BlueprintIdentity>> reply) {
         throw unavailable();
     }
 
