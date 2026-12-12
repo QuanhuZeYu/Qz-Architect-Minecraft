@@ -160,9 +160,19 @@ final class ForgeCreativeRestoreWorld implements CreativeRestoreJob.WorldAccess 
         if (!identity.equals(content.installationIdentity(target.semanticIdentity, target.state))
             || metadata != content.encode(target.semanticIdentity, target.state))
             throw new ForgeBlockContent.HostEncodingGap("恢复正式目标与固定宿主编码不符");
-        if (phase == 1 && (previousBlock != desired || previousMetadata != metadata))
-            throw new ForgeBlockContent.HostEncodingGap("最终TE恢复前方块或metadata已变化");
         requirePrevious(previous, x, y, z);
+        if (phase == 1) {
+            if (previousBlock != desired) throw new ForgeBlockContent.HostEncodingGap("最终TE恢复前方块已变化");
+            if (previousMetadata != metadata) {
+                ForgeBlockContent.Adapter adapter = content.adapter(target.semanticIdentity);
+                if (!target.tileEntity || previous == null || adapter == null || !desired.hasTileEntity(previousMetadata)
+                    || !adapter.acceptsRestoreMetadata(target, previousMetadata, previous)) {
+                    throw new ForgeBlockContent.HostEncodingGap("最终TE恢复前元数据已变化");
+                }
+                // 该阶段只更换实体，后续门禁与回读固定到本次确认的现场值。
+                metadata = previousMetadata;
+            }
+        }
         TileEntity replacement = restoredTile(tag, x, y, z, target, desired, metadata);
         if (target.tileEntity != (replacement != null)) throw new ForgeBlockContent.HostEncodingGap("恢复目标TE声明与本次新主体不符");
         if (replacement != null && (replacement == previous || replacement.getWorldObj() != null))
@@ -245,6 +255,8 @@ final class ForgeCreativeRestoreWorld implements CreativeRestoreJob.WorldAccess 
                 throw new CreativeRestoreJob.CapabilityGap("缺省库存与目标TE类别或槽数不兼容" + context);
             for (int slot = 0; slot < slots; slot++) {
                 ItemStack stack = source.getStackInSlot(slot);
+                // 有的原生设槽会通知邻居，未挂载的空槽无需再写空值。
+                if (stack == null && target.getStackInSlot(slot) == null) continue;
                 target.setInventorySlotContents(slot, stack == null ? null : stack.copy());
             }
             // 宿主 setter 可能截断堆叠；只修改未安装的新 TE，完整回读通过后才允许移除现场。

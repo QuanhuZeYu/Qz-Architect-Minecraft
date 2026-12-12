@@ -128,6 +128,10 @@ public final class ForgeBlockContent {
         default void checkRemoval(RestoreContext context) throws IOException {}
         /** 缺省仍由注册类和原生方块工厂双重核验。专用工厂自行核验原生类型及内容，不读写世界。 */
         default RestoreFactory restoreFactory() { return null; }
+        /** 仅最终实体挂载前调用。接纳实时元数据变更须核实旧实体仍代表同一目标。 */
+        default boolean acceptsRestoreMetadata(RestoreTarget target, int actual, TileEntity previous) throws IOException {
+            return false;
+        }
         /** 只读准入本次新主体；token仅在同次prepare到apply间存活，不得持有需异步释放的资源。 */
         default Object beforeRestore(RestoreContext context) throws IOException { return null; }
         /** 新主体已挂载后的原生刷新；异常表示写后结果未知，不能补调用或转成前置缺口。 */
