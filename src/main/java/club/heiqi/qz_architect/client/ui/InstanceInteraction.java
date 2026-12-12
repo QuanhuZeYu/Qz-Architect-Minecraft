@@ -1,6 +1,5 @@
 package club.heiqi.qz_architect.client.ui;
 
-import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
@@ -9,6 +8,7 @@ import java.util.function.Consumer;
 import club.heiqi.qz_architect.core.construction.ConstructionConfig;
 import club.heiqi.qz_architect.core.construction.ConstructionStatus;
 import club.heiqi.qz_architect.core.instance.InstanceFacts;
+import club.heiqi.qz_architect.core.instance.InstanceSnapshot;
 import club.heiqi.qz_architect.core.space.SpatialTransform;
 import club.heiqi.qz_architect.core.space.SpatialTransform.Axis;
 import club.heiqi.qz_architect.core.space.SpatialTransform.Frame;
@@ -32,7 +32,7 @@ final class InstanceInteraction implements AutoCloseable {
     private final PanelText text;
     private final SingleplayerSession session;
     private final int dimension;
-    private List<InstanceFacts> instanceSnapshot;
+    private InstanceSnapshot instanceSnapshot;
     private Map<UUID, ConstructionStatus> constructionSnapshot;
     private ConstructionStatus sourceStatus;
     private final Signal<Long> constructionSourceVersion;
@@ -83,13 +83,12 @@ final class InstanceInteraction implements AutoCloseable {
         ready.set(session.ready());
         creative.set(nextCreative);
         availability.set(session.problem());
-        List<InstanceFacts> instances = session.instances();
+        InstanceSnapshot instances = session.instances();
         if (instanceSnapshot != instances) {
             instanceSnapshot = instances;
-            InstanceFacts next = null;
-            for (InstanceFacts item : instances) if (item.id.equals(id) && item.dimension == dimension) {
-                next = item;
-                break;
+            InstanceFacts next = instances.find(id);
+            if (next != null && next.dimension != dimension) {
+                next = null;
             }
             InstanceFacts previous = facts.get();
             if (previous == null ? next != null : next == null || previous.revision != next.revision) {

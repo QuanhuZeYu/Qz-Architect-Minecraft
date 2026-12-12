@@ -4,8 +4,8 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 
+import club.heiqi.qz_architect.core.construction.ConstructionConfig.Tracking;
 import club.heiqi.qz_architect.core.instance.InstanceFacts;
-import club.heiqi.qz_architect.core.instance.Materials;
 import club.heiqi.qz_architect.core.library.BlueprintIdentity;
 import club.heiqi.qz_architect.core.material.MaterialPreparation;
 import club.heiqi.qz_architect.core.tool.SingleplayerSession;
@@ -36,8 +36,7 @@ final class MaterialPreparationModel implements AutoCloseable {
     private int requestedIndex;
     private long version, targetRevision = -1;
     private club.heiqi.qz_architect.core.space.SpatialTransform targetTransform;
-    private club.heiqi.qz_architect.core.construction.ConstructionConfig.Tracking tracking;
-    private Materials.Page stockSnapshot;
+    private Tracking tracking;
     private boolean pending = true, inFlight, closed, contentAvailable, active, scheduled;
     private SingleplayerSession.Query subscription = SingleplayerSession.Query.NONE;
     private ViewProbe probe;
@@ -80,10 +79,13 @@ final class MaterialPreparationModel implements AutoCloseable {
 
     boolean canRead() {
         MaterialPreparation.Page page = snapshot.get();
-        return available() && !loading.get() && problem.get().isEmpty() && (page == null || !page.refreshing);
+        return active && available() && !loading.get() && problem.get().isEmpty()
+            && (page == null || !page.refreshing);
     }
 
-    boolean canRefresh() { return available() && !loading.get(); }
+    boolean canRefresh() {
+        return active && available() && !loading.get();
+    }
 
     boolean canTransfer() {
         MaterialPreparation.Page page = snapshot.get();
@@ -103,18 +105,14 @@ final class MaterialPreparationModel implements AutoCloseable {
     void poll(boolean active) {
         if (closed) return;
         if (!active && this.active) {
-            version++;
-            subscription.close();
-            subscription = SingleplayerSession.Query.NONE;
+            cancelReading();
             port.presentMaterials(null);
-            inFlight = false;
             pending = true;
         }
         this.active = active;
         InstanceFacts facts = instance.facts.get();
         BlueprintIdentity current = facts == null ? null : facts.content;
         boolean ready = facts != null && facts.contentAvailable();
-        Materials.Page stock = supply.snapshot.get();
         if (!Objects.equals(content, current) || contentAvailable != ready
             || facts != null && (targetRevision != facts.revision || targetTransform != facts.transform
                 || tracking != facts.construction.tracking)) {
@@ -123,11 +121,7 @@ final class MaterialPreparationModel implements AutoCloseable {
             tracking = facts == null ? null : facts.construction.tracking;
             content = current;
             contentAvailable = ready;
-            stockSnapshot = stock;
             request(null, 0, true);
-        } else if (stock != stockSnapshot) {
-            stockSnapshot = stock;
-            // 模式剩余订阅自身持续合并库存/背包；回读不重开整图校验。
         }
         if (active && available() && pending && !inFlight && !instance.operating.get()) dispatch();
     }
@@ -205,10 +199,7 @@ final class MaterialPreparationModel implements AutoCloseable {
         if (closed) return;
         requestedCursor = value;
         requestedIndex = page;
-        version++;
-        subscription.close();
-        subscription = SingleplayerSession.Query.NONE;
-        inFlight = false;
+        cancelReading();
         pending = true;
         loading.set(true);
         problem.set("");
@@ -241,101 +232,151 @@ final class MaterialPreparationModel implements AutoCloseable {
         });
     }
 
+    private void cancelReading() {
+        version++;
+        SingleplayerSession.Query previous = subscription;
+        subscription = SingleplayerSession.Query.NONE;
+        previous.close();
+        inFlight = false;
+        loading.set(false);
+    }
+
     private void dispatch() {
-        long requested = version;
-        club.heiqi.qz_architect.core.construction.ConstructionConfig.Tracking requestedTracking = tracking;
-        int pageIndex = requestedIndex;
-        String pageCursor = requestedCursor;
-        long[] lastRevision = { -1 };
-        boolean[] partial = { false };
+        PageReceipt receipt = new PageReceipt();
         pending = false;
         inFlight = true;
         loading.set(true);
         ViewProbe tracing = probe();
-        if (tracing != null) { tracing.dispatches++; tracing.sample("dispatch", snapshot.get()); }
+        if (tracing != null) {
+            tracing.dispatches++;
+            tracing.sample("dispatch", snapshot.get());
+        }
         try {
-            boolean totalReference = reference.get();
-            java.util.function.Consumer<SingleplayerSession.Outcome<MaterialPresentation.Page>> reply = outcome -> port.post(() -> {
-                    if (closed || !instance.current()) return;
-                    instance.poll();
-                    poll(active);
-                    // 替换时已关闭旧订阅；迟到回执不归还新查询正在持有的在途资格。
-                    if (requested != version) return;
-                    if (!outcome.success()) {
-                        inFlight = false;
-                        loading.set(false);
-                        problem.set(outcome.error);
-                        traceFailure(outcome.error);
-                        return;
-                    }
-                    MaterialPresentation.Page described = outcome.value;
-                    MaterialPreparation.Page page = described.page;
-                    if (!totalReference && page.tracking != requestedTracking) {
-                        request(null, 0, true);
-                        return;
-                    }
-                    // DYNAMIC 的 complete 只结束一轮计算，订阅保持到页面/目标/模式失效。
-                    if (page.revision <= lastRevision[0]) return;
-                    lastRevision[0] = page.revision;
-                    ViewProbe observed = probe();
-                    if (observed != null) observed.received++;
-                    partial[0] |= !page.complete;
-                    inFlight = !page.complete;
-                    loading.set(!page.complete);
-                    // 同一意图的手动刷新/补料回读同样保留完整显示，局部候选只关闭操作资格。
-                    if (!page.complete && snapshot.get() != null && snapshot.get().complete) {
-                        if (observed != null) {
-                            observed.retainedPartial++;
-                            if (selected.get() != null) observed.selectedKept++;
-                            observed.sample("retained", page);
-                        }
-                        return;
-                    }
-                    boolean firstPage = partial[0] || page.resetPage;
-                    cursor = firstPage ? null : pageCursor;
-                    // 数量与对应固定供应描述在同一状态域机会中接纳，迟到回执不会污染新页。
-                    port.presentMaterials(totalReference ? null : described);
-                    rows.set(page.rows);
-                    snapshot.set(page);
-                    next.set(page.complete ? page.nextCursor : null);
-                    unresolved.set(page.unresolved);
-                    index.set(firstPage ? 0 : pageIndex);
-                    known.set(page.complete);
-                    if (page.complete) {
-                        requestedCursor = cursor;
-                        requestedIndex = index.get();
-                    }
-                    MaterialPreparation.Item selection = selected.get();
-                    if (selection != null) {
-                        MaterialPreparation.Item replacement = null;
-                        for (MaterialPreparation.Item item : page.rows) if (item.key.equals(selection.key)) {
-                            replacement = item;
-                            break;
-                        }
-                        // 选择是用户意图；仅当前完整结果可确认材料已退出查询。
-                        if (replacement != null || page.complete && !page.refreshing && page.unverified == 0)
-                            selected.set(replacement);
-                    }
-                    if (observed != null) {
-                        observed.applied++;
-                        if (selection != null) {
-                            if (selected.get() == null) { observed.selectedChanges++; observed.selectedCleared++; }
-                            else observed.selectedKept++;
-                        }
-                        observed.sample("apply", page);
-                    }
-                    if (page.complete && !page.refreshing && page.unverified == 0
-                        && page.rows.isEmpty() && index.get() > 0) request(null, 0, true);
-                });
-            subscription = totalReference ? MaterialReferenceQuery.open(session, instance.id, query, pageCursor, requestedTracking,
-                result -> reply.accept(result.success() ? SingleplayerSession.Outcome.ok(MaterialPresentation.plain(result.value))
-                    : SingleplayerSession.Outcome.failed(result.error)))
-                : port.materialPreparationPresentation(instance.id, query, filter.get(), pageCursor, reply);
+            java.util.function.Consumer<SingleplayerSession.Outcome<MaterialPresentation.Page>> reply =
+                outcome -> port.post(() -> receipt.accept(outcome));
+            SingleplayerSession.Query opened = receipt.totalReference
+                ? MaterialReferenceQuery.open(session, instance.id, query, receipt.pageCursor, receipt.requestedTracking,
+                    result -> reply.accept(result.success()
+                        ? SingleplayerSession.Outcome.ok(MaterialPresentation.plain(result.value))
+                        : SingleplayerSession.Outcome.failed(result.error)))
+                : port.materialPreparationPresentation(instance.id, query, filter.get(), receipt.pageCursor, reply);
+            // 宿主允许同步回执；打开期间失效的查询不能覆盖当前订阅。
+            if (receipt.current()) {
+                subscription = opened;
+            } else {
+                opened.close();
+            }
         } catch (IllegalArgumentException | IllegalStateException failure) {
-            inFlight = false;
-            loading.set(false);
-            problem.set(failure.getMessage());
-            traceFailure(failure.getMessage());
+            if (receipt.current()) failReading(failure.getMessage());
+        }
+    }
+
+    private void failReading(String reason) {
+        cancelReading();
+        port.presentMaterials(null);
+        problem.set(reason);
+        traceFailure(reason);
+    }
+
+    /** 每轮查询单独持有回执资格；展示可保留旧完整页，操作资格仍由新回执决定。 */
+    private final class PageReceipt {
+        final long requested = version;
+        final Tracking requestedTracking = tracking;
+        final int pageIndex = requestedIndex;
+        final String pageCursor = requestedCursor;
+        final boolean totalReference = reference.get();
+        long lastRevision = -1;
+        boolean partial;
+
+        boolean current() {
+            return !closed && active && instance.current() && requested == version;
+        }
+
+        void accept(SingleplayerSession.Outcome<MaterialPresentation.Page> outcome) {
+            if (!current()) return;
+            instance.poll();
+            poll(active);
+            if (!current()) return;
+            if (!outcome.success()) {
+                failReading(outcome.error);
+                return;
+            }
+            MaterialPreparation.Page page = outcome.value.page;
+            if (!totalReference && page.tracking != requestedTracking) {
+                request(null, 0, true);
+                return;
+            }
+            // DYNAMIC 的 complete 仅结束本轮计算，订阅持续到页面、目标或模式失效。
+            if (page.revision <= lastRevision) return;
+            lastRevision = page.revision;
+            partial |= !page.complete;
+            inFlight = !page.complete;
+            loading.set(!page.complete);
+            ViewProbe observed = probe();
+            if (observed != null) observed.received++;
+            if (retainDisplay(page, observed)) return;
+            applyDisplay(outcome.value, totalReference, partial || page.resetPage, pageCursor, pageIndex);
+            reconcileSelection(page, observed);
+            if (page.complete && !page.refreshing && page.unverified == 0
+                && page.rows.isEmpty() && index.get() > 0) request(null, 0, true);
+        }
+    }
+
+    private boolean retainDisplay(MaterialPreparation.Page page, ViewProbe observed) {
+        MaterialPreparation.Page displayed = snapshot.get();
+        if (page.complete || displayed == null || !displayed.complete) return false;
+        if (observed != null) {
+            observed.retainedPartial++;
+            if (selected.get() != null) observed.selectedKept++;
+            observed.sample("retained", page);
+        }
+        return true;
+    }
+
+    private void applyDisplay(MaterialPresentation.Page described, boolean totalReference, boolean firstPage,
+        String pageCursor, int pageIndex) {
+        MaterialPreparation.Page page = described.page;
+        cursor = firstPage ? null : pageCursor;
+        // 数量与固定供应描述在同一状态域机会中接纳。
+        port.presentMaterials(totalReference ? null : described);
+        rows.set(page.rows);
+        snapshot.set(page);
+        next.set(page.complete ? page.nextCursor : null);
+        unresolved.set(page.unresolved);
+        index.set(firstPage ? 0 : pageIndex);
+        known.set(page.complete);
+        if (page.complete) {
+            requestedCursor = cursor;
+            requestedIndex = index.get();
+        }
+    }
+
+    private void reconcileSelection(MaterialPreparation.Page page, ViewProbe observed) {
+        MaterialPreparation.Item selection = selected.get();
+        if (selection != null) {
+            MaterialPreparation.Item replacement = null;
+            for (MaterialPreparation.Item item : page.rows) {
+                if (item.key.equals(selection.key)) {
+                    replacement = item;
+                    break;
+                }
+            }
+            // 选择是用户意图；仅当前完整结果可确认材料已退出查询。
+            if (replacement != null || page.complete && !page.refreshing && page.unverified == 0) {
+                selected.set(replacement);
+            }
+        }
+        if (observed != null) {
+            observed.applied++;
+            if (selection != null) {
+                if (selected.get() == null) {
+                    observed.selectedChanges++;
+                    observed.selectedCleared++;
+                } else {
+                    observed.selectedKept++;
+                }
+            }
+            observed.sample("apply", page);
         }
     }
 
@@ -414,9 +455,7 @@ final class MaterialPreparationModel implements AutoCloseable {
     public void close() {
         if (closed) return;
         closed = true;
-        version++;
-        subscription.close();
-        subscription = SingleplayerSession.Query.NONE;
+        cancelReading();
         port.presentMaterials(null);
         if (probe != null && ArchitectDiagnostics.debugEnabled()) probe.finish();
         rows.set(Collections.emptyList());
