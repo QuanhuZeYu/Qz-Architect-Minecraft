@@ -22,6 +22,7 @@ public final class VanillaCaptureAdapter implements CaptureJob.Interpreter {
 
     private final ContentRegistry<Capability> registry = new ContentRegistry<>("capture:block");
     private final VanillaEntityCapture entities = new VanillaEntityCapture();
+    private final ForgeSourceInput input = new ForgeSourceInput().snapshot();
 
     public VanillaCaptureAdapter() {
         for (String identity : club.heiqi.qz_architect.content.vanilla.VanillaSpatialContracts.identities()
@@ -33,16 +34,24 @@ public final class VanillaCaptureAdapter implements CaptureJob.Interpreter {
         }
     }
 
+    /** 专用扩展复用受理时固定的来源解码，不在后台重新选取提供者。 */
+    public SemanticValue captureState(ForgeCaptureSource.Cell cell) throws IOException {
+        return input.captureContent(input.captureContract(cell), cell);
+    }
+
     private RecordRef block(ForgeCaptureSource.Cell cell, ContentAssembler assembler) throws IOException {
-        SemanticValue state = ForgeSourceInput.capture(cell);
-        RecordRef ref = assembler.content(ForgeSourceInput.contract(cell), state);
+        RecordRef ref = content(cell, assembler);
         remaining(cell, assembler, cell.nbt);
         return ref;
     }
 
+    private RecordRef content(ForgeCaptureSource.Cell cell, ContentAssembler assembler) throws IOException {
+        String contract = input.captureContract(cell);
+        return assembler.content(contract, input.captureContent(contract, cell));
+    }
+
     private RecordRef chest(ForgeCaptureSource.Cell cell, ContentAssembler assembler) throws IOException {
-        SemanticValue state = ForgeSourceInput.capture(cell);
-        RecordRef ref = assembler.content(ForgeSourceInput.contract(cell), state);
+        RecordRef ref = content(cell, assembler);
         SemanticValue inventory = InventoryCapture.chest(cell.nbt);
         if (inventory != null) assembler.attachment(cell.x, cell.y, cell.z, VanillaContracts.INVENTORY, inventory);
         remaining(cell, assembler, inventory == null ? cell.nbt : NbtSnapshot.remaining(cell.nbt, "Items"));
@@ -50,7 +59,7 @@ public final class VanillaCaptureAdapter implements CaptureJob.Interpreter {
     }
 
     private RecordRef bed(ForgeCaptureSource.Cell cell, ContentAssembler assembler) throws IOException {
-        SemanticValue state = ForgeSourceInput.capture(cell);
+        SemanticValue state = captureState(cell);
         String role = VanillaBlockState.text(state, "role");
         boolean head = VanillaContracts.HEAD.equals(role);
         VanillaBlockState.Facing facing = VanillaBlockState.Facing.read(VanillaBlockState.text(state, "facing"));
@@ -104,7 +113,7 @@ public final class VanillaCaptureAdapter implements CaptureJob.Interpreter {
             ForgeCaptureSource.Cell cell = batch.cell(i);
             Capability capability = registry.find(cell.identity);
             RecordRef ref = capability == null ? null : capability.interpret(cell, assembler);
-            if (ref == null) ref = assembler.content(ForgeSourceInput.contract(cell), ForgeSourceInput.capture(cell));
+            if (ref == null) ref = content(cell, assembler);
             {
                 // 语义解释服务生存与展示；创造复原使用独立保留的完整现场资料，材料语义按自身职责消费。
                 assembler.attachment(cell.x, cell.y, cell.z, "forge:creative_block_source", source(cell, cell.nbt));

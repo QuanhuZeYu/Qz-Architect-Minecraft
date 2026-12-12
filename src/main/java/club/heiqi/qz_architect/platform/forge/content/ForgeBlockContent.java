@@ -92,6 +92,10 @@ public final class ForgeBlockContent {
 
 
         default String installationIdentity(String identity) { return identity; }
+        /** 部分原生方块按方向分开注册；变换后的状态与元数据必须共同选择安装载体。 */
+        default String installationIdentity(String identity, SemanticValue state) {
+            return installationIdentity(identity);
+        }
         default String problem(SemanticValue state) { return ""; }
         default java.util.List<ConstructionData.Material> materials(Interpretation value) throws IOException { return null; }
         default ConstructionData.Capability construction(ConstructionData.Capability delegate, ForgeBlockContent content) { return delegate; }
@@ -354,8 +358,18 @@ public final class ForgeBlockContent {
     public Set<String> hostAliases() { return java.util.Collections.unmodifiableSet(new LinkedHashSet<>(HOST_NAMES)); }
     public String semanticIdentity(String hostIdentity) { String identity = hostIdentities.find(hostIdentity); return identity == null ? hostIdentity : identity; }
     public String installationIdentity(String identity) { Adapter adapter = adapters.get(identity); return adapter == null ? identity : adapter.installationIdentity(identity); }
-    public String installationIdentity(Interpretation value) { return installationIdentity(value.identity); }
-    public String installationIdentity(ContentRecord record) { return installationIdentity(identity(record)); }
+    public String installationIdentity(String identity, SemanticValue state) {
+        Adapter adapter = adapters.get(identity);
+        return adapter == null ? identity : adapter.installationIdentity(identity, state);
+    }
+
+    public String installationIdentity(Interpretation value) {
+        return installationIdentity(value.identity, value.state);
+    }
+
+    public String installationIdentity(ContentRecord record) {
+        return installationIdentity(identity(record), record.value);
+    }
 
     public int encode(Interpretation value) {
         return value == null || !value.semanticComplete ? -1 : encode(value.identity, value.state);

@@ -95,7 +95,6 @@ public final class ServerRuntime implements SingleplayerSession.Backend {
     private final JobScheduler scheduler = new JobScheduler();
     private final SnapshotBudget snapshotBudget = new SnapshotBudget(scheduler, 8L * 1024 * 1024);
     private final ForgeJobDriver driver = new ForgeJobDriver(scheduler, this::pump, this::checkpoint);
-    private final VanillaCaptureAdapter adapter = new VanillaCaptureAdapter();
     private final Map<UUID, CaptureJob> jobs = new LinkedHashMap<>();
     private final ArrayDeque<Runnable> mutations = new ArrayDeque<>();
     private boolean mutationUnknown;
@@ -146,7 +145,6 @@ public final class ServerRuntime implements SingleplayerSession.Backend {
             materialWorker,
             this::post,
             () -> !closed);
-        club.heiqi.qz_architect.platform.forge.extension.ArchitectHostExtensions.capture(adapter, adapter.entities());
         FMLCommonHandler.instance()
             .bus()
             .register(driver);
@@ -1303,6 +1301,9 @@ public final class ServerRuntime implements SingleplayerSession.Backend {
                     .terminal());
         if (jobs.size() >= MAX_CAPTURE_JOBS) throw new IllegalArgumentException("捕获作业队列已满，请完成或取消现有作业后重试");
         Path directory = temporary.resolve(request.id.toString());
+        // 每个作业受理时绑定来源与专用捕获器，后续注册只影响下一次捕获。
+        VanillaCaptureAdapter adapter = new VanillaCaptureAdapter();
+        club.heiqi.qz_architect.platform.forge.extension.ArchitectHostExtensions.capture(adapter, adapter.entities());
         CaptureJob job = new CaptureJob(request, new ForgeCaptureSource(world, request), (batch, assembler) -> {
             int delay = backgroundDelayMillis;
             if (delay != 0) try {

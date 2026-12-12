@@ -56,7 +56,8 @@ final class ForgeBlockInstallation {
             ForgeDirection facing = direction(VanillaBlockState.text(content.state, "facing"));
             return facing != ForgeDirection.UNKNOWN && solid(world, p, facing.getOpposite());
         }
-        Block block = (Block) Block.blockRegistry.getObject(identity);
+        String installation = host.installationIdentity(content);
+        Block block = installation == null ? null : (Block) Block.blockRegistry.getObject(installation);
         if (kind == club.heiqi.qz_architect.content.vanilla.VanillaSpatialContracts.Kind.TRAPDOOR && block != null) {
             ForgeDirection support = direction(VanillaBlockState.text(content.state, "facing"));
             return support != ForgeDirection.UNKNOWN && block.canPlaceBlockOnSide(

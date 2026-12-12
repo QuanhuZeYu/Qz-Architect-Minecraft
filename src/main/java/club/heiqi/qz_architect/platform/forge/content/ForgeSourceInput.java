@@ -134,19 +134,23 @@ public final class ForgeSourceInput implements ContentSemantics.InputMapper {
     }
 
     public static SemanticValue capture(ForgeCaptureSource.Cell cell) throws IOException {
-        String contract = contract(cell);
-        SemanticValue state = decode(contract, cell.metadata);
+        return LIVE_INPUT.captureContent(LIVE_INPUT.captureContract(cell), cell);
+    }
+
+    SemanticValue captureContent(String contract, ForgeCaptureSource.Cell cell) throws IOException {
+        SemanticValue state = decodeContent(contract, cell.metadata);
+        NBTTagCompound data = cell.nbt == null ? null : NbtSnapshot.decode(cell.nbt);
         state = extras(
+            this,
             contract,
             state,
-            cell.nbt == null ? null : NbtSnapshot.decode(cell.nbt),
+            data,
             true,
             cell.x,
             cell.y,
             cell.z);
-        state = observations(EXTENSIONS, contract, state, cell.observations);
-        if (cell.nbt != null) {
-            NBTTagCompound data = NbtSnapshot.decode(cell.nbt);
+        state = observations(extensions, contract, state, cell.observations);
+        if (data != null) {
             if (data.hasKey("Items", 9) && cell.inventorySlots >= 0) {
                 SemanticValue inventory = InventoryCapture.ordinary(data, "Items", "Slot", cell.inventorySlots);
                 if (inventory == null) state = gap(state, "普通库存未能完整命名化");
@@ -166,7 +170,11 @@ public final class ForgeSourceInput implements ContentSemantics.InputMapper {
     }
 
     public static String contract(ForgeCaptureSource.Cell cell) throws IOException {
-        SourceAdapter adapter = extension(cell.identity);
+        return LIVE_INPUT.captureContract(cell);
+    }
+
+    String captureContract(ForgeCaptureSource.Cell cell) throws IOException {
+        SourceAdapter adapter = extensions.find(cell.identity);
         return adapter == null ? cell.identity : adapter.contract(cell);
     }
 

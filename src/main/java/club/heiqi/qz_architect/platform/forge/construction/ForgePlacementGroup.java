@@ -131,7 +131,8 @@ final class ForgePlacementGroup {
         }
         if (!chunks.holds(p[0], p[2])) throw new IOException("动作必需区块未持有占用");
         Interpretation intent = plan.target.interpretation;
-        String installation = intent == null ? plan.identity : content.installationIdentity(intent);
+        String installation = intent == null ? content.installationIdentity(plan.identity, plan.state)
+            : content.installationIdentity(intent);
         Block block = installation == null ? null : (Block) Block.blockRegistry.getObject(installation);
         if (block == null || !installation.equals(Block.blockRegistry.getNameForObject(block)))
             return unchanged("目标方块安装能力不可用：" + plan.identity);
@@ -160,8 +161,32 @@ final class ForgePlacementGroup {
             return stopped("现场主体冲突");
         }
         if (!configuring && !before.solidSupport) return stopped("目标安装缺少支撑或放置条件");
+        if (!configuring && !air(before) && !matches(before, plan) && !existingTile(member, before)) {
+            Outcome denied = checkRemoval(member);
+            if (denied != null) return denied;
+        }
         String problem = ForgeChestInstallation.problem(world, chunks, members, member, before, survival);
         return problem.isEmpty() ? null : stopped(problem);
+    }
+
+    // 整组预检与各成员写入前都要检查被替换者；原地配置仍由原主体裁决。
+    private Outcome checkRemoval(Member member) throws IOException {
+        int[] p = member.position;
+        Placement plan = member.plan;
+        ForgeBlockContent.RestoreTarget target = new ForgeBlockContent.RestoreTarget(
+            plan.identity, plan.state, plan.tileEntity);
+        Block previous = world.getBlock(p[0], p[1], p[2]);
+        int metadata = world.getBlockMetadata(p[0], p[1], p[2]);
+        TileEntity tile = world.getTileEntity(p[0], p[1], p[2]);
+        try {
+            content.checkRemoval(new ForgeBlockContent.RestoreContext(content, target, 0, world,
+                p[0], p[1], p[2], member.block, member.metadata, previous, metadata, tile, null, actor));
+        } catch (ForgeBlockContent.HostEncodingGap gap) {
+            return stopped(gap.getMessage());
+        }
+        if (previous != world.getBlock(p[0], p[1], p[2]) || metadata != world.getBlockMetadata(p[0], p[1], p[2])
+            || tile != world.getTileEntity(p[0], p[1], p[2])) return stopped("核验替换权限期间现场已变化");
+        return null;
     }
 
     private boolean existingTile(Member member, Actual before) {

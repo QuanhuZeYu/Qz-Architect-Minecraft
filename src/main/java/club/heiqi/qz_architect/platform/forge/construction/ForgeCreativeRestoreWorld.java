@@ -157,7 +157,7 @@ final class ForgeCreativeRestoreWorld implements CreativeRestoreJob.WorldAccess 
         Block desired = block(identity), previousBlock = world.getBlock(x, y, z);
         int previousMetadata = world.getBlockMetadata(x, y, z);
         TileEntity previous = world.getTileEntity(x, y, z);
-        if (!identity.equals(content.installationIdentity(target.semanticIdentity))
+        if (!identity.equals(content.installationIdentity(target.semanticIdentity, target.state))
             || metadata != content.encode(target.semanticIdentity, target.state))
             throw new ForgeBlockContent.HostEncodingGap("恢复正式目标与固定宿主编码不符");
         if (phase == 1 && (previousBlock != desired || previousMetadata != metadata))
