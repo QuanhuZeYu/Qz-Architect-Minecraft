@@ -1,24 +1,24 @@
 package club.heiqi.qz_architect.client;
 
+import java.util.BitSet;
 import java.util.List;
 
 /** 合并范围限于外观解释确认的占位格；内容支持情况由外观提供者判定。 */
 final class PreviewPlaceholderMesh {
 
-    private final int edge, plane, volume;
+    private final int edge, plane;
     private final long ox, oy, oz;
     private final int[][] corners;
-    private final boolean[] occupied;
-    // 每个方向按法向切片，再按 v/u 排列；合并前使用与普通面相同的邻格遮挡事实。
-    private final boolean[][] masks;
+    private final BitSet occupied;
+    // 每个方向按法向切片，再按 v/u 排列。只遍历有占位的格和未合并的面。
+    private final BitSet[] masks = new BitSet[PreviewPart.CELL_FACES];
     private int maskCursor, side, cursor;
 
     PreviewPlaceholderMesh(PreviewPart.Key part, int edge, int[][] corners) {
         this.edge = edge;
         plane = edge * edge;
-        volume = plane * edge;
-        occupied = new boolean[volume];
-        masks = new boolean[PreviewPart.CELL_FACES][volume];
+        occupied = new BitSet(plane * edge);
+        for (int i = 0; i < masks.length; i++) masks[i] = new BitSet(plane * edge);
         ox = part.x * edge;
         oy = part.y * edge;
         oz = part.z * edge;
@@ -27,50 +27,63 @@ final class PreviewPlaceholderMesh {
 
     void add(PreviewPart.Key cell) {
         int x = (int) (cell.x - ox), y = (int) (cell.y - oy), z = (int) (cell.z - oz);
-        occupied[index(x, y, z)] = true;
+        if (x < 0 || x >= edge || y < 0 || y >= edge || z < 0 || z >= edge)
+            throw new IllegalArgumentException("占位格超出当前局部：" + cell);
+        occupied.set(index(x, y, z));
     }
 
-    /** 每步只处理一格的六邻面或一个至多 16×16 的矩形；游标跨预算保留。 */
-    boolean advance(List<PreviewBackend.Face> faces, PreviewFaceOcclusion occlusion, long deadline) {
-        while (maskCursor < volume) {
-            if (System.nanoTime() >= deadline) return false;
-            int at = maskCursor++;
-            if (!occupied[at]) continue;
-            int x = at % edge, z = at / edge % edge, y = at / plane;
-            if (!occlusion.opaque(new PreviewPart.Key(ox + x, oy + y - 1, oz + z)))
-                masks[0][y * plane + z * edge + x] = true;
-            if (!occlusion.opaque(new PreviewPart.Key(ox + x, oy + y + 1, oz + z)))
-                masks[1][y * plane + z * edge + x] = true;
-            if (!occlusion.opaque(new PreviewPart.Key(ox + x, oy + y, oz + z - 1)))
-                masks[2][z * plane + y * edge + x] = true;
-            if (!occlusion.opaque(new PreviewPart.Key(ox + x, oy + y, oz + z + 1)))
-                masks[3][z * plane + y * edge + x] = true;
-            if (!occlusion.opaque(new PreviewPart.Key(ox + x - 1, oy + y, oz + z)))
-                masks[4][x * plane + y * edge + z] = true;
-            if (!occlusion.opaque(new PreviewPart.Key(ox + x + 1, oy + y, oz + z)))
-                masks[5][x * plane + y * edge + z] = true;
+    /** 空位不消耗步数；每步只处理一格的六邻面或一个至多 16×16 的矩形。 */
+    boolean advance(List<PreviewBackend.Face> faces, PreviewFaceOcclusion occlusion, PreviewBackend.TimeSlice time) {
+        for (int at = occupied.nextSetBit(maskCursor); at >= 0; at = occupied.nextSetBit(maskCursor)) {
+            if (!time.take()) return false;
+            expose(at, occlusion);
+            maskCursor = at + 1;
         }
-        while (side < 6) {
-            if (System.nanoTime() >= deadline) return false;
-            if (cursor == volume) {
+        while (side < masks.length) {
+            BitSet mask = masks[side];
+            int at = mask.nextSetBit(cursor);
+            if (at < 0) {
                 side++;
                 cursor = 0;
                 continue;
             }
-            boolean[] mask = masks[side];
-            int at = cursor++;
-            if (!mask[at]) continue;
-            int u = at % edge, v = at / edge % edge, slice = at / plane;
-            int width = 1, height = 1;
-            while (u + width < edge && mask[at + width]) width++;
-            rows: while (v + height < edge) {
-                for (int du = 0; du < width; du++) if (!mask[at + height * edge + du]) break rows;
-                height++;
-            }
-            for (int dv = 0; dv < height; dv++) for (int du = 0; du < width; du++) mask[at + dv * edge + du] = false;
-            faces.add(face(side, slice, u, v, width, height));
+            if (!time.take()) return false;
+            faces.add(merge(mask, at));
+            cursor = at + 1;
         }
         return true;
+    }
+
+    private void expose(int at, PreviewFaceOcclusion occlusion) {
+        int x = at % edge, z = at / edge % edge, y = at / plane;
+        if (!occlusion.opaque(new PreviewPart.Key(ox + x, oy + y - 1, oz + z)))
+            masks[0].set(y * plane + z * edge + x);
+        if (!occlusion.opaque(new PreviewPart.Key(ox + x, oy + y + 1, oz + z)))
+            masks[1].set(y * plane + z * edge + x);
+        if (!occlusion.opaque(new PreviewPart.Key(ox + x, oy + y, oz + z - 1)))
+            masks[2].set(z * plane + y * edge + x);
+        if (!occlusion.opaque(new PreviewPart.Key(ox + x, oy + y, oz + z + 1)))
+            masks[3].set(z * plane + y * edge + x);
+        if (!occlusion.opaque(new PreviewPart.Key(ox + x - 1, oy + y, oz + z)))
+            masks[4].set(x * plane + y * edge + z);
+        if (!occlusion.opaque(new PreviewPart.Key(ox + x + 1, oy + y, oz + z)))
+            masks[5].set(x * plane + y * edge + z);
+    }
+
+    private PreviewBackend.Face merge(BitSet mask, int at) {
+        int u = at % edge, v = at / edge % edge, slice = at / plane;
+        int width = Math.min(edge - u, mask.nextClearBit(at) - at);
+        int height = 1;
+        while (v + height < edge) {
+            int start = at + height * edge;
+            if (mask.nextClearBit(start) < start + width) break;
+            height++;
+        }
+        for (int row = 0; row < height; row++) {
+            int start = at + row * edge;
+            mask.clear(start, start + width);
+        }
+        return face(side, slice, u, v, width, height);
     }
 
     private PreviewBackend.Face face(int direction, int slice, int u, int v, int width, int height) {

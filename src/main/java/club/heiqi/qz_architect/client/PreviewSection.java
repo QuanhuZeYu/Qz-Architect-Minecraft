@@ -54,9 +54,9 @@ final class PreviewSection {
         scratch = new OrderedFace[faces.size()];
     }
 
-    boolean build(long deadline) {
+    boolean build(PreviewBackend.TimeSlice time) {
         while (buildCursor < faces.size()) {
-            if (System.nanoTime() >= deadline) return false;
+            if (!time.take()) return false;
             PreviewBackend.Face face = faces.get(buildCursor);
             candidates[buildCursor] = new OrderedFace(
                 face,
@@ -164,7 +164,7 @@ final class PreviewSection {
     }
 
     /** 重排只修改候选索引；预算耗尽时保留 GPU 上的上一份有效顺序。 */
-    void advanceOrder(long deadline) {
+    void advanceOrder(PreviewBackend.TimeSlice time) {
         if (indicesDirty) return;
         if (phase == 0) {
             // 面距离依赖真实局部坐标，格内移动也能换序；在途工作冻结起点，结束后再吸收新位置。
@@ -186,7 +186,7 @@ final class PreviewSection {
                 }
             }
         }
-        while (System.nanoTime() < deadline) {
+        while (time.take()) {
             if (phase == 4) {
                 if (cursor < activeFaces) {
                     OrderedFace face = order[cursor];
@@ -292,8 +292,8 @@ final class PreviewSection {
         return x * x + y * y + z * z;
     }
 
-    void upload(long deadline) {
-        if (!indicesDirty || System.nanoTime() >= deadline) return;
+    void upload(PreviewBackend.TimeSlice time) {
+        if (!indicesDirty || !time.take()) return;
         if (vertexBuffer == 0) {
             vertexBuffer = GL15.glGenBuffers();
             indexBuffer = GL15.glGenBuffers();

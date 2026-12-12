@@ -127,24 +127,26 @@ final class PreviewPreparation {
     /** 在同一客户端预算内连续消费就绪局部。 */
     void advance(long deadline, Runnable refill) {
         discardObsolete();
-        while (System.nanoTime() < deadline) {
-            // 每轮先接收后台回执，预算耗尽或就绪队列为空时让出。
-            refill.run();
-            if (System.nanoTime() >= deadline || ready.isEmpty()) return;
-            Ticket ticket = ready.peekFirst();
+        do {
+            // 入口已接收回执并补过槽。到期后只推进已就绪的首张票，不追加新一轮扫描。
+            if (System.nanoTime() < deadline) refill.run();
+            if (ready.isEmpty()) return;
+            Ticket ticket = ready.removeFirst();
             if (!ticket.current()) {
-                ready.removeFirst();
                 retire(ticket);
                 continue;
             }
             long start = System.nanoTime();
             try {
-                if (!ticket.builder.advance(deadline)) return;
+                if (!ticket.builder.advance(deadline)) {
+                    // 在途几何仍占用原槽，下一次机会先给其他已就绪局部。
+                    ready.addLast(ticket);
+                    return;
+                }
                 PreviewBackend.Mesh mesh = ticket.builder.finish();
                 changed.run();
                 PreviewSession session = ticket.session;
                 if (!session.workset.accept(session, ticket.key, mesh)) {
-                    ready.removeFirst();
                     retire(ticket);
                     continue;
                 }
@@ -179,9 +181,8 @@ final class PreviewPreparation {
                 buildNanos += elapsed;
                 maxBuildStepNanos = Math.max(maxBuildStepNanos, elapsed);
             }
-            ready.removeFirst();
             tickets.remove(ticket);
-        }
+        } while (System.nanoTime() < deadline);
     }
 
     private void retire(Ticket ticket) {

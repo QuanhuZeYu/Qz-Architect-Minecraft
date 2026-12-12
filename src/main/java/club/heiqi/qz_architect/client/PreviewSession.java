@@ -54,6 +54,11 @@ public final class PreviewSession {
     final Set<String> reportedReasons = new java.util.LinkedHashSet<>();
     final Set<Long> completedEntities = new HashSet<>();
     java.util.UUID instance;
+    club.heiqi.qz_architect.core.instance.InstanceFacts facts;
+    // 下标仅由 PreviewCoordinator 维护，移除时交换尾项，避免多实例逐项线性查找。
+    int scheduleIndex = -1;
+    int eligibleIndex = -1;
+    int visibleIndex = -1;
     final PreviewWorkset workset = new PreviewWorkset();
 
     PreviewPart.Key nextPart() {

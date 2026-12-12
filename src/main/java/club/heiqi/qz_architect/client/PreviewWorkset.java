@@ -108,7 +108,10 @@ final class PreviewWorkset {
         }
         // 每次探索有时间与数量双边界，转身或跨区时复用旧几何直到新需求发布。
         int maximum = Math.max(32, capacity * 16);
-        while (exploring && System.nanoTime() < deadline) {
+        // 多用途分片可能小于入口开销；至少处理一个候选，避免小额用途始终没有进展。
+        boolean first = true;
+        while (exploring && (first || System.nanoTime() < deadline)) {
+            first = false;
             Candidate next = frontier.poll();
             if (next == null || next.distance > range * range
                 || explored++ >= maximum

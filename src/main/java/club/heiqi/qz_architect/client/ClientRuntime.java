@@ -39,11 +39,7 @@ public final class ClientRuntime {
 
     private club.heiqi.qz_architect.core.tool.SingleplayerSession singleplayer;
     private final ToolController toolController = new ToolController(this);
-    private final Map<java.util.UUID, Integer> worldPreviews = new LinkedHashMap<>();
-    private final List<PreviewSession> visiblePreviews = new ArrayList<>();
-    private List<club.heiqi.qz_architect.core.instance.InstanceFacts> instanceSnapshot = java.util.Collections
-        .emptyList();
-    private boolean worldDirty = true;
+    private PreviewCoordinator previews;
     private ClientInstanceWorkspace workspace;
     private PlacementAssist placementAssist;
 
@@ -52,11 +48,9 @@ public final class ClientRuntime {
     }
 
     PreviewSession instancePreview(java.util.UUID instance) {
-        Integer id = worldPreviews.get(instance);
-        return id == null ? null : sessions.get(id);
+        return previews.instance(instance);
     }
-    private int worldDimension = Integer.MIN_VALUE;
-    private long worldX = Long.MIN_VALUE, worldY, worldZ;
+
     private long nextContentPoll;
     private boolean pollingContent;
 
@@ -107,101 +101,30 @@ public final class ClientRuntime {
         }
     }
 
-    private void clearWorldPreviews() {
-        for (Integer id : new ArrayList<>(worldPreviews.values())) close(id);
-        worldPreviews.clear();
-        instanceSnapshot = java.util.Collections.emptyList();
-        worldDimension = Integer.MIN_VALUE;
-        worldDirty = true;
-    }
-
-    private void reconcileWorldPreviews(Minecraft mc) {
+    private void reconcileWorldPreviews(Minecraft mc, long deadline) {
         club.heiqi.qz_architect.core.tool.SingleplayerSession available = mc.theWorld != null && mc.thePlayer != null
             && mc.isSingleplayer() ? club.heiqi.qz_architect.QzArchitect.proxy.session() : null;
         if (available != null && !available.active()) available = null;
         if (available != singleplayer) {
-            clearWorldPreviews();
+            previews.clearWorld();
             closeAll();
             toolController.disconnected();
             singleplayer = available;
         }
-        workspace.update(singleplayer, mc.theWorld, mc.thePlayer, mc.thePlayer == null ? Integer.MIN_VALUE : mc.thePlayer.dimension);
-        if (singleplayer == null || !singleplayer.ready()) return;
-        if (worldDimension != mc.thePlayer.dimension) {
-            clearWorldPreviews();
-            worldDimension = mc.thePlayer.dimension;
-        }
-        List<club.heiqi.qz_architect.core.instance.InstanceFacts> facts = singleplayer.instances();
-        if (facts != instanceSnapshot) {
-            instanceSnapshot = facts;
-            worldDirty = true;
-        }
-        long x = (long) Math.floor(mc.thePlayer.posX), y = (long) Math.floor(mc.thePlayer.posY),
-            z = (long) Math.floor(mc.thePlayer.posZ);
-        if (x != worldX || y != worldY || z != worldZ) {
-            worldX = x;
-            worldY = y;
-            worldZ = z;
-            worldDirty = true;
-        }
-        if (!worldDirty) return;
-        worldDirty = false;
-        Map<java.util.UUID, club.heiqi.qz_architect.core.instance.InstanceFacts> visible = new LinkedHashMap<>();
-        for (club.heiqi.qz_architect.core.instance.InstanceFacts fact : facts) {
-            InstanceView view = workspace.view(fact.id);
-            if (fact.dimension == worldDimension && fact.contentAvailable() && view != null && view.enabled && view.opacity > 0
-                && (toolController.moving(fact.id) || PreviewSession.distanceSquared(
-                    fact.transform,
-                    fact.sizeX,
-                    fact.sizeY,
-                    fact.sizeZ,
-                    mc.thePlayer.posX,
-                    mc.thePlayer.posY,
-                    mc.thePlayer.posZ) <= distance * distance))
-                visible.put(fact.id, fact);
-        }
-        for (java.util.UUID id : new ArrayList<>(worldPreviews.keySet())) {
-            Integer preview = worldPreviews.get(id);
-            PreviewSession current = sessions.get(preview);
-            club.heiqi.qz_architect.core.instance.InstanceFacts fact = visible.get(id);
-            if (fact == null || current == null || !fact.content.equals(current.expectedContent)) {
-                worldPreviews.remove(id);
-                close(preview);
-            }
-        }
-        for (club.heiqi.qz_architect.core.instance.InstanceFacts fact : visible.values()) {
-            if (worldPreviews.containsKey(fact.id)) {
-                PreviewSession preview = sessions.get(worldPreviews.get(fact.id));
-                preview.construction = fact.construction;
-                preview.configureView(workspace.view(fact.id));
-                previewTransform(fact.id, toolController.moveTransform(fact.id, fact.transform));
-                continue;
-            }
-            PreviewSession preview = new PreviewSession(++nextId, fact.dimension);
-            preview.source = singleplayer.cardFile(fact.content);
-            preview.expectedContent = fact.content;
-            preview.sx = fact.sizeX;
-            preview.sy = fact.sizeY;
-            preview.sz = fact.sizeZ;
-            preview.transform = toolController.moveTransform(fact.id, fact.transform);
-            preview.configureView(workspace.view(fact.id));
-            preview.instance = fact.id;
-            preview.construction = fact.construction;
-            sessions.put(preview.id, preview);
-            worldPreviews.put(fact.id, preview.id);
-        }
+        workspace.update(singleplayer, mc.theWorld, mc.thePlayer,
+            mc.thePlayer == null ? Integer.MIN_VALUE : mc.thePlayer.dimension);
+        previews.reconcile(mc, distance, deadline);
     }
 
     /** 更新本地预览变换；平移复用网格，姿态变化由预览会话使模型失效，实例事实归服务器。 */
     void previewTransform(java.util.UUID instance, SpatialTransform transform) {
-        Integer id = worldPreviews.get(instance);
-        PreviewSession preview = id == null ? null : sessions.get(id);
+        PreviewSession preview = previews.instance(instance);
         if (preview != null) preview.transform = transform;
+        previews.changed();
     }
 
     double[] grabPoint(java.util.UUID instance, net.minecraft.util.Vec3 eye, net.minecraft.util.Vec3 look) {
-        Integer id = worldPreviews.get(instance);
-        PreviewSession preview = id == null ? null : sessions.get(id);
+        PreviewSession preview = previews.instance(instance);
         return preview == null ? null : PreviewPicking.cell(preview, eye, look);
     }
 
@@ -318,8 +241,7 @@ public final class ClientRuntime {
 
     public String previewProblem(java.util.UUID instance) {
         previewRevision.get();
-        Integer id = worldPreviews.get(instance);
-        PreviewSession preview = id == null ? null : sessions.get(id);
+        PreviewSession preview = previews.instance(instance);
         if (preview == null) return "";
         if (preview.failed) return preview.status;
         StringBuilder text = new StringBuilder();
@@ -338,19 +260,17 @@ public final class ClientRuntime {
 
     public boolean previewFailed(java.util.UUID instance) {
         previewRevision.get();
-        Integer id = worldPreviews.get(instance);
-        PreviewSession preview = id == null ? null : sessions.get(id);
+        PreviewSession preview = previews.instance(instance);
         return preview != null && preview.failed;
     }
 
-    private void previewChanged() {
+    void previewChanged() {
         previewRevision.set(previewRevision.get() + 1);
     }
 
     public void retryPreview(java.util.UUID instance) {
         if (singleplayer == null || !singleplayer.ready()) throw new IllegalStateException("单人会话已关闭");
-        Integer id = worldPreviews.get(instance);
-        PreviewSession preview = id == null ? null : sessions.get(id);
+        PreviewSession preview = previews.instance(instance);
         if (preview == null || preview.closed) return;
         preview.invalidate();
         if (preview.lease != null) {
@@ -362,8 +282,14 @@ public final class ClientRuntime {
         previewRevision.set(previewRevision.get() + 1);
     }
 
-    private void previewFailed(PreviewSession preview, String reason) {
+    void previewFailed(PreviewSession preview, String reason) {
         preview.failed = true;
+        preview.active = false;
+        preview.invalidate();
+        if (preview.lease != null) {
+            retireLease(preview.lease);
+            preview.lease = null;
+        }
         preview.status = reason;
         previewRevision.set(previewRevision.get() + 1);
         tell("预览 " + preview.id + " " + reason);
@@ -380,7 +306,17 @@ public final class ClientRuntime {
         uiActions.add(action);
     }
 
-    private int nextId, roundRobin;
+    private int nextId;
+
+    int nextPreviewId() {
+        return ++nextId;
+    }
+
+    void registerPreview(PreviewSession preview) {
+        sessions.put(preview.id, preview);
+        previews.added(preview);
+    }
+
     private boolean cacheClearPending;
     private PreviewPreparation preparation;
     private static final int ACQUIRE_LIMIT = 16;
@@ -388,8 +324,6 @@ public final class ClientRuntime {
     private int acquiringLeases, retiringLeaseCount;
     private boolean closingLeases;
     private final java.util.ArrayDeque<SharedContentAccess.Lease> retiringLeases = new java.util.ArrayDeque<>();
-    // 全客户端共享几何容量；各活跃用途公平分配，避免每个实例各自无限扩容。
-    private static final int RESIDENT_SECTIONS = 256, RESIDENT_FACES = 262144;
     private double distance = 96;
     private long budgetNanos = 2_000_000;
     public final Path imports;
@@ -400,7 +334,7 @@ public final class ClientRuntime {
             resourceRevision = uiDomain.signal(0);
             previewRevision = uiDomain.signal(0);
             diagnosticsSaving = uiDomain.signal(false);
-            workspace = new ClientInstanceWorkspace(uiDomain, () -> worldDirty = true);
+            workspace = new ClientInstanceWorkspace(uiDomain, () -> previews.changed());
         });
         Files.createDirectories(directory);
         imports = directory.resolve("qz-architect/imports");
@@ -418,6 +352,7 @@ public final class ClientRuntime {
             backend,
             this::previewFailed,
             this::previewChanged);
+        previews = new PreviewCoordinator(this, backend, preparation);
         placementAssist = new PlacementAssist(this, worker);
         appearanceRevision = backend.appearanceRevision();
         club.heiqi.qz_architect.client.ui.ToolText.install(resourcesRevision());
@@ -436,12 +371,21 @@ public final class ClientRuntime {
         PreviewSession s = new PreviewSession(++nextId, mc.thePlayer.dimension);
         s.source = file.toAbsolutePath()
             .normalize();
-        sessions.put(s.id, s);
+        registerPreview(s);
         long x = (long) Math.floor(mc.thePlayer.posX), y = (long) Math.floor(mc.thePlayer.posY),
             z = (long) Math.floor(mc.thePlayer.posZ);
         s.openingAnchor = new long[] { x, y, z };
         acquire(s, x, y, z);
         return s.id;
+    }
+
+    void acquire(PreviewSession session) {
+        if (session.transform == null) {
+            acquire(session, session.openingAnchor[0], session.openingAnchor[1], session.openingAnchor[2]);
+        } else {
+            acquire(session, session.transform.anchor(SpatialTransform.Axis.X),
+                session.transform.anchor(SpatialTransform.Axis.Y), session.transform.anchor(SpatialTransform.Axis.Z));
+        }
     }
 
     private void acquire(PreviewSession s, long x, long y, long z) {
@@ -512,10 +456,9 @@ public final class ClientRuntime {
     }
 
     public void close(int id) {
-        worldDirty = true;
         PreviewSession s = sessions.remove(id);
         if (s != null) {
-            visiblePreviews.remove(s);
+            previews.removed(s);
             s.closed = true;
             s.invalidate();
             if (s.lease != null) {
@@ -547,7 +490,7 @@ public final class ClientRuntime {
     public void configureDistance(double value) {
         if (!Double.isFinite(value) || value <= 0 || value > 512) throw new IllegalArgumentException("展示距离需在(0,512]内");
         distance = value;
-        worldDirty = true;
+        previews.changed();
     }
 
     public void configureBudget(double ms) {
@@ -558,7 +501,7 @@ public final class ClientRuntime {
     @SubscribeEvent
     public void disconnect(FMLNetworkEvent.ClientDisconnectionFromServerEvent event) {
         returned.add(() -> {
-            clearWorldPreviews();
+            previews.clearWorld();
             closeAll();
             singleplayer = null;
             workspace.update(null, null, null, Integer.MIN_VALUE);
@@ -585,121 +528,28 @@ public final class ClientRuntime {
         submitLeaseClosures();
         submitCacheClear();
         pollContentChanges();
-        Runnable next;
-        while (System.nanoTime() < deadline && (next = returned.poll()) != null) next.run();
+        long receiving = System.nanoTime();
+        receiveReturned(receiving + Math.max(0, deadline - receiving) / 4);
         refreshAppearanceCapabilities();
         Minecraft mc = Minecraft.getMinecraft();
-        reconcileWorldPreviews(mc);
+        long now = System.nanoTime();
+        reconcileWorldPreviews(mc, now + Math.max(0, deadline - now) / 4);
         toolController.tick();
         placementAssist.tick();
         prepareCaptureSelection(mc);
         if (mc.theWorld == null || mc.thePlayer == null) {
-            clearWorldPreviews();
+            previews.clearWorld();
             if (!sessions.isEmpty()) closeAll();
             return;
         }
-        for (PreviewSession s : new ArrayList<>(sessions.values())) {
-            if (s.dimension != mc.thePlayer.dimension) {
-                close(s.id);
-                continue;
-            }
-            if (s.lease != null && !s.lease.valid()) {
-                s.invalidate();
-                retireLease(s.lease);
-                s.lease = null;
-                // 名称更新会原子替换外层文件；实例身份仍须经后台重新验证，再恢复同一预览。
-                if (s.expectedContent != null) {
-                    s.failed = false;
-                    s.status = "蓝图文件变化，正在重新验证";
-                } else previewFailed(s, "蓝图文件已变化，请在蓝图浏览器重新读取预览");
-                s.active = false;
-                continue;
-            }
-            s.active = s.distanceSquared(mc.thePlayer.posX, mc.thePlayer.posY, mc.thePlayer.posZ)
-                <= distance * distance;
-            if (!s.active && s.lease != null) {
-                s.invalidate();
-                retireLease(s.lease);
-                s.lease = null;
-                s.status = "展示距离外";
-            }
-        }
-        List<PreviewSession> list = new ArrayList<>(sessions.values());
-        int active = 0;
-        for (PreviewSession s : list) if (s.active && !s.failed && s.transform != null) active++;
-        int index = 0;
-        EntityLivingBase eye = mc.renderViewEntity;
-        visiblePreviews.clear();
-        if (active > 0 && eye != null) for (PreviewSession s : list) if (s.active && !s.failed && s.transform != null) {
-            s.transformChanged();
-            int slots = RESIDENT_SECTIONS / active + (index++ < RESIDENT_SECTIONS % active ? 1 : 0);
-            int previous = s.meshes.size();
-            boolean wasLimited = s.workset.limited();
-            s.workset.update(
-                s,
-                backend,
-                eye.posX,
-                eye.posY,
-                eye.posZ,
-                eye.rotationYaw,
-                eye.rotationPitch,
-                Math.min(distance, mc.gameSettings.renderDistanceChunks * 16.0),
-                slots,
-                RESIDENT_FACES / Math.min(active, RESIDENT_SECTIONS),
-                deadline);
-            if (slots > 0) visiblePreviews.add(s);
-            else if (s.lease != null) {
-                retireLease(s.lease);
-                s.lease = null;
-                s.status = "预览容量已分配给其他用途";
-            }
-            if (previous != s.meshes.size() || wasLimited != s.workset.limited()) previewChanged();
-        }
-        preparation.discardObsolete();
-        if (System.nanoTime() >= deadline) return;
-        if (!list.isEmpty()) java.util.Collections.rotate(list, -Math.floorMod(roundRobin++, list.size()));
-        fillPreparation(list, deadline);
-        preparation.advance(deadline, () -> {
-            // 外观生成期间接收已完成的读取，在当前预算内继续流水。
-            Runnable ready;
-            while (System.nanoTime() < deadline && (ready = returned.poll()) != null) ready.run();
-            fillPreparation(list, deadline);
-        });
+        previews.advance(mc, distance, deadline, () -> receiveReturned(deadline));
     }
 
-    private void fillPreparation(List<PreviewSession> list, long deadline) {
-        // 在途租约和局部槽位各自背压，在当前预算内按空位补充。
-        for (PreviewSession s : list) {
-            if (System.nanoTime() >= deadline) break;
-            if (s.closed || !s.active
-                || s.lease != null
-                || s.failed
-                || s.opening
-                || (s.transform != null && !s.workset.enabled())
-                || (s.transform == null && s.openingAnchor == null)) continue;
-            if (s.transform == null) acquire(s, s.openingAnchor[0], s.openingAnchor[1], s.openingAnchor[2]);
-            else acquire(
-                s,
-                s.transform.anchor(SpatialTransform.Axis.X),
-                s.transform.anchor(SpatialTransform.Axis.Y),
-                s.transform.anchor(SpatialTransform.Axis.Z));
-        }
-        // 每轮每用途先取一个，再轮转填满有限前瞻；后台可与当前外观生成重叠。
-        boolean added;
-        do {
-            added = false;
-            for (PreviewSession s : list) {
-                if (!preparation.hasRoom() || System.nanoTime() >= deadline) break;
-                if (s.closed || !s.active || s.failed || s.lease == null || !s.lease.valid()) continue;
-                PreviewPart.Key key = s.nextPart();
-                if (key != null) {
-                    boolean requested = preparation.request(s, key);
-                    s.partRequested();
-                    if (requested) added = true;
-                }
-            }
-        } while (added && preparation.hasRoom() && System.nanoTime() < deadline);
-        preparation.dispatch();
+    private void receiveReturned(long deadline) {
+        // 每次机会至少接收一条已排队回执，避免租约和准备槽位被耗尽的预算长期卡住。
+        Runnable next = returned.poll();
+        if (next != null) next.run();
+        while (System.nanoTime() < deadline && (next = returned.poll()) != null) next.run();
     }
 
     private void prepareCaptureSelection(Minecraft mc) {
@@ -738,7 +588,7 @@ public final class ClientRuntime {
             eye.lastTickPosY + (eye.posY - eye.lastTickPosY) * t,
             eye.lastTickPosZ + (eye.posZ - eye.lastTickPosZ) * t);
         backend.render(
-            visiblePreviews,
+            previews.visible(),
             eye.lastTickPosX + (eye.posX - eye.lastTickPosX) * t,
             eye.lastTickPosY + (eye.posY - eye.lastTickPosY) * t,
             eye.lastTickPosZ + (eye.posZ - eye.lastTickPosZ) * t,
@@ -773,7 +623,7 @@ public final class ClientRuntime {
             + backend.inspect();
     }
 
-    private void retireLease(SharedContentAccess.Lease lease) {
+    void retireLease(SharedContentAccess.Lease lease) {
         retiringLeases.addLast(lease);
         retiringLeaseCount++;
         submitLeaseClosures();

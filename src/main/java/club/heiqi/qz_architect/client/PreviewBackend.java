@@ -47,6 +47,23 @@ public final class PreviewBackend {
         return new Builder(part, session);
     }
 
+    /** 截止时间覆盖同一条流水线。即便前置工作已耗尽时间，下游合计也只保底一个原子步骤。 */
+    static final class TimeSlice {
+
+        private final long deadline;
+        private boolean started;
+
+        TimeSlice(long deadline) {
+            this.deadline = deadline;
+        }
+
+        boolean take() {
+            if (started && System.nanoTime() >= deadline) return false;
+            started = true;
+            return true;
+        }
+    }
+
     /** 客户端每 cell、占位格或合并矩形让出；单 cell 材质解析不可抢占，预算是协作式截止。 */
     public final class Builder {
 
@@ -81,13 +98,14 @@ public final class PreviewBackend {
 
         public boolean advance(long deadlineNanos) {
             if (ready) return true;
-            if (!prepareBudget(deadlineNanos)) return false;
+            TimeSlice time = new TimeSlice(deadlineNanos);
+            if (!prepareBudget(time)) return false;
             while (cursor < part.cells.size()) {
-                if (System.nanoTime() >= deadlineNanos) return false;
+                if (!time.take()) return false;
                 cell(part.cells.get(cursor++));
             }
             while (entityCursor < part.entities.size()) {
-                if (System.nanoTime() >= deadlineNanos) return false;
+                if (!time.take()) return false;
                 PreviewPart.EntityMark source = part.entities.get(entityCursor);
                 PreviewPart.EntityMark target = orientation.target.entities.get(entityCursor++);
                 // 实体按共同 point 变换后的连续锚点世界层归属，不套用方块 cell 的负轴偏移。
@@ -100,34 +118,34 @@ public final class PreviewBackend {
             if (halo == null) halo = part.neighbors.entrySet()
                 .iterator();
             while (halo.hasNext()) {
-                if (System.nanoTime() >= deadlineNanos) return false;
+                if (!time.take()) return false;
                 Map.Entry<PreviewPart.Key, club.heiqi.qz_architect.core.content.ContentRecord> entry = halo.next();
                 PreviewPart.Key key = entry.getKey();
                 if (session.visibleCell(key.x, key.y, key.z) && !opaque.containsKey(key) && adjacent(key))
                     model(new PreviewPart.Cell(key.x, key.y, key.z, entry.getValue()), Integer.MAX_VALUE);
             }
             if (placeholders != null) {
-                if (!placeholders.advance(faces, occlusion, deadlineNanos)) return false;
+                if (!placeholders.advance(faces, occlusion, time)) return false;
                 placeholders = null;
             }
             // 地形模式不按完成事实过滤；按预算压实内部面，避免常驻不可见顶点。
             if (terrain && !pruned) {
                 while (pruneCursor < faces.size()) {
-                    if (System.nanoTime() >= deadlineNanos) return false;
+                    if (!time.take()) return false;
                     Face face = faces.get(pruneCursor++);
                     if (occlusion.neighbor(face) == null) faces.set(retainedFaces++, face);
                 }
                 while (faces.size() > retainedFaces) {
-                    if (System.nanoTime() >= deadlineNanos) return false;
+                    if (!time.take()) return false;
                     faces.remove(faces.size() - 1);
                 }
                 pruned = true;
             }
             if (section == null) {
-                if (System.nanoTime() >= deadlineNanos) return false;
+                if (!time.take()) return false;
                 section = new PreviewSection(part.key, part.edge, faces, occlusion);
             }
-            ready = section.build(deadlineNanos);
+            ready = section.build(time);
             return ready;
         }
 
@@ -140,15 +158,15 @@ public final class PreviewBackend {
         }
 
         /** 先按实际可见主体保留六面占位，再将剩余额度用于实际实体，整分区始终可接纳。 */
-        private boolean prepareBudget(long deadline) {
+        private boolean prepareBudget(TimeSlice time) {
             if (budgeted) return true;
             while (countCells < part.cells.size()) {
-                if (System.nanoTime() >= deadline) return false;
+                if (!time.take()) return false;
                 PreviewPart.Cell cell = part.cells.get(countCells++);
                 if (session.visibleCell(cell.x, cell.y, cell.z)) remainingCells++;
             }
             while (countEntities < part.entities.size()) {
-                if (System.nanoTime() >= deadline) return false;
+                if (!time.take()) return false;
                 PreviewPart.EntityMark entity = part.entities.get(countEntities++);
                 if (session.visibleEntity(entity.x, entity.y, entity.z)) visibleEntities++;
             }
@@ -533,12 +551,15 @@ public final class PreviewBackend {
     /** 排序与上传共享同一软截止时间，已开始的单次 GL 上传允许自然完成。 */
     private void prepareSections(long deadline) {
         // 每个分区先提交上轮结果再排序；轮转游标让昂贵分区耗尽预算后仍能继续其它分区。
-        for (int count = 0; count < commands.size() && System.nanoTime() < deadline; count++) {
+        if (commands.isEmpty()) return;
+        TimeSlice time = new TimeSlice(deadline);
+        for (int count = 0; count < commands.size(); count++) {
+            if (count > 0 && System.nanoTime() >= deadline) break;
             if (prepareCursor >= commands.size()) prepareCursor = 0;
             PreviewSection section = commands.get(prepareCursor++).section;
-            section.upload(deadline);
-            section.advanceOrder(deadline);
-            section.upload(deadline);
+            section.upload(time);
+            section.advanceOrder(time);
+            section.upload(time);
         }
     }
 

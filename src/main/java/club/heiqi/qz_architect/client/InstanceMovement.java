@@ -74,9 +74,8 @@ final class InstanceMovement {
     }
 
     private InstanceFacts facts(Grab current) {
-        for (InstanceFacts item : current.session.instances())
-            if (item.id.equals(current.id) && item.dimension == current.dimension) return item;
-        return null;
+        InstanceFacts item = current.session.instances().find(current.id);
+        return item != null && item.dimension == current.dimension ? item : null;
     }
 
     private boolean current(Grab value) {
@@ -97,12 +96,8 @@ final class InstanceMovement {
         SingleplayerSession session = runtime.session();
         if (!holdingTool() || session == null || !session.ready())
             throw new IllegalStateException(ToolText.text("position_tool_required"));
-        InstanceFacts item = null;
-        for (InstanceFacts fact : session.instances())
-            if (fact.id.equals(id) && fact.dimension == mc.thePlayer.dimension) {
-                item = fact;
-                break;
-            }
+        InstanceFacts item = session.instances().find(id);
+        if (item != null && item.dimension != mc.thePlayer.dimension) item = null;
         if (InstanceMovementRules.locked(item, session))
             throw new IllegalStateException(ToolText.text("position_locked"));
         if (!item.contentAvailable()) throw new IllegalStateException(item.contentProblem);
