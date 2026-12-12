@@ -4,6 +4,7 @@ import java.util.Arrays;
 import java.util.Locale;
 import java.util.UUID;
 
+import club.heiqi.qz_architect.core.construction.ConstructionReport;
 import club.heiqi.qz_architect.core.construction.ConstructionStatus;
 import club.heiqi.qz_architect.core.instance.InstanceFacts;
 import club.heiqi.qz_architect.core.space.SpatialTransform.Axis;
@@ -170,7 +171,15 @@ final class InstancePanel implements AutoCloseable {
     }
 
     private SceneNode build() {
-        return InstanceConstructionView.create(page, ui, text, model, port, () -> select(Section.MATERIALS));
+        return InstanceConstructionView.create(page, ui, text, model, port, () -> select(Section.MATERIALS),
+            this::showMissing);
+    }
+
+    private void showMissing(ConstructionReport report) {
+        model.poll();
+        if (!model.currentReport(report) || model.confirming() || closing) return;
+        materials.showMissing();
+        select(Section.MATERIALS);
     }
 
     private SceneNode position() {

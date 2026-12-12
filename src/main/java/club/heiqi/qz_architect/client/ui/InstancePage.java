@@ -14,6 +14,8 @@ import net.minecraft.item.ItemStack;
 import net.minecraft.world.World;
 
 import club.heiqi.qz_architect.client.ClientRuntime;
+import club.heiqi.qz_architect.core.construction.ConstructionIssue;
+import club.heiqi.qz_architect.core.construction.ConstructionReport;
 import club.heiqi.qz_architect.core.instance.Materials;
 import club.heiqi.qz_architect.core.material.MaterialDemand;
 import club.heiqi.qz_architect.core.tool.SingleplayerSession;
@@ -388,6 +390,21 @@ final class InstancePage {
         @Override
         public void retryPreview(UUID instance) {
             client.retryPreview(instance);
+        }
+
+        @Override
+        public boolean canLocate() {
+            return current() && player.isEntityAlive();
+        }
+
+        @Override
+        public void locate(ConstructionReport report, ConstructionIssue issue, java.util.function.BooleanSupplier active) {
+            Minecraft mc = Minecraft.getMinecraft();
+            GuiScreen origin = mc.currentScreen;
+            client.enqueueUi(() -> {
+                if (!active.getAsBoolean() || !canLocate() || mc.currentScreen != origin) return;
+                client.locate(report, issue);
+            });
         }
 
         @Override

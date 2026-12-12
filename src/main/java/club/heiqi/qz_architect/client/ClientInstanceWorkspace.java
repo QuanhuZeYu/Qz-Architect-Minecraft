@@ -4,6 +4,9 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 
+import club.heiqi.qz_architect.core.construction.ConstructionIssue;
+import club.heiqi.qz_architect.core.construction.ConstructionReport;
+import club.heiqi.qz_architect.core.construction.ConstructionStatus;
 import club.heiqi.qz_architect.core.instance.InstanceFacts;
 import club.heiqi.qz_architect.core.instance.InstanceSnapshot;
 import club.heiqi.qz_architect.core.tool.SingleplayerSession;
@@ -26,6 +29,21 @@ public final class ClientInstanceWorkspace {
     private int dimension;
     private InstanceSnapshot snapshot;
     private long generation;
+    private IssueMarker marker;
+
+    /** 临时指示物不覆盖投影的可见性、图层或透明度。渲染只读已确认的世界格。 */
+    static final class IssueMarker {
+
+        final ConstructionReport report;
+        final long x, y, z;
+
+        IssueMarker(ConstructionReport report, long[] cell) {
+            this.report = report;
+            x = cell[0];
+            y = cell[1];
+            z = cell[2];
+        }
+    }
 
     public ClientInstanceWorkspace(ReactiveDomain domain, Runnable changed) {
         this.changed = changed;
@@ -57,6 +75,8 @@ public final class ClientInstanceWorkspace {
         }
         if (session == null) return;
         InstanceSnapshot next = session.instances();
+        // 换轮不一定更新实例快照，不能跳过报告身份的核对。
+        if (marker != null && !currentReport(marker.report, next)) clearMarker();
         if (snapshot == next) return;
         snapshot = next;
         views.keySet().removeIf(id -> next.find(id) == null);
@@ -74,12 +94,39 @@ public final class ClientInstanceWorkspace {
         if (next != null && next.dimension != dimension) next = null;
         UUID value = next == null ? null : next.id;
         if (!java.util.Objects.equals(selected.get(), value)) {
+            clearMarker();
             selected.set(value);
             assisting.set(false);
             feedback.set("");
             generation++;
         }
         facts.set(next);
+    }
+
+    private boolean currentReport(ConstructionReport report, InstanceSnapshot instances) {
+        UUID id = selected.get();
+        if (id == null) return false;
+        ConstructionStatus current = session.constructions().get(id);
+        if (current == null || current.report != report) return false;
+        // 同一快照内复用定位时已验证的变换。
+        if (marker != null && instances == snapshot) return true;
+        InstanceFacts item = instances.find(id);
+        return item != null && item.contentAvailable() && report.matches(item);
+    }
+
+    void locate(ConstructionReport report, ConstructionIssue issue) {
+        clearMarker();
+        if (session == null || !session.ready() || !currentReport(report, session.instances())) return;
+        long[] cell = issue.worldCell();
+        if (cell != null && report.issues.contains(issue)) marker = new IssueMarker(report, cell);
+    }
+
+    IssueMarker marker() {
+        return marker;
+    }
+
+    void clearMarker() {
+        marker = null;
     }
 
     public InstanceView view(UUID id) {

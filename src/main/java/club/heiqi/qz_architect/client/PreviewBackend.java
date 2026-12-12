@@ -22,6 +22,7 @@ public final class PreviewBackend {
 
     private final VanillaBlockAppearance appearance = new VanillaBlockAppearance();
     private final StateScope state = new StateScope();
+    private final RegionOverlayRenderer issueOverlay;
     private final List<Mesh> commands = new ArrayList<>(), drawCommands = new ArrayList<>();
     private final PreviewVertexBatch batch = new PreviewVertexBatch();
     private static final int[][] VERTICES = { { 0, 0, 0, 1, 0, 0, 1, 0, 1, 0, 0, 1 },
@@ -31,6 +32,10 @@ public final class PreviewBackend {
 
     public PreviewBackend() {
         club.heiqi.qz_architect.client.extension.ArchitectClientExtensions.appearance(appearance);
+        RegionOverlayRenderer.Geometry cell = new RegionOverlayRenderer.Geometry(
+            new RegionOverlayRenderer.Style(1f, .55f, .08f, .26f, .14f, (short) 0xFFFF));
+        cell.box(1, 1, 1);
+        issueOverlay = new RegionOverlayRenderer(cell);
     }
 
     /** 模型与资料能力共用网格代次，来源缓存只依赖资料能力版本。 */
@@ -625,6 +630,13 @@ public final class PreviewBackend {
         if (!captureSelection.prepared()) return;
         captureSelection.camera(cx, cy, cz, Math.max(1f, Minecraft.getMinecraft().displayHeight / 720f));
         state.run(captureSelection);
+    }
+
+    void issue(ClientInstanceWorkspace.IssueMarker marker, double cx, double cy, double cz) {
+        if (marker == null) return;
+        issueOverlay.origin(marker.x, marker.y, marker.z);
+        issueOverlay.camera(cx, cy, cz, Math.max(1f, Minecraft.getMinecraft().displayHeight / 720f));
+        state.run(issueOverlay);
     }
 
     /** attrib 栈保存固定管线状态；program 由独立快照恢复。 */

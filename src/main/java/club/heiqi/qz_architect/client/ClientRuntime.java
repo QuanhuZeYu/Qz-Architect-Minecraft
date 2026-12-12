@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.StringJoiner;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.RejectedExecutionException;
@@ -22,6 +23,9 @@ import net.minecraft.util.ChatComponentText;
 import net.minecraftforge.client.event.RenderWorldLastEvent;
 import net.minecraftforge.common.MinecraftForge;
 
+import club.heiqi.qz_architect.client.ui.ToolText;
+import club.heiqi.qz_architect.core.construction.ConstructionIssue;
+import club.heiqi.qz_architect.core.construction.ConstructionReport;
 import club.heiqi.qz_architect.core.library.SharedContentAccess;
 import club.heiqi.qz_architect.core.space.SpatialTransform;
 import club.heiqi.qz_architect.core.tool.SingleplayerSession.Outcome;
@@ -168,7 +172,28 @@ public final class ClientRuntime {
         if (event.gui != null) uiDomain.execute(() -> {
             toolController.cancelMove();
             placementAssist.cancel();
+            workspace.clearMarker();
         });
+    }
+
+    /** 与抓取一样延后至宿主切屏边界；只标记世界格，不转动视角或移动工作对象。 */
+    public void locate(ConstructionReport report, ConstructionIssue issue) {
+        Minecraft mc = Minecraft.getMinecraft();
+        uiDomain.execute(() -> workspace.locate(report, issue));
+        ClientInstanceWorkspace.IssueMarker marker = workspace.marker();
+        if (marker == null) return;
+        StringJoiner offset = new StringJoiner(" · ");
+        direction(offset, marker.x, mc.thePlayer.posX, "position_west", "position_east");
+        direction(offset, marker.z, mc.thePlayer.posZ, "position_north", "position_south");
+        direction(offset, marker.y, mc.thePlayer.boundingBox.minY, "issue_below", "issue_above");
+        mc.displayGuiScreen(null);
+        tell(ToolText.text("issue_marker", marker.x, marker.y, marker.z,
+            offset.length() == 0 ? ToolText.text("issue_here") : offset.toString()));
+    }
+
+    private static void direction(StringJoiner offset, long cell, double player, String negative, String positive) {
+        long delta = cell - (long) Math.floor(player);
+        if (delta != 0) offset.add(ToolText.text(delta < 0 ? negative : positive) + " " + Math.abs(delta));
     }
 
     /** 文件事件与 stamp 校验由后台处理，回执在客户端帧释放查询状态。 */
@@ -595,16 +620,12 @@ public final class ClientRuntime {
         EntityLivingBase eye = Minecraft.getMinecraft().renderViewEntity;
         if (eye == null) return;
         double t = event.partialTicks;
-        backend.selection(
-            eye.lastTickPosX + (eye.posX - eye.lastTickPosX) * t,
-            eye.lastTickPosY + (eye.posY - eye.lastTickPosY) * t,
-            eye.lastTickPosZ + (eye.posZ - eye.lastTickPosZ) * t);
-        backend.render(
-            previews.visible(),
-            eye.lastTickPosX + (eye.posX - eye.lastTickPosX) * t,
-            eye.lastTickPosY + (eye.posY - eye.lastTickPosY) * t,
-            eye.lastTickPosZ + (eye.posZ - eye.lastTickPosZ) * t,
-            budgetNanos);
+        double x = eye.lastTickPosX + (eye.posX - eye.lastTickPosX) * t;
+        double y = eye.lastTickPosY + (eye.posY - eye.lastTickPosY) * t;
+        double z = eye.lastTickPosZ + (eye.posZ - eye.lastTickPosZ) * t;
+        backend.selection(x, y, z);
+        backend.render(previews.visible(), x, y, z, budgetNanos);
+        backend.issue(workspace.marker(), x, y, z);
     }
 
     public String inspect(int id) {

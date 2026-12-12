@@ -131,6 +131,15 @@ final class MaterialPreparationModel implements AutoCloseable {
         request(null, 0, true);
     }
 
+    /** 缺料报告记录目标而非缺少的材料。清除旧筛选和选中项，重新读当前实例的缺口。 */
+    void showMissing() {
+        search.reset("");
+        query = "";
+        reference.set(false);
+        filter.set(MaterialPreparation.Filter.MISSING);
+        request(null, 0, true);
+    }
+
     void reference(boolean value) {
         if (reference.get() == value) return;
         reference.set(value);

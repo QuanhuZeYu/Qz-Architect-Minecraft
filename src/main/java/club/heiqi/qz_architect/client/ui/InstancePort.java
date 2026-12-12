@@ -2,6 +2,8 @@ package club.heiqi.qz_architect.client.ui;
 
 import java.util.UUID;
 
+import club.heiqi.qz_architect.core.construction.ConstructionIssue;
+import club.heiqi.qz_architect.core.construction.ConstructionReport;
 import club.heiqi.qz_architect.core.material.MaterialDemand;
 import club.heiqi.qz_architect.core.tool.SingleplayerSession;
 import club.heiqi.qz_architect.platform.forge.MaterialPresentation;
@@ -83,6 +85,14 @@ interface InstancePort {
     }
 
     default void retryPreview(UUID instance) {}
+
+    default boolean canLocate() {
+        return false;
+    }
+
+    default void locate(ConstructionReport report, ConstructionIssue issue, java.util.function.BooleanSupplier active) {
+        throw new IllegalStateException("当前宿主不支持世界定位");
+    }
 
     default boolean canGrab() {
         return false;

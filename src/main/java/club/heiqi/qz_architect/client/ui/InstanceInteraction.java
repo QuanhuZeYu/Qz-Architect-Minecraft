@@ -6,6 +6,8 @@ import java.util.UUID;
 import java.util.function.Consumer;
 
 import club.heiqi.qz_architect.core.construction.ConstructionConfig;
+import club.heiqi.qz_architect.core.construction.ConstructionIssue;
+import club.heiqi.qz_architect.core.construction.ConstructionReport;
 import club.heiqi.qz_architect.core.construction.ConstructionStatus;
 import club.heiqi.qz_architect.core.instance.InstanceFacts;
 import club.heiqi.qz_architect.core.instance.InstanceSnapshot;
@@ -132,6 +134,21 @@ final class InstanceInteraction implements AutoCloseable {
 
     boolean actionable() {
         return current() && ready.get() && facts.get() != null && !operating.get();
+    }
+
+    boolean currentReport(ConstructionReport report) {
+        ConstructionStatus status = constructionSource();
+        return actionable() && status != null && status.report == report && facts.get().contentAvailable()
+            && report.matches(facts.get());
+    }
+
+    boolean canLocate(ConstructionReport report) {
+        return currentReport(report) && port.canLocate() && id.equals(port.workspace().selected().get());
+    }
+
+    void locate(ConstructionReport report, ConstructionIssue issue) {
+        poll();
+        if (canLocate(report)) port.locate(report, issue, this::current);
     }
 
     boolean originalOrientation() {

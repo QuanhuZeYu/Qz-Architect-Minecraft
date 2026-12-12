@@ -5,7 +5,9 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.Consumer;
 
+import club.heiqi.qz_architect.core.construction.ConstructionReport;
 import club.heiqi.qz_architect.core.construction.ConstructionStatus;
 import club.heiqi.qz_architect.core.construction.MaterialUsage;
 import club.heiqi.qz_architect.core.material.MaterialDemand;
@@ -51,10 +53,10 @@ final class InstanceConstructionView {
     private InstanceConstructionView() {}
 
     static SceneNode create(ScenePageContext page, PanelStyle ui, PanelText text, InstanceInteraction model,
-        InstancePort port, Runnable showMaterials) {
+        InstancePort port, Runnable showMaterials, Consumer<ConstructionReport> showMissing) {
         SceneNode container = PanelStyle.full(PanelStyle.column()), body = ui.scroll(container);
         body.padding(0);
-        ConstructionReportView.add(page, body, ui, text, model);
+        ConstructionReportView.add(page, body, ui, text, model, showMissing);
         SceneNode columns = PanelStyle.row(12);
         columns.bind(NodeBinding.value(
             () -> PanelStyle.panelWidth(page) >= PanelStyle.em(page) * 66 ? SceneNode.Axis.ROW : SceneNode.Axis.COLUMN,
