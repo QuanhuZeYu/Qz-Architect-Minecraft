@@ -15,11 +15,13 @@ import club.heiqi.qz_architect.core.instance.InstanceFacts;
 import club.heiqi.qz_architect.core.library.BlueprintSummary;
 import club.heiqi.qz_architect.core.space.SpatialTransform;
 import club.heiqi.qz_architect.core.tool.SingleplayerSession;
+import club.heiqi.uilib.host.client.image.MinecraftImageServices;
 import club.heiqi.uilib.ui.host.minecraft.MinecraftSceneScreen;
 import club.heiqi.uilib.ui.reactive.ReadableSignal;
 import club.heiqi.uilib.ui.reactive.Signal;
 import club.heiqi.uilib.ui.scene.control.SceneCommand;
 import club.heiqi.uilib.ui.scene.control.SceneDialog;
+import club.heiqi.uilib.ui.scene.control.SceneImage;
 import club.heiqi.uilib.ui.scene.control.SceneMasterDetail;
 import club.heiqi.uilib.ui.scene.control.ScenePagination;
 import club.heiqi.uilib.ui.scene.control.SceneSearchField;
@@ -27,6 +29,8 @@ import club.heiqi.uilib.ui.scene.control.SceneTabs;
 import club.heiqi.uilib.ui.scene.control.SceneTextField;
 import club.heiqi.uilib.ui.scene.edit.SceneEditState;
 import club.heiqi.uilib.ui.scene.host.ScenePageContext;
+import club.heiqi.uilib.ui.scene.image.ImageOptions;
+import club.heiqi.uilib.ui.scene.image.ImageSource;
 import club.heiqi.uilib.ui.scene.layout.SceneLayouts;
 import club.heiqi.uilib.ui.scene.layout.Size;
 import club.heiqi.uilib.ui.scene.node.SceneNode;
@@ -101,6 +105,7 @@ final class LibraryPage {
         private final SceneEditState search;
         private final Signal<List<SceneNode>> activeInstance;
         private final Signal<Boolean> manageBlueprint;
+        private final Signal<Boolean> enlarged;
         private InstancePanel interaction;
         private boolean closed, closing;
 
@@ -116,6 +121,7 @@ final class LibraryPage {
                 .signal(Collections.emptyList());
             manageBlueprint = page.domain()
                 .signal(false);
+            enlarged = page.domain().signal(false);
             page.own(this);
             SceneNode panel = PanelStyle.full(PanelStyle.column());
             ui.surface(panel);
@@ -163,6 +169,7 @@ final class LibraryPage {
                     SceneNode::visible));
             browser.add(LibraryManagement.confirmation(page, ui, model));
             browser.add(removeConfirmation());
+            browser.add(enlargedCover());
             browser.onEscape(this::back);
             SceneNode workspace = PanelStyle.full(PanelStyle.column())
                 .gap(0)
@@ -178,7 +185,18 @@ final class LibraryPage {
                     .add(workspace));
             page.domain()
                 .effect(page.scope(), () -> { if (model.placed.get() != null) instanceTab.set(true); });
+            page.domain()
+                .effect(page.scope(), this::showCovers);
             model.poll();
+        }
+
+        private void showCovers() {
+            if (instanceTab.get() || !activeInstance.get().isEmpty()) {
+                client.covers().show(Collections.emptyList(), null);
+                return;
+            }
+            BlueprintSummary selected = model.selected.get();
+            client.covers().show(model.results.get().cards, selected == null ? null : selected.identity);
         }
 
         private boolean wide() {
@@ -246,7 +264,10 @@ final class LibraryPage {
                 "refresh",
                 PanelStyle.ActionStyle.STANDARD,
                 () -> !model.loading.get(),
-                model::refresh);
+                () -> {
+                    client.covers().refresh();
+                    model.refresh();
+                });
             refresh.bind(
                 NodeBinding
                     .value(() -> PanelStyle.em(page) * 6, (n, width) -> n.size(Size.fixed(width), Size.natural())));
@@ -270,9 +291,11 @@ final class LibraryPage {
             results.add(rows);
             // 本页条目按蓝图身份协调，选择、加载和状态更新复用既有内容树。
             rows.bind(NodeBinding.repeat(() -> model.results.get().cards, card -> card.identity.id, card -> {
-                SceneNode content = PanelStyle.column();
-                ui.ellipsis(content, () -> card.get().name, false);
-                ui.text(content, () -> size(card.get()), true);
+                SceneNode content = PanelStyle.row(8);
+                content.add(thumbnail(card));
+                SceneNode summary = PanelStyle.cell(content);
+                ui.ellipsis(summary, () -> card.get().name, false);
+                ui.text(summary, () -> size(card.get()), true);
                 SceneNode owner = PanelStyle.column();
                 ui.entry(
                     owner,
@@ -333,8 +356,73 @@ final class LibraryPage {
                 model::place);
         }
 
+        private ImageSource selectedCover() {
+            BlueprintSummary selected = model.selected.get();
+            return selected == null ? null : client.covers().image(selected.identity);
+        }
+
+        private SceneNode thumbnail(ReadableSignal<BlueprintSummary> card) {
+            SceneNode slot = imageSlot(() -> client.covers().image(card.get().identity));
+            slot.bind(NodeBinding.value(() -> PanelStyle.em(page) * 3,
+                (node, edge) -> node.size(Size.fixed(edge), Size.fixed(edge))));
+            return slot;
+        }
+
+        private SceneNode imageSlot(ReadableSignal<ImageSource> source) {
+            SceneNode slot = SceneLayouts.overlay().clip(true);
+            // 列表预留图槽稳定行高；空源不申请图片租约。
+            slot.bind(NodeBinding.<ImageSource, ImageSource>repeat(() -> {
+                ImageSource image = source.get();
+                return image == null ? Collections.emptyList() : Collections.singletonList(image);
+            }, image -> image, image -> SceneImage.create(
+                page,
+                MinecraftImageServices.shared().images(),
+                image,
+                () -> ImageOptions.defaults().size(Size.fill(1), Size.fill(1)),
+                page.theme(),
+                new SceneNode())));
+            return slot;
+        }
+
+        private SceneNode enlargedCover() {
+            SceneNode header = PanelStyle.column();
+            ui.ellipsis(header, () -> model.selected.get() == null ? "" : model.selected.get().name, false);
+            SceneNode image = PanelStyle.full(imageSlot(() -> enlarged.get() ? selectedCover() : null));
+            SceneNode footer = SceneLayouts.wrap(8);
+            SceneNode close = ui.button(footer, () -> ToolText.trackedText("close"), PanelStyle.ActionStyle.STANDARD,
+                SceneCommand.of(() -> true, () -> enlarged.set(false)));
+            return SceneDialog.create(page, page.theme(), enlarged, () -> {
+                int edge = Math.min(page.viewportHeight().get(), PanelStyle.em(page) * 38);
+                return new SceneDialog.Options(ToolText.trackedText("library_cover_view"), edge, edge);
+            }, new SceneDialog.Content(header, image, footer, close, () -> enlarged.set(false)));
+        }
+
+        private boolean coverBusy() {
+            BlueprintSummary selected = model.selected.get();
+            return selected != null && client.covers().busy(selected.identity);
+        }
+
+        private void coverDetail(SceneNode body) {
+            ui.text(body, () -> {
+                BlueprintSummary selected = model.selected.get();
+                if (selected == null) return "";
+                if (coverBusy()) return ToolText.trackedText("library_cover_busy");
+                String problem = client.covers().problem(selected.identity);
+                if (!problem.isEmpty()) return problem;
+                return selectedCover() == null ? ToolText.trackedText("library_cover_empty") : "";
+            }, true);
+            SceneNode image = imageSlot(this::selectedCover);
+            image.bind(NodeBinding.value(
+                () -> Math.min(PanelStyle.em(page) * 12, Math.max(1, page.viewportHeight().get() / 5)),
+                (node, edge) -> node.size(Size.fill(1), Size.fixed(edge))));
+            ui.entry(body, () -> ToolText.trackedText("library_cover_view"), image, () -> false,
+                SceneCommand.of(() -> interactive() && selectedCover() != null, () -> enlarged.set(true)))
+                .bind(NodeBinding.value(() -> selectedCover() != null, SceneNode::visible));
+        }
+
         private SceneNode placement() {
             SceneNode container = PanelStyle.full(PanelStyle.column()), body = ui.scroll(container);
+            coverDetail(body);
             SceneNode placement = ui.card(body);
             ui.heading(placement, "placement_target");
             ui.label(placement, "target", false, model.target[0], model.target[1], model.target[2]);
@@ -344,6 +432,16 @@ final class LibraryPage {
 
         private SceneNode blueprintManagement() {
             SceneNode container = PanelStyle.full(PanelStyle.column()), body = ui.scroll(container);
+            SceneNode preview = PanelStyle.column();
+            preview.bind(NodeBinding.value(() -> model.selected.get() != null, SceneNode::visible));
+            body.add(preview);
+            button(
+                ui.actions(preview),
+                "library_cover_update",
+                PanelStyle.ActionStyle.STANDARD,
+                () -> !model.loading.get() && model.selected.get() != null && !coverBusy(),
+                () -> client.covers().regenerate(model.selected.get().identity));
+            coverDetail(preview);
             LibraryManagement.editor(body, ui, model, this::interactive);
             SceneNode management = ui.section(body, "library_delete", "library_manage_hint");
             management.bind(NodeBinding.value(() -> model.selected.get() != null, SceneNode::visible));
@@ -517,6 +615,10 @@ final class LibraryPage {
         }
 
         private boolean back() {
+            if (enlarged.get()) {
+                enlarged.set(false);
+                return true;
+            }
             if (model.deleting()) {
                 model.cancelDelete();
                 return true;
@@ -602,6 +704,7 @@ final class LibraryPage {
         @Override
         public void close() {
             closed = true;
+            client.covers().show(Collections.emptyList(), null);
             if (interaction != null) interaction.close();
         }
     }

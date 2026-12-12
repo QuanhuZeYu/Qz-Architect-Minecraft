@@ -4,6 +4,7 @@ import java.io.IOException;
 
 import net.minecraft.server.MinecraftServer;
 
+import club.heiqi.qz_architect.core.library.BlueprintIdentity;
 import club.heiqi.qz_architect.core.tool.SingleplayerSession;
 import club.heiqi.qz_architect.platform.forge.ServerRuntime;
 import club.heiqi.qz_architect.platform.forge.dev.CaptureDevCommand;
@@ -46,6 +47,16 @@ public class CommonProxy {
     public SingleplayerSession session() {
         ServerRuntime current = runtime;
         return current == null ? null : current.session();
+    }
+
+    public void blueprintCaptured(SingleplayerSession session, BlueprintIdentity content) {}
+
+    /** 整份像素所有权随提交交给现有服务器命令通道。 */
+    public void publishCover(SingleplayerSession expected, BlueprintIdentity content, int side, byte[] rgba,
+        java.util.function.Consumer<SingleplayerSession.Outcome<BlueprintIdentity>> reply) {
+        ServerRuntime current = runtime;
+        if (current == null || current.session() != expected) throw new IllegalStateException("蓝图库会话已变化");
+        current.publishCover(expected, content, side, rgba, reply);
     }
 
     public SingleplayerSession.Query materialPreparationPresentation(SingleplayerSession expected, java.util.UUID instance,

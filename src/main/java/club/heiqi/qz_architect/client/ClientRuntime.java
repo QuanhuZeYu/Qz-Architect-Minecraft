@@ -42,6 +42,11 @@ public final class ClientRuntime {
     private PreviewCoordinator previews;
     private ClientInstanceWorkspace workspace;
     private PlacementAssist placementAssist;
+    private BlueprintCovers covers;
+
+    public BlueprintCovers covers() {
+        return covers;
+    }
 
     public ClientInstanceWorkspace workspace() {
         return workspace;
@@ -110,6 +115,7 @@ public final class ClientRuntime {
             closeAll();
             toolController.disconnected();
             singleplayer = available;
+            covers.session(available);
         }
         workspace.update(singleplayer, mc.theWorld, mc.thePlayer,
             mc.thePlayer == null ? Integer.MIN_VALUE : mc.thePlayer.dimension);
@@ -219,6 +225,7 @@ public final class ClientRuntime {
     }
 
     private void invalidatePreviews() {
+        covers.invalidate();
         for (PreviewSession preview : sessions.values()) preview.invalidate();
     }
 
@@ -345,6 +352,7 @@ public final class ClientRuntime {
             thread.setDaemon(true);
             return thread;
         });
+        uiDomain.execute(() -> covers = new BlueprintCovers(this, worker, content, planner, backend));
         preparation = new PreviewPreparation(
             worker,
             this::post,
@@ -504,6 +512,7 @@ public final class ClientRuntime {
             previews.clearWorld();
             closeAll();
             singleplayer = null;
+            covers.session(null);
             workspace.update(null, null, null, Integer.MIN_VALUE);
             placementAssist.cancel();
             toolController.disconnected();
@@ -542,6 +551,8 @@ public final class ClientRuntime {
             if (!sessions.isEmpty()) closeAll();
             return;
         }
+        long start = System.nanoTime();
+        covers.advance(start + Math.max(0, deadline - start) / 2);
         previews.advance(mc, distance, deadline, () -> receiveReturned(deadline));
     }
 

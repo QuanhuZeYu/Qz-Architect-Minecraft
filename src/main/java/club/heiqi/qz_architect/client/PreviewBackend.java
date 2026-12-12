@@ -49,6 +49,15 @@ public final class PreviewBackend {
         return new Builder(part, session);
     }
 
+    /** 封面只消费地形裁剪后的面，不建立投影实例、拾取索引或世界分区缓冲。 */
+    Builder beginCover(PreviewOrientation part) {
+        return new Builder(part, null);
+    }
+
+    BlueprintPortrait portrait(long sx, long sy, long sz) {
+        return new BlueprintPortrait(sx, sy, sz, batch);
+    }
+
     /** 截止时间覆盖同一条流水线。即便前置工作已耗尽时间，下游合计也只保底一个原子步骤。 */
     static final class TimeSlice {
 
@@ -94,13 +103,35 @@ public final class PreviewBackend {
             this.orientation = part;
             this.part = part.source;
             this.session = session;
-            terrain = session.mode == PreviewSession.Mode.TERRAIN;
-            faceLimit = Math.max(6, session.workset.faceBudget());
+            terrain = session == null || session.mode == PreviewSession.Mode.TERRAIN;
+            faceLimit = session == null ? 65536 : Math.max(6, session.workset.faceBudget());
         }
 
         public boolean advance(long deadlineNanos) {
             if (ready) return true;
             TimeSlice time = new TimeSlice(deadlineNanos);
+            if (section == null) {
+                if (!geometry(time)) return false;
+                if (session == null) {
+                    ready = true;
+                    return true;
+                }
+                if (!time.take()) return false;
+                section = new PreviewSection(part.key, part.edge, faces, occlusion);
+            }
+            ready = section.build(time);
+            return ready;
+        }
+
+        private boolean visibleCell(long x, long y, long z) {
+            return session == null || session.visibleCell(x, y, z);
+        }
+
+        private boolean visibleEntity(PreviewPart.EntityMark entity) {
+            return session == null || session.visibleEntity(entity.x, entity.y, entity.z);
+        }
+
+        private boolean geometry(TimeSlice time) {
             if (!prepareBudget(time)) return false;
             while (cursor < part.cells.size()) {
                 if (!time.take()) return false;
@@ -111,7 +142,7 @@ public final class PreviewBackend {
                 PreviewPart.EntityMark source = part.entities.get(entityCursor);
                 PreviewPart.EntityMark target = orientation.target.entities.get(entityCursor++);
                 // 实体按共同 point 变换后的连续锚点世界层归属，不套用方块 cell 的负轴偏移。
-                if (session.visibleEntity(source.x, source.y, source.z) && emittedEntities < entityCapacity) {
+                if (visibleEntity(source) && emittedEntities < entityCapacity) {
                     entity(target);
                     emittedEntities++;
                 }
@@ -123,7 +154,7 @@ public final class PreviewBackend {
                 if (!time.take()) return false;
                 Map.Entry<PreviewPart.Key, club.heiqi.qz_architect.core.content.ContentRecord> entry = halo.next();
                 PreviewPart.Key key = entry.getKey();
-                if (session.visibleCell(key.x, key.y, key.z) && !opaque.containsKey(key) && adjacent(key))
+                if (visibleCell(key.x, key.y, key.z) && !opaque.containsKey(key) && adjacent(key))
                     model(new PreviewPart.Cell(key.x, key.y, key.z, entry.getValue()), Integer.MAX_VALUE);
             }
             if (placeholders != null) {
@@ -143,16 +174,16 @@ public final class PreviewBackend {
                 }
                 pruned = true;
             }
-            if (section == null) {
-                if (!time.take()) return false;
-                section = new PreviewSection(part.key, part.edge, faces, occlusion);
-            }
-            ready = section.build(time);
-            return ready;
+            return true;
+        }
+
+        List<Face> coverFaces() {
+            if (!ready || session != null) throw new IllegalStateException("封面局部外观尚未完成");
+            return faces;
         }
 
         public Mesh finish() {
-            if (!ready) throw new IllegalStateException("局部外观尚未完成");
+            if (!ready || section == null) throw new IllegalStateException("局部外观尚未完成");
             if (part.entityReason != null) reasons.put(
                 Problem.key("entity-limit", "entity", part.entityReason),
                 new Problem("entity-limit", "entity", part.entityReason, "part=" + part.key));
@@ -165,12 +196,12 @@ public final class PreviewBackend {
             while (countCells < part.cells.size()) {
                 if (!time.take()) return false;
                 PreviewPart.Cell cell = part.cells.get(countCells++);
-                if (session.visibleCell(cell.x, cell.y, cell.z)) remainingCells++;
+                if (visibleCell(cell.x, cell.y, cell.z)) remainingCells++;
             }
             while (countEntities < part.entities.size()) {
                 if (!time.take()) return false;
                 PreviewPart.EntityMark entity = part.entities.get(countEntities++);
-                if (session.visibleEntity(entity.x, entity.y, entity.z)) visibleEntities++;
+                if (visibleEntity(entity)) visibleEntities++;
             }
             int minimum = Math.multiplyExact(remainingCells, PreviewPart.CELL_FACES);
             if (minimum > faceLimit) throw new IllegalStateException("渲染请求超过最小主体额度 part=" + part.key);
@@ -265,7 +296,8 @@ public final class PreviewBackend {
             if (problem == null) try {
                 // 分层时先保留模型内部面，再按可见主体及 halo 统一裁剪剖面。
                 VanillaBlockAppearance.Compiled compiled = appearance.preview(orientation.target, target,
-                    terrain && (session.view == null || !session.view.layered), Math.max(0, maximum - faces.size()));
+                    terrain && (session == null || session.view == null || !session.view.layered),
+                    Math.max(0, maximum - faces.size()));
                 model = compiled.mesh;
                 if (model != null && model.getQuadCount() > maximum - faces.size()) {
                     limited = true;
@@ -280,7 +312,8 @@ public final class PreviewBackend {
                 problem = unavailable.getMessage();
             } catch (RuntimeException | LinkageError error) {
                 throw new IllegalStateException(
-                    "预览单格外观失败 session=" + session.id + " cell=" + key + " contract=" + cell.record.contract,
+                    "预览单格外观失败 session=" + (session == null ? "封面" : session.id)
+                        + " cell=" + key + " contract=" + cell.record.contract,
                     error);
             }
             opaque.put(key, model == null || appearance.opaque(orientation.target, target.record));
@@ -310,13 +343,13 @@ public final class PreviewBackend {
         }
 
         private void cell(PreviewPart.Cell cell) {
-            if (!session.visibleCell(cell.x, cell.y, cell.z)) return;
+            if (!visibleCell(cell.x, cell.y, cell.z)) return;
             PreviewPart.Key key = new PreviewPart.Key(cell.x, cell.y, cell.z);
             remainingCells--;
             int maximum = cellLimit - remainingCells * PreviewPart.CELL_FACES - pendingPlaceholderFaces;
             club.heiqi.qz_architect.client.appearance.AppearanceMesh model = model(cell, maximum);
             if (model == null) {
-                cells.add(key);
+                if (session != null) cells.add(key);
                 if (terrain) {
                     if (placeholders == null) placeholders = new PreviewPlaceholderMesh(part.key, part.edge, VERTICES);
                     placeholders.add(key);
@@ -335,7 +368,7 @@ public final class PreviewBackend {
                 }
                 return;
             }
-            if (model.getVertexCount() > 0) cells.add(key);
+            if (session != null && model.getVertexCount() > 0) cells.add(key);
             for (int first = 0; first < model.getVertexCount(); first += 4) {
                 double[] vertices = new double[12];
                 float[] uv = new float[8], colors = new float[16];

@@ -50,6 +50,12 @@ final class PreviewVertexBatch {
         }
     }
 
+    /** 封面使用原始材质透明度，扫描平面退化为高亮带外的常量距离。 */
+    void portrait() {
+        GL20.glUniform1f(opacity, 1);
+        GL20.glUniform4f(scanPlane, 0, 0, 0, SCAN_BAND);
+    }
+
     boolean draw(PreviewSection section) {
         GL20.glUniform1f(opacity, section.opacity);
         int axis = section.scanAxis(), local = Math.abs(axis) - 1;

@@ -7,6 +7,8 @@ import net.minecraftforge.client.ClientCommandHandler;
 
 import club.heiqi.qz_architect.client.ClientRuntime;
 import club.heiqi.qz_architect.client.PreviewDevCommand;
+import club.heiqi.qz_architect.core.library.BlueprintIdentity;
+import club.heiqi.qz_architect.core.tool.SingleplayerSession;
 import cpw.mods.fml.common.event.FMLInitializationEvent;
 
 /** 客户端装配输入与展示，公共侧的内置服务器会话负责世界操作。 */
@@ -24,6 +26,11 @@ public final class ClientProxy extends CommonProxy {
         net.minecraft.entity.player.EntityPlayer player) {
         if (client != null) client.toolController()
             .use(kind);
+    }
+
+    @Override
+    public void blueprintCaptured(SingleplayerSession session, BlueprintIdentity content) {
+        client.post(() -> client.covers().captured(session, content));
     }
 
     @Override

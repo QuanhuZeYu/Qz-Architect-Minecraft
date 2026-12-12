@@ -44,6 +44,7 @@ import club.heiqi.qz_architect.platform.forge.content.VanillaCaptureAdapter;
 import club.heiqi.qz_architect.storage.binary.BodyReader;
 import club.heiqi.qz_architect.storage.binary.BodyWriter;
 import club.heiqi.qz_architect.storage.png.PngCardReader;
+import club.heiqi.qz_architect.storage.png.PngCardRewriter;
 import cpw.mods.fml.common.FMLCommonHandler;
 
 /** 单人宿主裁决业务并调度世界捕获与建造；后台处理不可变输入与文件。 */
@@ -315,6 +316,11 @@ public final class ServerRuntime implements SingleplayerSession.Backend {
             if ((state == CaptureJob.State.COMPLETE || state == CaptureJob.State.CANCELLED
                 || state == CaptureJob.State.FAILED) && (previous == null || previous.state != state))
                 LOG.info("[capture-efficiency] " + job.request.id + " " + job.status());
+            // 终态可能在下个捕获受理时从列表移除，按发布边沿交付，不要求客户端恰好轮询到该帧。
+            if (state == CaptureJob.State.COMPLETE && content != null
+                && (previous == null || !previous.id.equals(job.request.id) || previous.state != state)) {
+                club.heiqi.qz_architect.QzArchitect.proxy.blueprintCaptured(session, content);
+            }
             index++;
         }
         // 状态与详情一致时复用快照身份，客户端按变化更新页面。
@@ -491,11 +497,34 @@ public final class ServerRuntime implements SingleplayerSession.Backend {
                 .isEmpty()
             || name.length() > 4096) throw new IllegalArgumentException("蓝图名称为空或过长");
         String fixed = name.trim();
+        rewriteBlueprint(content, () -> management.beginRename(content, fixed), reply);
+    }
+
+    /** 图片是客户端生成的派生数据，本体、名称与发布权仍以服务器持有的正式卡片为准。 */
+    public void publishCover(SingleplayerSession expected, BlueprintIdentity content, int side, byte[] pixels,
+        Consumer<Outcome<BlueprintIdentity>> reply) {
+        if (expected != session || !session.ready() || closed) throw new IllegalStateException("蓝图库会话已变化");
+        command(() -> {
+            try {
+                requireReady();
+                rewriteBlueprint(content, () -> management.beginCover(content, side, pixels), reply);
+            } catch (IllegalArgumentException | IllegalStateException error) {
+                reply.accept(Outcome.failed(error.getMessage()));
+            }
+        });
+    }
+
+    private interface Rewrite {
+
+        PngCardRewriter.RewriteSession begin() throws IOException;
+    }
+
+    private void rewriteBlueprint(BlueprintIdentity content, Rewrite operation, Consumer<Outcome<BlueprintIdentity>> reply) {
         mutate(() -> {
             for (InstanceFacts facts : instances)
                 if (facts.content.id.equals(content.id) && constructionBusy(facts.id)) {
                     try {
-                        reply.accept(Outcome.failed("请先停止引用该蓝图的复原作业再重命名"));
+                        reply.accept(Outcome.failed("请先停止引用该蓝图的施工作业再修改蓝图"));
                     } finally {
                         nextMutation();
                     }
@@ -503,11 +532,11 @@ public final class ServerRuntime implements SingleplayerSession.Backend {
                 }
             libraryRead(new LibraryOperation<BlueprintIdentity>() {
 
-                private club.heiqi.qz_architect.storage.png.PngCardRewriter.RewriteSession rewrite;
+                private PngCardRewriter.RewriteSession rewrite;
 
                 @Override
                 BlueprintIdentity advance(long deadline) throws IOException {
-                    if (rewrite == null) rewrite = management.beginRename(content, fixed);
+                    if (rewrite == null) rewrite = operation.begin();
                     return rewrite.advance(deadline) ? rewrite.publishedIdentity() : null;
                 }
 

@@ -36,19 +36,24 @@ final class BlueprintManagement {
         }
     }
 
-    /** 原文件工作者按预算推进并关闭；发布事实直接沿用存储会话，清理异常不覆盖已发布身份。 */
     PngCardRewriter.RewriteSession beginRename(BlueprintIdentity identity, String name) throws IOException {
-        return PngCardRewriter
-            .beginRename(directory.resolve(identity.id + ".png"), identity, name, (staged, target) -> {
-                synchronized (OWNERS) {
-                    requireOwner();
-                    try {
-                        Files.move(staged, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-                    } catch (IOException | RuntimeException error) {
-                        throw new PngCardRewriter.PublicationUnknown("蓝图原子替换结果未知", error);
-                    }
-                }
-            });
+        return PngCardRewriter.beginRename(directory.resolve(identity.id + ".png"), identity, name, this::publish);
+    }
+
+    PngCardRewriter.RewriteSession beginCover(BlueprintIdentity identity, int side, byte[] pixels) throws IOException {
+        return PngCardRewriter.beginCover(directory.resolve(identity.id + ".png"), identity, side, side, pixels,
+            this::publish);
+    }
+
+    private void publish(Path staged, Path target) throws IOException {
+        synchronized (OWNERS) {
+            requireOwner();
+            try {
+                Files.move(staged, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } catch (IOException | RuntimeException error) {
+                throw new PngCardRewriter.PublicationUnknown("蓝图原子替换结果未知", error);
+            }
+        }
     }
 
     void delete(BlueprintIdentity identity) throws IOException {
