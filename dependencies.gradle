@@ -1,7 +1,8 @@
 def targetGtnhVersion = providers.gradleProperty("gtnhVersion").get()
-def uilibVersion = providers.gradleProperty("uilibVersion").get()
-def coreVersion = providers.gradleProperty("uilibCoreVersion").getOrElse(uilibVersion)
-def platformVersion = providers.gradleProperty("uilibPlatformVersion").getOrElse(uilibVersion)
+// 直接 wrapper 和 IDE 的联调选择作为项目属性生效，不能只读启动时的 Gradle 属性。
+def uilibVersion = project.property("uilibVersion")
+def coreVersion = project.findProperty("uilibCoreVersion") ?: uilibVersion
+def platformVersion = project.findProperty("uilibPlatformVersion") ?: uilibVersion
 def uilibHostVersion = project.findProperty("uilibHostVersion") ?: uilibVersion
 def requiresUilibWorkspace = [coreVersion, platformVersion, uilibHostVersion].any { it.contains("-miner-ui") }
 def hasUilibRepository = project.hasProperty("uilibRepository")
