@@ -9,6 +9,7 @@ import java.util.function.Consumer;
 
 import club.heiqi.qz_architect.core.construction.ConstructionConfig;
 import club.heiqi.qz_architect.core.construction.ConstructionStatus;
+import club.heiqi.qz_architect.core.construction.SiteInspection;
 import club.heiqi.qz_architect.core.instance.InstanceFacts;
 import club.heiqi.qz_architect.core.instance.InstanceSnapshot;
 import club.heiqi.qz_architect.core.instance.Materials;
@@ -127,6 +128,14 @@ final class DesktopInstanceExample implements InstancePort, SingleplayerSession.
     @Override
     public club.heiqi.uilib.ui.scene.image.ImageSource materialImage(MaterialDemand.Row material) {
         return SAMPLE_ICON;
+    }
+
+    @Override
+    public SingleplayerSession.Query inspectSite(UUID instance, long revision, List<SiteInspection.Cell> cells,
+        Consumer<SingleplayerSession.Outcome<List<SiteInspection.Result>>> reply) {
+        require(instance);
+        reply.accept(SingleplayerSession.Outcome.failed("桌面工作台未连接世界"));
+        return SingleplayerSession.Query.NONE;
     }
 
     @Override

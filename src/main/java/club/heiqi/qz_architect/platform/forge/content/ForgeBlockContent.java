@@ -19,6 +19,7 @@ import club.heiqi.qz_architect.core.construction.ConstructionData;
 import club.heiqi.qz_architect.core.construction.ConstructionData.Interpretation;
 import club.heiqi.qz_architect.core.construction.ConstructionStatus.Mode;
 import club.heiqi.qz_architect.core.construction.InventoryConstruction;
+import club.heiqi.qz_architect.core.construction.SiteInspection;
 import club.heiqi.qz_architect.core.content.ContentRecord;
 import club.heiqi.qz_architect.core.content.ContentRegistry;
 import club.heiqi.qz_architect.core.content.ContentSemantics;
@@ -100,6 +101,10 @@ public final class ForgeBlockContent {
         default Boolean targetSupported(World world, int[] p, ConstructionData.Target target, ForgeBlockContent content) throws IOException { return null; }
         default boolean internalTileEntity() { return false; }
         default Interpretation observe(ForgeBlockContent content, String hostIdentity, int metadata, TileEntity tile, Interpretation target) throws IOException { return null; }
+
+        /** 单侧正式解释的业务身份与可读字段；只对已声明、可核对的内容补充说明。 */
+        default void describeSite(Interpretation subject, SiteInspection.Description details) {}
+
         /** 只将正式配置写入本次fresh NBT；原生运行状态在读取成功后由afterConfiguration处理。 */
         default boolean configure(TileEntity tile, NBTTagCompound tag, SemanticValue state, int metadata) throws IOException { return false; }
         /** 施工作者在受理时固定；缺省委托旧扩展，宿主在世界线程核验真实玩家。 */

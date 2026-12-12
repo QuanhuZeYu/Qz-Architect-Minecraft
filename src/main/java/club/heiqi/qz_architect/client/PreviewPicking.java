@@ -76,8 +76,12 @@ final class PreviewPicking {
         }
     }
 
-    /** 放置专用格网射线；只访问触及内经过的已准备格，不作最近格回退。 */
+    /** 放置与现场检查共用的格网射线；只访问范围内经过的已准备格，不作最近格回退。 */
     static Hit strict(PreviewSession session, Vec3 eye, Vec3 look, double reach) {
+        return trace(session, eye, look, reach, false);
+    }
+
+    static Hit trace(PreviewSession session, Vec3 eye, Vec3 look, double reach, boolean includeCompleted) {
         if (session == null || session.transform == null || !session.active || session.failed
             || !Double.isFinite(reach) || reach <= 0 || reach > 512) return null;
         int edge = session.workset.edge();
@@ -104,7 +108,7 @@ final class PreviewPicking {
                 PreviewBackend.Mesh mesh = session.meshes.get(new PreviewPart.Key(
                     source[0] / edge, source[1] / edge, source[2] / edge));
                 if (mesh != null && mesh.cells.contains(key)
-                    && (session.mode != PreviewSession.Mode.BLOCKS || !session.completed.contains(key))) {
+                    && (includeCompleted || session.mode != PreviewSession.Mode.BLOCKS || !session.completed.contains(key))) {
                     return new Hit(key, cell, side, distance, Vec3.createVectorHelper(
                         origin[0] + direction[0] * distance, origin[1] + direction[1] * distance,
                         origin[2] + direction[2] * distance));

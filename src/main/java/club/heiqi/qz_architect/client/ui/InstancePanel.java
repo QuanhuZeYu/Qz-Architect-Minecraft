@@ -26,6 +26,7 @@ final class InstancePanel implements AutoCloseable {
 
     enum Section {
         BUILD,
+        SITE,
         MATERIALS,
         POSITION,
         DISPLAY,
@@ -35,6 +36,7 @@ final class InstancePanel implements AutoCloseable {
     private final ScenePageContext page;
     private final PanelStyle ui;
     private final InstanceInteraction model;
+    private final SiteInspectionModel inspection;
     private final MaterialPreparationModel materials;
     private MaterialWorkspaceView materialWorkspace;
     private final MaterialSupplyModel supply;
@@ -58,6 +60,7 @@ final class InstancePanel implements AutoCloseable {
         this.port = port;
         ui = new PanelStyle(page, text);
         model = new InstanceInteraction(page, port, instance, text);
+        inspection = new SiteInspectionModel(page, model, port);
         display = new InstanceDisplayModel(page, model, port, text);
         supply = new MaterialSupplyModel(page, model, port);
         materials = new MaterialPreparationModel(page, model, supply, port);
@@ -73,6 +76,8 @@ final class InstancePanel implements AutoCloseable {
             ui.pages(
                 () -> Arrays.asList(
                     new SceneTabs.Tab<>(Section.BUILD, () -> text.text("tab_build"), this::build),
+                    new SceneTabs.Tab<>(Section.SITE, () -> text.text("tab_site"),
+                        () -> SiteInspectionView.create(ui, text, inspection)),
                     new SceneTabs.Tab<>(Section.MATERIALS, () -> text.text("tab_materials"), () -> materials(port)),
                     new SceneTabs.Tab<>(Section.POSITION, () -> text.text("tab_position"), this::position),
                     new SceneTabs.Tab<>(Section.DISPLAY, () -> text.text("tab_display"),
@@ -155,6 +160,7 @@ final class InstancePanel implements AutoCloseable {
 
     private void select(Section next) {
         if (closed || closing || model.confirming()) return;
+        if (selected.get() == Section.SITE && next != Section.SITE) inspection.clear();
         selected.set(next);
         pollMaterials();
     }
@@ -372,6 +378,7 @@ final class InstancePanel implements AutoCloseable {
             return;
         }
         model.poll();
+        inspection.synchronize();
         display.synchronize();
         pollMaterials();
     }
@@ -379,6 +386,7 @@ final class InstancePanel implements AutoCloseable {
     private void leave() {
         if (closed || closing) return;
         closing = true;
+        inspection.clear();
         supply.close();
         materials.close();
         model.close();
@@ -389,6 +397,7 @@ final class InstancePanel implements AutoCloseable {
     public void close() {
         if (closed) return;
         closed = true;
+        inspection.clear();
         supply.close();
         materials.close();
         model.close();

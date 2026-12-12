@@ -4,6 +4,8 @@ import java.util.UUID;
 
 import club.heiqi.qz_architect.core.construction.ConstructionIssue;
 import club.heiqi.qz_architect.core.construction.ConstructionReport;
+import club.heiqi.qz_architect.core.construction.SiteInspection;
+import club.heiqi.qz_architect.core.instance.InstanceFacts;
 import club.heiqi.qz_architect.core.material.MaterialDemand;
 import club.heiqi.qz_architect.core.tool.SingleplayerSession;
 import club.heiqi.qz_architect.platform.forge.MaterialPresentation;
@@ -85,6 +87,10 @@ interface InstancePort {
     }
 
     default void retryPreview(UUID instance) {}
+
+    default SiteInspection.Cell pointed(InstanceFacts facts) {
+        return null;
+    }
 
     default boolean canLocate() {
         return false;

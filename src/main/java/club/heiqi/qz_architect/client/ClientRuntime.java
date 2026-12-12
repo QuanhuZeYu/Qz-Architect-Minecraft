@@ -26,6 +26,8 @@ import net.minecraftforge.common.MinecraftForge;
 import club.heiqi.qz_architect.client.ui.ToolText;
 import club.heiqi.qz_architect.core.construction.ConstructionIssue;
 import club.heiqi.qz_architect.core.construction.ConstructionReport;
+import club.heiqi.qz_architect.core.construction.SiteInspection;
+import club.heiqi.qz_architect.core.instance.InstanceFacts;
 import club.heiqi.qz_architect.core.library.SharedContentAccess;
 import club.heiqi.qz_architect.core.space.SpatialTransform;
 import club.heiqi.qz_architect.core.tool.SingleplayerSession.Outcome;
@@ -58,6 +60,13 @@ public final class ClientRuntime {
 
     PreviewSession instancePreview(java.util.UUID instance) {
         return previews.instance(instance);
+    }
+
+    public SiteInspection.Cell pointed(InstanceFacts facts) {
+        Minecraft mc = Minecraft.getMinecraft();
+        if (mc.thePlayer == null || facts == null || !facts.id.equals(workspace.selected().get())) return null;
+        return ClientInstancePicking.pointed(facts, previews.instance(facts.id), mc.thePlayer.getPosition(1),
+            mc.thePlayer.getLook(1), mc.objectMouseOver, distance);
     }
 
     private long nextContentPoll;

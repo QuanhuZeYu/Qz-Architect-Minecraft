@@ -16,6 +16,8 @@ import net.minecraft.world.World;
 import club.heiqi.qz_architect.client.ClientRuntime;
 import club.heiqi.qz_architect.core.construction.ConstructionIssue;
 import club.heiqi.qz_architect.core.construction.ConstructionReport;
+import club.heiqi.qz_architect.core.construction.SiteInspection;
+import club.heiqi.qz_architect.core.instance.InstanceFacts;
 import club.heiqi.qz_architect.core.instance.Materials;
 import club.heiqi.qz_architect.core.material.MaterialDemand;
 import club.heiqi.qz_architect.core.tool.SingleplayerSession;
@@ -390,6 +392,11 @@ final class InstancePage {
         @Override
         public void retryPreview(UUID instance) {
             client.retryPreview(instance);
+        }
+
+        @Override
+        public SiteInspection.Cell pointed(InstanceFacts facts) {
+            return current() ? client.pointed(facts) : null;
         }
 
         @Override

@@ -28,6 +28,7 @@ import club.heiqi.qz_architect.core.capture.CaptureJob;
 import club.heiqi.qz_architect.core.capture.CaptureRequest;
 import club.heiqi.qz_architect.core.capture.SnapshotBudget;
 import club.heiqi.qz_architect.core.construction.ConstructionStatus;
+import club.heiqi.qz_architect.core.construction.SiteInspection;
 import club.heiqi.qz_architect.core.instance.InstanceFacts;
 import club.heiqi.qz_architect.core.job.JobScheduler;
 import club.heiqi.qz_architect.core.library.BlueprintIdentity;
@@ -101,6 +102,7 @@ public final class ServerRuntime implements SingleplayerSession.Backend {
     private final SingleplayerSession session;
     private final CreativeRestoreService restores;
     private final MaterialDemandService materialDemands;
+    private final SiteInspectionService inspections = new SiteInspectionService(this::inspectionWorld);
     private InstanceMaterialData materialData;
     private InstanceMaterialService materialSupply;
     private SurvivalBuildService survival;
@@ -271,6 +273,7 @@ public final class ServerRuntime implements SingleplayerSession.Backend {
         if (!closed && capturesDirty.getAndSet(false)) publishCaptures();
         if (!closed) restores.pump();
         if (!closed && survival != null) survival.pump();
+        if (!closed) inspections.pumpHost(deadline);
         if (!closed) materialDemands.pumpHost(deadline);
     }
 
@@ -467,6 +470,38 @@ public final class ServerRuntime implements SingleplayerSession.Backend {
     public MaterialDemandResolver materialDemandResolver() {
         requireReady();
         return materialDemands.resolver();
+    }
+
+    @Override
+    public SingleplayerSession.Query inspectSite(UUID id, long revision, List<SiteInspection.Cell> cells,
+        Consumer<Outcome<List<SiteInspection.Result>>> reply) {
+        requireReady();
+        InstanceFacts fixed = instance(id);
+        if (fixed.revision != revision) {
+            throw new IllegalArgumentException("实例版本已变化，请重新检查");
+        }
+        WorldServer world = inspectionWorld(fixed);
+        for (SiteInspection.Cell cell : cells) {
+            bounds(world, cell.x, cell.y, cell.z);
+        }
+        return inspections.inspect(fixed, world, library.file(fixed.content.id), cells, reply);
+    }
+
+    private WorldServer inspectionWorld(InstanceFacts fixed) {
+        requireReady();
+        InstanceFacts current = instance(fixed.id);
+        EntityPlayerMP player = authorize(current);
+        if (current.revision != fixed.revision || !fixed.content.equals(current.content)) {
+            throw new IllegalArgumentException("实例版本或蓝图已变化，请重新检查");
+        }
+        if (!current.contentAvailable()) {
+            throw new IllegalArgumentException("实例内容不可用：" + current.contentProblem);
+        }
+        WorldServer world = world(current.dimension);
+        if (player.worldObj != world || world.provider.dimensionId != current.dimension) {
+            throw new IllegalArgumentException("实例所在世界已变化，请重新检查");
+        }
+        return world;
     }
 
     @Override
@@ -1302,6 +1337,7 @@ public final class ServerRuntime implements SingleplayerSession.Backend {
             ? java.util.concurrent.CompletableFuture.completedFuture(null)
             : survival.close();
         materialDemands.close();
+        inspections.close();
         net.minecraftforge.common.MinecraftForge.EVENT_BUS.unregister(driver);
         if (finalShutdown || restores.closeHost(System.nanoTime() + ForgeJobDriver.budgetNanos()))
             FMLCommonHandler.instance()
