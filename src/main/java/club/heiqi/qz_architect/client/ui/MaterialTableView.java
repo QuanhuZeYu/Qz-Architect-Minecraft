@@ -95,7 +95,7 @@ final class MaterialTableView {
         ui.ellipsis(content, () -> {
             if (model.reference.get()) return text.text("materials_column_reference");
             String feedback = MaterialPreparationView.feedback(text, supply, row.get().key);
-            return feedback.isEmpty() ? text.text(MaterialPreparationView.state(row.get())) : feedback;
+            return feedback.isEmpty() ? text.text(MaterialPreparationView.state(row.get(), model.known.get())) : feedback;
         }, true).size(Size.fill(1), Size.natural());
         return content;
     }

@@ -145,10 +145,10 @@ final class MaterialPreparationView {
         table.focus(key);
     }
 
-    static String state(MaterialPreparation.Item item) {
-        return !item.complete ? "preparation_counting"
-            : item.missing == 0 ? "preparation_ready"
-                : item.available > 0 ? "preparation_can_load" : "preparation_missing";
+    static String state(MaterialPreparation.Item item, boolean complete) {
+        if (!item.complete) return complete ? "preparation_lower_bound" : "preparation_counting";
+        if (item.missing == 0) return "preparation_ready";
+        return item.available > 0 ? "preparation_can_load" : "preparation_missing";
     }
 
     static void metrics(PanelStyle ui, PanelText text, SceneNode parent,

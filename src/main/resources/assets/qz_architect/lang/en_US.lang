@@ -371,6 +371,7 @@ qz_architect.tools.supply_unresolved=Unresolved content: %s
 qz_architect.tools.supply_reconstruction_unavailable=Some items cannot be reconstructed exactly; material gaps are preserved
 qz_architect.tools.preparation_progress=Counting: cells %s/%s, extra records %s/%s, merged rows %s. Counts are lower bounds; replenishment unlocks when complete.
 qz_architect.tools.preparation_counting=Counted so far; still resolving
+qz_architect.tools.preparation_lower_bound=Known minimum
 qz_architect.tools.preparation_counted=Counted need, at least
 qz_architect.tools.preparation_missing_counted=Counted shortage, at least
 qz_architect.tools.preview_status=Preview capability feedback

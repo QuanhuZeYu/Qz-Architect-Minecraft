@@ -371,6 +371,7 @@ qz_architect.tools.supply_unresolved=仍有 %s 项内容尚未解算
 qz_architect.tools.supply_reconstruction_unavailable=部分物品暂缺精确重建能力，已保留材料缺口
 qz_architect.tools.preparation_progress=正在统计：格位 %s/%s，附加记录 %s/%s，已归并 %s 行。当前数量为已统计下界，完成后开放按需求补料。
 qz_architect.tools.preparation_counting=已统计，继续解算中
+qz_architect.tools.preparation_lower_bound=已确认下限
 qz_architect.tools.preparation_counted=已统计需求至少
 qz_architect.tools.preparation_missing_counted=已统计缺口至少
 qz_architect.tools.preview_status=预览能力反馈

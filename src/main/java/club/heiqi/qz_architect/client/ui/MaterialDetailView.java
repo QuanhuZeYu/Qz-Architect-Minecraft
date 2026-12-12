@@ -60,7 +60,7 @@ final class MaterialDetailView {
                 .details(text, item.get().material.damage, item.get().material.dataBytes() > 0, item.get().key),
             true);
         ui.text(body, () -> text.text(model.reference.get() ? "materials_reference_hint"
-            : MaterialPreparationView.state(item.get())), false);
+            : MaterialPreparationView.state(item.get(), model.known.get())), false);
         MaterialPreparationView.metrics(ui, text, body, item,
             () -> model.snapshot.get() != null && model.snapshot.get().remaining, model.reference);
         SceneNode transfer = PanelStyle.column()

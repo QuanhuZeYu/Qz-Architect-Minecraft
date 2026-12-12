@@ -160,6 +160,13 @@ abstract class InstanceDemandSelection implements MaterialDemandResolver.Selecti
     protected abstract Resolution selectContents(ConstructionData.Target target, Resolution full) throws IOException;
 
     @Override
+    public final boolean acceptsEmptyAttachment(String contract) {
+        // 只有静态来源凭据沿无投影的 extra(full) 原样返回；动态观察仍消费原正文路径。
+        return tracking() == club.heiqi.qz_architect.core.construction.ConstructionConfig.Tracking.STATIC
+            && ("forge:creative_block_source".equals(contract) || "forge:block_source".equals(contract));
+    }
+
+    @Override
     public final Resolution extra(Resolution full) {
         if (full.rows.isEmpty() && full.resolved) return full;
         unsupported++;

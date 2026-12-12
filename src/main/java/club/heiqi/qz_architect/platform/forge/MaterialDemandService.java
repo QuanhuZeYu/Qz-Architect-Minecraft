@@ -113,7 +113,7 @@ final class MaterialDemandService implements AutoCloseable {
         for (String contract : new String[] { "forge:creative_block_source", "forge:block_source" })
             resolver.register(
                 club.heiqi.qz_architect.core.content.ContentRecord.ANNEX, contract, "qz:forge", null,
-                unit -> MaterialDemandResolver.Resolution.empty());
+                MaterialDemandResolver.Capability.empty());
         cache = newCache();
     }
 
