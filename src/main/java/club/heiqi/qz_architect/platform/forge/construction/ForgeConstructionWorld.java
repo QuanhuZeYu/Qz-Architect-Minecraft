@@ -7,14 +7,12 @@ import java.util.List;
 
 import net.minecraft.block.Block;
 import club.heiqi.qz_architect.platform.forge.instance.ForgeMaterialSupplies;
-import net.minecraft.tileentity.TileEntityChest;
 import net.minecraft.world.WorldServer;
 
 import club.heiqi.qz_architect.core.construction.ConstructionCapability;
 import club.heiqi.qz_architect.core.construction.ConstructionCapability.Action;
 import club.heiqi.qz_architect.core.construction.ConstructionCapability.Disposition;
 import club.heiqi.qz_architect.core.construction.ConstructionCapability.Outcome;
-import club.heiqi.qz_architect.core.construction.ConstructionCapability.Placement;
 import club.heiqi.qz_architect.core.construction.ConstructionData.Actual;
 import club.heiqi.qz_architect.core.construction.ConstructionData.Interpretation;
 import club.heiqi.qz_architect.core.construction.ConstructionData.Target;
@@ -98,7 +96,7 @@ public final class ForgeConstructionWorld implements ConstructionCapability.Sour
         if (closed) throw new IOException("建造世界用途已关闭");
     }
 
-    private int[] position(Target target) throws IOException {
+    int[] position(Target target) throws IOException {
         long[] p = fixed.transform.cell(target.x, target.y, target.z);
         if (p[0] < -30000000 || p[0] >= 30000000
             || p[2] < -30000000
@@ -172,7 +170,7 @@ public final class ForgeConstructionWorld implements ConstructionCapability.Sour
         result.add(new int[] { (x - 18) >> 4, (z - 18) >> 4, (x + 33) >> 4, (z + 33) >> 4 });
     }
 
-    private Actual at(Target target, int[] p) throws IOException {
+    Actual at(Target target, int[] p) throws IOException {
         if (target.content != null && club.heiqi.qz_architect.core.construction.InventoryConstruction.CONTRACT.equals(target.content.contract))
             return ForgeInventoryConstruction.read(world, p, target, content, player == null ? fixed.owner : player.profile.getId());
         Block block = world.getBlock(p[0], p[1], p[2]);
@@ -274,42 +272,9 @@ public final class ForgeConstructionWorld implements ConstructionCapability.Sour
             current.solidSupport, observed, current.replaceable, current.problem);
     }
 
-    private static boolean same(Actual a, Actual b) {
-        return a.identity.equals(b.identity) && java.util.Objects.equals(a.state, b.state)
-            && a.sourceToken == b.sourceToken
-            && a.tileEntity == b.tileEntity
-            && a.solidSupport == b.solidSupport
-            && a.replaceable == b.replaceable;
-    }
-
-    private static boolean air(Actual value) {
-        return value.identity.equals("minecraft:air") && !value.tileEntity;
-    }
-
-    private static boolean matches(Actual value, Placement target) {
-        club.heiqi.qz_architect.core.content.SemanticValue state = target.target.interpretation == null ? target.state
-            : target.target.interpretation.comparisonState();
-        return value.identity.equals(target.identity) && state.equals(value.state)
-            && value.tileEntity == target.tileEntity;
-    }
-
-    /** 仅单格既存所属主体可声明配置；每次都以当前固定观测重判，不成为替换通行证。 */
-    private boolean canConfigure(Action action, Placement member, Actual before, Mode mode) {
-        return action.placements.size() == 1
-            && (mode == Mode.CREATIVE || content.customInstallation(action.identity, mode))
-            && member.identity.equals(action.identity) && before.identity.equals(member.identity)
-            && (before.tileEntity || content.internalTileEntity(member.target.interpretation))
-            && content.canConfigure(before, mode);
-    }
-
-    private boolean live() { return !closed && (player == null || player.valid.getAsBoolean()); }
-
-    private Outcome unavailableActor(boolean written) {
-        if (player == null || ForgeBlockInstallation.findActor(world, player.profile.getId()) != null) return null;
-        String reason = "施工作者不在当前服务器世界，无法执行真实玩家配置";
-        return written
-            ? new Outcome(Disposition.UNKNOWN, false, Collections.emptyList(), Collections.emptyList(), reason + "，已受理写入，保留预扣")
-            : unchanged(reason + "，未发起写入");
+    private boolean live() {
+        return !closed && (player == null || player.valid.getAsBoolean()
+            && ForgeBlockInstallation.findActor(world, player.profile.getId()) != null);
     }
 
     private static Outcome unchanged(String reason) {
@@ -320,8 +285,6 @@ public final class ForgeConstructionWorld implements ConstructionCapability.Sour
     public Outcome execute(Action action) throws IOException {
         requireHost();
         if (!live()) return unchanged("当前施工玩家授权已失效，未发起写入");
-        Outcome actorProblem = unavailableActor(false);
-        if (actorProblem != null) return actorProblem;
         for (club.heiqi.qz_architect.core.construction.ConstructionData.Material material : action.materials) {
             String problem = supplies.problem(material);
             if (!problem.isEmpty()) return unchanged(problem);
@@ -338,143 +301,8 @@ public final class ForgeConstructionWorld implements ConstructionCapability.Sour
             if (!chunks.holds(p[0], p[2])) throw new IOException("库存动作必需区块未持有占用");
             return ForgeInventoryConstruction.execute(world, p, action, content, player == null ? null : player.profile.getId(), this::live);
         }
-        if (action.force && mode != Mode.CREATIVE) throw new IOException("生存实例不得执行强制覆盖");
-        boolean survival = mode == Mode.SURVIVAL, allAir = true;
-        List<int[]> positions = new ArrayList<>();
-        List<Block> blocks = new ArrayList<>();
-        int[] metadata = new int[action.placements.size()];
-        // 整组位置先准备完整，成员的邻接检查才能安全访问后续格位。
-        for (Placement member : action.placements) {
-            int[] p = position(member.target);
-            for (int[] prior : positions)
-                if (prior[0] == p[0] && prior[1] == p[1] && prior[2] == p[2]) throw new IOException("安装组包含重复格位");
-            positions.add(p);
-        }
-        int prepared = 0;
-        for (Placement member : action.placements) {
-            int[] p = positions.get(prepared);
-            if (!chunks.holds(p[0], p[2])) throw new IOException("动作必需区块未持有占用");
-            Actual before = at(member.target, p);
-            if (!same(before, member.expected)) return unchanged("现场已变化，未发起写入");
-            if (survival && member.identity.equals("minecraft:air") && !matches(before, member))
-                return unchanged("生存建造保留目标空气格现场，未发起写入");
-            Interpretation intent = member.target.interpretation;
-            String installation = intent == null ? member.identity : content.installationIdentity(intent);
-            Block target = installation == null ? null : (Block) Block.blockRegistry.getObject(installation);
-            if (target == null || !installation.equals(Block.blockRegistry.getNameForObject(target)))
-                return unchanged("目标方块安装能力不可用：" + member.identity);
-            int encoded = intent == null ? content.encode(member.identity, member.state) : content.encode(intent);
-            if (encoded < 0) return unchanged("宿主不能编码目标语义姿态：" + member.identity);
-            metadata[prepared++] = encoded;
-            metadataStorage.require(installation, encoded);
-            String installationProblem = intent == null
-                ? target.hasTileEntity(encoded) == member.tileEntity ? "" : "目标附加状态与宿主安装能力不符"
-                : content.installationProblem(intent, encoded, target.hasTileEntity(encoded));
-            if (!installationProblem.isEmpty()) return unchanged(installationProblem);
-            boolean configuring = canConfigure(action, member, before, mode);
-            allAir &= before.replaceable || configuring;
-            boolean chest = member.identity.equals("minecraft:chest")
-                || member.identity.equals("minecraft:trapped_chest");
-            if (survival && chest) {
-                String pairing = ForgeChestInstallation.problem(action.placements, positions, member, p);
-                if (!pairing.isEmpty()) return unchanged(pairing);
-                // 组内成员由整体动作受理；组外旧箱继续保持完整。
-                int[][] neighbors = { { p[0] - 1, p[2] }, { p[0] + 1, p[2] }, { p[0], p[2] - 1 }, { p[0], p[2] + 1 } };
-                for (int[] neighbor : neighbors) {
-                    chunks.acquire(neighbor[0], neighbor[1]);
-                    if (world.getBlock(neighbor[0], p[1], neighbor[1]) == target
-                        && !ForgeChestInstallation.contains(action.placements, positions, member.identity,
-                            neighbor[0], p[1], neighbor[1]))
-                        return unchanged("组外相邻箱体会受安装回调影响，保留现场");
-                }
-            }
-            if (chest && before.identity.equals(member.identity)
-                && !(world.getTileEntity(p[0], p[1], p[2]) instanceof TileEntityChest))
-                return unchanged("箱体现场方块实体类型不支持");
-            boolean configuration = before.identity.equals(member.identity)
-                && (member.tileEntity && before.tileEntity || content.internalTileEntity(intent)
-                    && world.getBlock(p[0], p[1], p[2]) == target && world.getTileEntity(p[0], p[1], p[2]) != null);
-            if (!survival && !action.force && !matches(before, member) && !configuration && !air(before))
-                return unchanged("现场主体冲突，未发起写入");
-            if (!configuring && !before.solidSupport) return unchanged("目标安装缺少支撑或放置条件，未发起写入");
-            blocks.add(target);
-        }
-        // 可替换空间或明确声明的单格既存配置才能受理；其它不可替换主体继续保留。
-        if (survival) {
-            if (!allAir) return unchanged("生存安装组包含不可替换方块，保留整组现场");
-        }
-        if (content.customInstallation(action.identity, mode)) {
-            int[] p = positions.get(0);
-            // 物品安装由内容适配器负责；成功、半写或回调异常都保留同一个更新归属。
-            actorProblem = unavailableActor(false);
-            if (actorProblem != null) return actorProblem;
-            placement.configured(p[0], p[1], p[2]);
-            return content.install(world, p, action, player == null ? null : player.profile.getId(), this::live);
-        }
-        boolean accepted = false;
-        for (int i = 0; i < action.placements.size(); i++) {
-            Placement member = action.placements.get(i);
-            int[] p = positions.get(i);
-            Actual before = at(member.target, p);
-            // 前一个成员的宿主回调也可能改变后续格位；写入前再次核对可替换事实与观测凭证。
-            if (survival && (!before.replaceable || !same(before, member.expected)))
-                return accepted
-                    ? new Outcome(
-                        Disposition.UNKNOWN,
-                        false,
-                        Collections.emptyList(),
-                        Collections.emptyList(),
-                        "安装期间成员被改变，保留现场，已扣材料不退")
-                    : unchanged("写入前现场已变化，未发起写入");
-            // 前一成员的回调可能改变主体或支撑；重新确认既存配置资格，其余动作复核目标支撑。
-            boolean freshConfiguring = canConfigure(action, member, before, mode);
-            if (!freshConfiguring && !before.solidSupport) return accepted
-                ? new Outcome(Disposition.UNKNOWN, false, Collections.emptyList(), Collections.emptyList(),
-                    "安装期间目标支撑已变化，保留现场与已预扣材料")
-                : unchanged("写入前目标安装缺少支撑或放置条件，未发起写入");
-            if (!survival && matches(before, member)) continue;
-            // 创造配置保留当前 TE 与库存；组合安装完全部成员后统一通知，保护床的完整组成。
-            actorProblem = unavailableActor(accepted);
-            if (actorProblem != null) return actorProblem;
-            boolean written;
-            if (!survival && before.identity.equals(member.identity)
-                && (member.tileEntity && before.tileEntity || content.internalTileEntity(member.target.interpretation)
-                    && world.getBlock(p[0], p[1], p[2]) == blocks.get(i) && world.getTileEntity(p[0], p[1], p[2]) != null))
-                written = placement.metadata(p[0], p[1], p[2], metadata[i]);
-            else written = placement.place(p[0], p[1], p[2], blocks.get(i), metadata[i], ForgeBlockPlacement.Policy.INSTALL, null);
-            if (!written) return accepted
-                ? new Outcome(Disposition.UNKNOWN, false, Collections.emptyList(), Collections.emptyList(),
-                    "宿主只受理了部分组合安装动作，保留预扣")
-                : unchanged("宿主未受理安装动作");
-            accepted = true;
-            // 受理回执即自身执行事实；世界后续变化由动态材料观察承担。
-            if (written) {
-                actorProblem = unavailableActor(accepted);
-                if (actorProblem != null) return actorProblem;
-                placement.metadata(p[0], p[1], p[2], metadata[i]);
-                if (member.tileEntity) {
-                    placement.configured(p[0], p[1], p[2]);
-                    ForgeBlockInstallation.configure(
-                    world.getTileEntity(p[0], p[1], p[2]),
-                    (String) Block.blockRegistry.getNameForObject(blocks.get(i)),
-                    member.state,
-                    metadata[i], content.adapter(member.identity), player == null ? null : player.profile.getId());
-                }
-            }
-        }
-        Throwable updateProblem = null;
-        try {
-            // 第二箱的 onBlockAdded 会改动第一箱方向；全组就位后统一恢复目标朝向。
-            ForgeChestInstallation.orient(world, action.placements, positions, metadata);
-            for (int i = 0; i < action.placements.size(); i++) {
-                int[] p = positions.get(i);
-                placement.notifyNeighbors(p[0], p[1], p[2], blocks.get(i), false);
-            }
-        } catch (RuntimeException error) {
-            // 写入已受理，后续通知异常只附在回执上，不撤回自身执行记录或重新扣料。
-            updateProblem = new IOException("安装已执行，宿主后续更新异常", error);
-        }
-        return new Outcome(Disposition.APPLIED, true, action.materials, action.returned, "", updateProblem);
+        return new ForgePlacementGroup(this, world, chunks, placement, metadataStorage, content, mode,
+            player == null ? null : player.profile.getId(), this::live, action).execute();
     }
 
     private java.util.function.Consumer<Throwable> updateProblem = error -> {};

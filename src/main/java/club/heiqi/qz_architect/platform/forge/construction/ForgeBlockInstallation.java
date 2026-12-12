@@ -84,20 +84,19 @@ final class ForgeBlockInstallation {
         return ForgeDirection.UNKNOWN;
     }
 
-    static void configure(TileEntity tile, String identity, SemanticValue state, int metadata, ForgeBlockContent.Adapter adapter) throws IOException {
-        configure(tile, identity, state, metadata, adapter, null);
-    }
-
-    static void configure(TileEntity tile, String identity, SemanticValue state, int metadata, ForgeBlockContent.Adapter adapter, UUID actor) throws IOException {
+    static void configure(TileEntity tile, String identity, SemanticValue state, int metadata,
+        ForgeBlockContent.Adapter adapter, UUID actor, java.util.function.BooleanSupplier live) throws IOException {
         if (tile == null) throw new IOException("安装主体没有生成声明的方块实体：" + identity);
         World world = tile.getWorldObj();
-        requireActor(world, actor);
+        requireConfiguration(world, actor, live);
         if (club.heiqi.qz_architect.content.vanilla.VanillaChestNames.supports(identity)) {
             ForgeChestNames.configure(tile, state);
+            requireConfiguration(world, actor, live);
             return;
         }
         NBTTagCompound fresh = new NBTTagCompound();
         tile.writeToNBT(fresh);
+        requireConfiguration(world, actor, live);
         boolean changed = false;
         if (club.heiqi.qz_architect.content.vanilla.VanillaSignText.sign(identity)) {
             club.heiqi.qz_architect.platform.forge.content.ForgeSignText.write(fresh, state);
@@ -124,23 +123,32 @@ final class ForgeBlockInstallation {
             changed = true;
         }
         if (adapter != null) changed |= adapter.configure(tile, fresh, state, metadata, actor);
-        requireActor(world, actor);
+        requireConfiguration(world, actor, live);
         if (changed) {
             Object token = adapter == null ? null : adapter.prepareConfiguration(tile, state, metadata, actor);
-            requireActor(world, actor);
+            requireConfiguration(world, actor, live);
             tile.getBlockType();
+            requireConfiguration(world, actor, live);
             tile.setWorldObj(null);
             try {
+                requireConfiguration(world, actor, live);
                 tile.readFromNBT(fresh);
             } finally {
                 tile.setWorldObj(world);
             }
             // 只在原生读取成功、世界引用恢复后处理派生状态；后置失败仍保留已变更NBT，异常交原执行边界。
+            requireConfiguration(world, actor, live);
             tile.markDirty();
-            requireActor(world, actor);
+            requireConfiguration(world, actor, live);
             if (adapter != null) adapter.afterConfiguration(tile, state, metadata, token, actor);
-            requireActor(world, actor);
+            requireConfiguration(world, actor, live);
         }
+    }
+
+    private static void requireConfiguration(World world, UUID actor, java.util.function.BooleanSupplier live)
+        throws IOException {
+        if (!live.getAsBoolean()) throw new ForgeBlockContent.HostEncodingGap("施工资格失效或安装主体已变化");
+        requireActor(world, actor);
     }
 
     /** 只解析本世界当前在线的真实玩家；null 保留旧无施工作者调用的兼容行为。 */

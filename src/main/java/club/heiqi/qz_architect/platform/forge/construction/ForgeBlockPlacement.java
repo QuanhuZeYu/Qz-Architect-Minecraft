@@ -72,9 +72,14 @@ final class ForgeBlockPlacement {
 
     boolean metadata(int x, int y, int z, int metadata) {
         requireHost();
-        boolean changed = world.setBlockMetadataWithNotify(x, y, z, metadata, 0);
-        if (changed) changed(x, y, z, true, true);
-        return changed;
+        try {
+            boolean changed = world.setBlockMetadataWithNotify(x, y, z, metadata, 0);
+            if (changed) changed(x, y, z, true, true);
+            return changed;
+        } catch (RuntimeException | Error error) {
+            changed(x, y, z, true, true);
+            throw error;
+        }
     }
 
     void tile(int x, int y, int z, TileEntity tile) {
