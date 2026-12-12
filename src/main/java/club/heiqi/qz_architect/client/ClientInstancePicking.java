@@ -22,7 +22,7 @@ final class ClientInstancePicking {
         UUID selected = null;
         double nearest = Math.min(reach, blockDistance + FACE_EPSILON);
         for (InstanceFacts facts : instances) {
-            if (facts.dimension != dimension || !facts.contentAvailable()) continue;
+            if (facts.dimension != dimension || !facts.contentAvailable() || facts.id.equals(workspace.hidden())) continue;
             InstanceView view = workspace.view(facts.id);
             if (view == null || !view.enabled || view.opacity == 0) continue;
             long[] a = facts.transform.cell(0, 0, 0);

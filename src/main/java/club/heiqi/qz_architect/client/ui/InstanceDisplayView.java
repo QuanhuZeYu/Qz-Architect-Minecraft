@@ -51,6 +51,7 @@ final class InstanceDisplayView {
                 if (model.available()) model.configure(model.view().enabled(enabled));
             }, false).bind(NodeBinding.value(model::available, SceneNode::enabled)));
         ui.label(visible, "view_enabled", false);
+        ui.label(visibility, "world_keys", true);
         List<SceneRadioGroup.Option<InstanceFacts.Display>> modes = Arrays.asList(
             new SceneRadioGroup.Option<>(InstanceFacts.Display.TERRAIN, () -> text.text("view_terrain"), model::available),
             new SceneRadioGroup.Option<>(InstanceFacts.Display.PER_BLOCK, () -> text.text("view_blocks"), model::available));

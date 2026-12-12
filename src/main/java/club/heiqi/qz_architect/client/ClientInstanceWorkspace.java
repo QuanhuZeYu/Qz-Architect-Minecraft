@@ -34,6 +34,7 @@ public final class ClientInstanceWorkspace {
     private InstanceSnapshot snapshot;
     private long generation;
     private IssueMarker marker;
+    private UUID hidden;
 
     /** 临时指示物不覆盖投影的可见性、图层或透明度。渲染只读已确认的世界格。 */
     static final class IssueMarker {
@@ -69,6 +70,11 @@ public final class ClientInstanceWorkspace {
     public ReadableSignal<Boolean> assisting() { return assisting; }
     public ReadableSignal<String> feedback() { return feedback; }
     long generation() { return generation; }
+
+    boolean current(SingleplayerSession active, Object currentWorld, Object currentPlayer, int currentDimension) {
+        return session != null && session == active && session.ready() && world == currentWorld && player == currentPlayer
+            && dimension == currentDimension;
+    }
 
     public void update(SingleplayerSession available, Object currentWorld, Object currentPlayer, int currentDimension) {
         if (available != null && !available.ready()) available = null;
@@ -106,6 +112,7 @@ public final class ClientInstanceWorkspace {
         if (!java.util.Objects.equals(selected.get(), value)) {
             deselected.run();
             clearMarker();
+            hide(false);
             selected.set(value);
             assisting.set(false);
             feedback.set("");
@@ -190,6 +197,15 @@ public final class ClientInstanceWorkspace {
 
     void clearMarker() {
         marker = null;
+    }
+
+    /** 按住临时隐藏仅遮住当前对象，不重写显示设置、分层或回收其网格。 */
+    void hide(boolean down) {
+        hidden = down ? selected.get() : null;
+    }
+
+    UUID hidden() {
+        return hidden;
     }
 
     public InstanceView view(UUID id) {

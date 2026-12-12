@@ -81,18 +81,12 @@ final class InstanceDisplayModel implements AutoCloseable {
 
     boolean canShiftLayer(boolean next) {
         InstanceView view = view(), bounds = heightBounds.get();
-        if (!available() || bounds == null || !view.layered || view.minY < bounds.minY || view.maxY > bounds.maxY)
-            return false;
-        return next ? view.maxY < bounds.maxY : view.minY > bounds.minY;
+        return available() && bounds != null && view.canShift(bounds, next);
     }
 
     void shiftLayer(boolean next) {
         if (!canShiftLayer(next)) return;
-        InstanceView view = view();
-        // 先比较有效边界，再同向移动两端；不计算可能跨越 long 全域的区间宽度。
-        long min = next ? Math.incrementExact(view.minY) : Math.decrementExact(view.minY);
-        long max = next ? Math.incrementExact(view.maxY) : Math.decrementExact(view.maxY);
-        configure(view.layers(true, min, max));
+        configure(view().shift(heightBounds.get(), next));
         minimum.reset(Long.toString(view().minY));
         maximum.reset(Long.toString(view().maxY));
     }

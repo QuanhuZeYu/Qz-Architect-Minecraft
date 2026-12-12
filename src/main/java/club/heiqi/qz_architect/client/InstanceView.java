@@ -45,6 +45,26 @@ public final class InstanceView {
         return new InstanceView(enabled, opacity, display, value, minimum, maximum);
     }
 
+    /** 同向移动两端，区间越界时交由用户重新选层，不计算可能溢出的跨度。 */
+    public boolean canShift(InstanceView bounds, boolean up) {
+        if (!layered || minY < bounds.minY || maxY > bounds.maxY) return false;
+        return up ? maxY < bounds.maxY : minY > bounds.minY;
+    }
+
+    public InstanceView shift(InstanceView bounds, boolean up) {
+        if (!canShift(bounds, up)) return this;
+        long step = up ? 1 : -1;
+        return layers(true, minY + step, maxY + step);
+    }
+
+    /** 快捷键从全部高度或已移出实例的旧区间进入时，先显示起始端的一层。 */
+    InstanceView step(InstanceFacts current, boolean up) {
+        InstanceView bounds = defaults(current);
+        if (layered && minY >= bounds.minY && maxY <= bounds.maxY) return shift(bounds, up);
+        long first = up ? bounds.minY : bounds.maxY;
+        return layers(true, first, first);
+    }
+
     boolean contains(SpatialTransform transform, long x, long y, long z) {
         if (!layered) return true;
         long height = transform.cell(x, y, z)[1];

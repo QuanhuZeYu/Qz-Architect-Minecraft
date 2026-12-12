@@ -34,6 +34,10 @@ public final class ToolController {
         return movement.holds(instance);
     }
 
+    boolean moving() {
+        return movement.active();
+    }
+
     club.heiqi.qz_architect.core.space.SpatialTransform moveTransform(UUID instance,
         club.heiqi.qz_architect.core.space.SpatialTransform original) {
         return movement.transform(instance, original);

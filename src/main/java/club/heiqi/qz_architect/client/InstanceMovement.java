@@ -37,6 +37,7 @@ final class InstanceMovement {
         final int dimension, slot;
         final InstanceFacts original;
         final InstanceSnap snap;
+        final boolean returnToPanel;
         double right, up, forward;
         double offsetX, offsetY, offsetZ;
         SpatialTransform preview;
@@ -45,6 +46,7 @@ final class InstanceMovement {
         Grab(SingleplayerSession session, Minecraft mc, InstanceFacts facts, InstanceSnap snap) {
             id = facts.id;
             this.snap = snap;
+            returnToPanel = mc.currentScreen != null;
             this.session = session;
             world = mc.theWorld;
             player = mc.thePlayer;
@@ -235,7 +237,7 @@ final class InstanceMovement {
         if (grab != value) return;
         cancel();
         ClientRuntime.tell(message);
-        ToolPanels.openInstance(runtime, value.id, message);
+        if (value.returnToPanel) ToolPanels.openInstance(runtime, value.id, message);
     }
 
     void cancel() {

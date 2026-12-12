@@ -186,7 +186,8 @@ final class PlacementAssist {
         return mc.isSingleplayer() && mc.theWorld != null && mc.thePlayer != null && mc.playerController != null
             && mc.currentScreen == null && !mc.thePlayer.isUsingItem() && facts != null
             && facts.dimension == mc.thePlayer.dimension && runtime.session() != null
-            && runtime.session().ready() && !runtime.toolController().moving(facts.id);
+            && runtime.session().ready() && !runtime.toolController().moving(facts.id)
+            && !facts.id.equals(runtime.workspace().hidden());
     }
 
     private boolean current(Intent intent) {

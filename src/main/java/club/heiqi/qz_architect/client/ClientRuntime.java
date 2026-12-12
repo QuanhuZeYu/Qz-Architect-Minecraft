@@ -20,6 +20,8 @@ import net.minecraft.client.resources.IReloadableResourceManager;
 import net.minecraft.client.resources.IResourceManagerReloadListener;
 import net.minecraft.entity.EntityLivingBase;
 import net.minecraft.util.ChatComponentText;
+import net.minecraft.util.MovingObjectPosition;
+import net.minecraft.util.Vec3;
 import net.minecraftforge.client.event.RenderWorldLastEvent;
 import net.minecraftforge.common.MinecraftForge;
 
@@ -45,6 +47,7 @@ public final class ClientRuntime {
 
     private club.heiqi.qz_architect.core.tool.SingleplayerSession singleplayer;
     private final ToolController toolController = new ToolController(this);
+    private final InstanceShortcuts shortcuts = new InstanceShortcuts(this);
     private PreviewCoordinator previews;
     private ClientInstanceWorkspace workspace;
     private SiteProjection projection;
@@ -67,10 +70,14 @@ public final class ClientRuntime {
         return previews.instance(instance);
     }
 
-    /** 工作台配置先变化，预览按预算轮转同步。两者未对齐时不能使用旧分层或已经隐藏的格网。 */
     private PreviewSession visibleSession(InstanceFacts current) {
+        return current != null && current.id.equals(workspace.selected().get()) ? matchingSession(current) : null;
+    }
+
+    /** 工作台配置先变化，预览按预算轮转同步。两者未对齐时不能使用旧分层或已经隐藏的格网。 */
+    private PreviewSession matchingSession(InstanceFacts current) {
         if (current == null || !current.contentAvailable() || singleplayer == null || !singleplayer.ready()
-            || !current.id.equals(workspace.selected().get()) || singleplayer.instances().find(current.id) != current) {
+            || current.id.equals(workspace.hidden()) || singleplayer.instances().find(current.id) != current) {
             return null;
         }
         InstanceView view = workspace.view(current.id);
@@ -98,6 +105,31 @@ public final class ClientRuntime {
             mc.thePlayer.getLook(1), mc.objectMouseOver, distance, false);
         if (hit == null) return false;
         workspace.pin(current, hit.local);
+        return true;
+    }
+
+    /** 世界快捷键只在已显示的投影网格中选最近的一格。先核实格位，再切工作对象。 */
+    boolean pinTarget() {
+        Minecraft mc = Minecraft.getMinecraft();
+        if (mc.objectMouseOver != null && mc.objectMouseOver.typeOfHit == MovingObjectPosition.MovingObjectType.ENTITY) {
+            return false;
+        }
+        Vec3 eye = mc.thePlayer.getPosition(1), look = mc.thePlayer.getLook(1);
+        double reach = mc.playerController.getBlockReachDistance();
+        InstanceFacts picked = null;
+        PreviewPicking.Hit nearest = null;
+        for (PreviewSession preview : previews.visible()) {
+            InstanceFacts item = preview.facts;
+            if (item == null || item.dimension != mc.thePlayer.dimension || matchingSession(item) != preview) continue;
+            PreviewPicking.Hit hit = ClientInstancePicking.projected(item, preview, eye, look, mc.objectMouseOver, reach, false);
+            if (hit == null || nearest != null && (hit.distance > nearest.distance
+                || hit.distance == nearest.distance && !item.id.equals(workspace.selected().get()))) continue;
+            nearest = hit;
+            picked = item;
+        }
+        if (picked == null) return false;
+        workspace.select(picked.id);
+        workspace.pin(picked, nearest.local);
         return true;
     }
 
@@ -220,12 +252,22 @@ public final class ClientRuntime {
     @SubscribeEvent(priority = cpw.mods.fml.common.eventhandler.EventPriority.LOWEST)
     public void assistKey(cpw.mods.fml.common.gameevent.InputEvent.KeyInputEvent event) {
         // 键盘保留原版 KeyBinding 接纳后的入口，与 Forge 鼠标共用按下归属和单次意图生命周期。
-        uiDomain.execute(placementAssist::keyInput);
+        uiDomain.execute(() -> {
+            shortcuts.input();
+            placementAssist.keyInput();
+        });
+    }
+
+    @SubscribeEvent(priority = cpw.mods.fml.common.eventhandler.EventPriority.LOWEST)
+    public void shortcutMouse(cpw.mods.fml.common.gameevent.InputEvent.MouseInputEvent event) {
+        uiDomain.execute(shortcuts::input);
     }
 
     @SubscribeEvent
     public void moveScreen(net.minecraftforge.client.event.GuiOpenEvent event) {
-        if (event.gui != null) uiDomain.execute(() -> {
+        uiDomain.execute(() -> {
+            shortcuts.screenChanged();
+            if (event.gui == null) return;
             toolController.cancelMove();
             placementAssist.cancel();
             workspace.clearMarker();
@@ -428,6 +470,7 @@ public final class ClientRuntime {
                 previews.changed();
             }, () -> {
                 pivotCell = null;
+                shortcuts.deselected();
                 projection.stop();
             });
         });
@@ -603,6 +646,7 @@ public final class ClientRuntime {
             singleplayer = null;
             covers.session(null);
             workspace.update(null, null, null, Integer.MIN_VALUE);
+            shortcuts.deselected();
             placementAssist.cancel();
             toolController.disconnected();
             backend.clearSelection();
@@ -633,6 +677,7 @@ public final class ClientRuntime {
         long now = System.nanoTime();
         reconcileWorldPreviews(mc, now + Math.max(0, deadline - now) / 4);
         toolController.tick();
+        shortcuts.tick();
         placementAssist.tick();
         prepareCaptureSelection(mc);
         if (mc.theWorld == null || mc.thePlayer == null) {
@@ -692,7 +737,8 @@ public final class ClientRuntime {
         double y = eye.lastTickPosY + (eye.posY - eye.lastTickPosY) * t;
         double z = eye.lastTickPosZ + (eye.posZ - eye.lastTickPosZ) * t;
         backend.selection(x, y, z);
-        backend.render(previews.visible(), x, y, z, budgetNanos);
+        backend.render(previews.visible(), workspace.hidden(), x, y, z, budgetNanos);
+        if (workspace.hidden() != null) return;
         backend.site(projection.overlay(), x, y, z);
         boolean visible = backend.pivot(pivotCell, x, y, z);
         InstanceSnap snap = toolController.snap();

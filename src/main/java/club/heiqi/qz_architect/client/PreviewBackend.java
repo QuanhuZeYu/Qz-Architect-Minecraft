@@ -6,6 +6,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.TextureMap;
@@ -405,6 +406,7 @@ public final class PreviewBackend {
     private final PreviewFrustum frustum = new PreviewFrustum();
     private final Runnable sceneDraw = this::drawScene, sectionDraw = this::drawSections;
     private Collection<PreviewSession> renderingSessions;
+    private UUID hidden;
     private double cameraX, cameraY, cameraZ;
     private long preparationDeadline, renderNanos, maxRenderNanos, candidateFaces, submittedFaces;
     private int drawCalls, prepareCursor, totalSections, culledSections;
@@ -461,8 +463,14 @@ public final class PreviewBackend {
         return viewRevision;
     }
 
-    public void render(Collection<PreviewSession> sessions, double cx, double cy, double cz, long budgetNanos) {
+    private boolean displayed(PreviewSession session) {
+        return session.active && session.transform != null && session.opacity > 0
+            && (hidden == null || !hidden.equals(session.instance));
+    }
+
+    void render(Collection<PreviewSession> sessions, UUID hidden, double cx, double cy, double cz, long budgetNanos) {
         long start = System.nanoTime(), deadline = start + budgetNanos;
+        this.hidden = hidden;
         drawCalls = totalSections = culledSections = 0;
         candidateFaces = submittedFaces = 0;
         renderingSessions = sessions;
@@ -483,7 +491,7 @@ public final class PreviewBackend {
             }
             frustum.capture();
             boolean moved = false;
-            for (PreviewSession s : sessions) if (s.active && s.transform != null && s.opacity > 0) {
+            for (PreviewSession s : sessions) if (displayed(s)) {
                 s.syncOrientation();
                 s.bounds.update(s.transform, s.sx, s.sy, s.sz);
                 s.scanPosition = s.bounds
@@ -518,6 +526,7 @@ public final class PreviewBackend {
             state.run(sceneDraw);
         } finally {
             renderingSessions = null;
+            this.hidden = null;
             commands.clear();
             renderNanos = System.nanoTime() - start;
             maxRenderNanos = Math.max(maxRenderNanos, renderNanos);
@@ -584,7 +593,7 @@ public final class PreviewBackend {
             GL11.glDisable(GL11.GL_POLYGON_OFFSET_FILL);
             GL11.glDisable(GL11.GL_TEXTURE_2D);
             // 差异已有独立描边，整图外框会把筛掉的格和已满足项再次染色。
-            for (PreviewSession s : renderingSessions) if (s.active && s.transform != null && s.opacity > 0 && s.projection == null) {
+            for (PreviewSession s : renderingSessions) if (displayed(s) && s.projection == null) {
                 s.bounds.overlay
                     .camera(cameraX, cameraY, cameraZ, Math.max(1f, Minecraft.getMinecraft().displayHeight / 720f));
                 s.bounds.overlay.run();
