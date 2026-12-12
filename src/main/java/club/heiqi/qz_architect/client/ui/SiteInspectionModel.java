@@ -2,10 +2,13 @@ package club.heiqi.qz_architect.client.ui;
 
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 
 import club.heiqi.qz_architect.client.SiteProjection;
+import club.heiqi.qz_architect.core.construction.ConstructionStatus;
 import club.heiqi.qz_architect.core.construction.SiteInspection.Cell;
 import club.heiqi.qz_architect.core.construction.SiteInspection.Result;
+import club.heiqi.qz_architect.core.construction.SiteReview;
 import club.heiqi.qz_architect.core.instance.InstanceFacts;
 import club.heiqi.qz_architect.core.tool.SingleplayerSession;
 import club.heiqi.uilib.ui.reactive.Signal;
@@ -23,6 +26,13 @@ final class SiteInspectionModel {
     private SingleplayerSession.Query query = SingleplayerSession.Query.NONE;
     private InstanceFacts expected;
     private long generation;
+    private final Signal<Boolean> scanning, stopped;
+    private final Signal<String> reviewError;
+    private final Signal<SiteReview> lastReview;
+    private SingleplayerSession.Query survey = SingleplayerSession.Query.NONE;
+    private AtomicReference<SingleplayerSession.Outcome<SiteReview>> replies;
+    private InstanceFacts origin;
+    private ConstructionStatus round;
 
     SiteInspectionModel(ScenePageContext page, InstanceInteraction instance, InstancePort port) {
         this.instance = instance;
@@ -32,6 +42,95 @@ final class SiteInspectionModel {
         error = page.domain().signal("");
         loading = page.domain().signal(false);
         missed = page.domain().signal(false);
+        scanning = page.domain().signal(false);
+        stopped = page.domain().signal(false);
+        reviewError = page.domain().signal("");
+        lastReview = page.domain().signal(null);
+    }
+
+    ConstructionStatus record() {
+        return instance.constructionSource();
+    }
+
+    boolean canReview() {
+        return instance.actionable() && instance.facts.get().contentAvailable() && !instance.constructionBusy()
+            && !reviewing();
+    }
+
+    boolean reviewing() {
+        return scanning.get();
+    }
+
+    boolean stoppedReview() {
+        return stopped.get();
+    }
+
+    String reviewProblem() {
+        return reviewError.get();
+    }
+
+    SiteReview reviewed() {
+        return lastReview.get();
+    }
+
+    void review() {
+        instance.poll();
+        if (!canReview()) return;
+        clearReview();
+        origin = instance.facts.get();
+        round = record();
+        scanning.set(true);
+        // 每次申请独占一个回执槽。页面只取最新进度，取消后迟到的旧快照没有接收者。
+        AtomicReference<SingleplayerSession.Outcome<SiteReview>> inbox = new AtomicReference<>();
+        replies = inbox;
+        try {
+            survey = port.session().reviewSite(instance.id, origin.revision, inbox::set);
+        } catch (IllegalStateException unavailable) {
+            finishReview();
+            reviewError.set(unavailable.getMessage());
+        }
+    }
+
+    void cancelReview() {
+        pollReview();
+        if (!reviewing()) return;
+        finishReview();
+        stopped.set(true);
+    }
+
+    private void finishReview() {
+        survey.close();
+        survey = SingleplayerSession.Query.NONE;
+        replies = null;
+        scanning.set(false);
+    }
+
+    private void clearReview() {
+        finishReview();
+        origin = null;
+        round = null;
+        stopped.set(false);
+        reviewError.set("");
+        lastReview.set(null);
+    }
+
+    private void pollReview() {
+        if (origin == null) return;
+        if (!instance.current() || !port.session().ready() || port.session().instances().find(instance.id) != origin
+            || round != port.session().constructions().get(instance.id)) {
+            clearReview();
+            return;
+        }
+        if (!reviewing()) return;
+        SingleplayerSession.Outcome<SiteReview> outcome = replies.getAndSet(null);
+        if (outcome == null) return;
+        if (!outcome.success()) {
+            finishReview();
+            reviewError.set(outcome.error);
+            return;
+        }
+        lastReview.set(outcome.value);
+        if (outcome.value.processed == outcome.value.total) finishReview();
     }
 
     boolean available() {
@@ -91,7 +190,7 @@ final class SiteInspectionModel {
     }
 
     private void inspect(Cell selected) {
-        clear();
+        clearCell();
         if (selected == null) {
             missed.set(true);
             return;
@@ -127,13 +226,19 @@ final class SiteInspectionModel {
     }
 
     void synchronize() {
+        pollReview();
         if (expected == null) return;
         if (!instance.current() || !port.session().ready() || port.session().instances().find(instance.id) != expected) {
-            clear();
+            clearCell();
         }
     }
 
     void clear() {
+        clearReview();
+        clearCell();
+    }
+
+    void clearCell() {
         generation++;
         query.close();
         query = SingleplayerSession.Query.NONE;

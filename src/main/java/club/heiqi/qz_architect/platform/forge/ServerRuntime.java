@@ -29,6 +29,7 @@ import club.heiqi.qz_architect.core.capture.CaptureRequest;
 import club.heiqi.qz_architect.core.capture.SnapshotBudget;
 import club.heiqi.qz_architect.core.construction.ConstructionStatus;
 import club.heiqi.qz_architect.core.construction.SiteInspection;
+import club.heiqi.qz_architect.core.construction.SiteReview;
 import club.heiqi.qz_architect.core.instance.InstanceFacts;
 import club.heiqi.qz_architect.core.job.JobScheduler;
 import club.heiqi.qz_architect.core.library.BlueprintIdentity;
@@ -473,6 +474,21 @@ public final class ServerRuntime implements SingleplayerSession.Backend {
     }
 
     @Override
+    public SingleplayerSession.Query reviewSite(UUID id, long revision, Consumer<Outcome<SiteReview>> reply) {
+        InstanceFacts fixed = inspectionInstance(id, revision);
+        WorldServer world = inspectionWorld(fixed);
+        checkExtent(world, fixed.transform, fixed.sizeX, fixed.sizeY, fixed.sizeZ);
+        return inspections.review(fixed, world, library.file(fixed.content.id), reply);
+    }
+
+    private static void checkExtent(WorldServer world, SpatialTransform transform, long sx, long sy, long sz) {
+        long[] first = transform.cell(0, 0, 0);
+        long[] last = transform.cell(sx - 1, sy - 1, sz - 1);
+        bounds(world, first[0], first[1], first[2]);
+        bounds(world, last[0], last[1], last[2]);
+    }
+
+    @Override
     public SingleplayerSession.Query watchSite(UUID id, long revision, Consumer<Outcome<SiteInspection.Changes>> reply) {
         InstanceFacts fixed = inspectionInstance(id, revision);
         return inspections.watch(inspectionWorld(fixed), reply);
@@ -785,10 +801,7 @@ public final class ServerRuntime implements SingleplayerSession.Backend {
                         long[] anchor = WorldInteraction.placementAnchor(sx, sy, sz, fixedTarget, fixedLook);
                         SpatialTransform transform = SpatialTransform.identity(sx, sy, sz)
                             .move(anchor[0], anchor[1], anchor[2]);
-                        long[] min = transform.cell(0, 0, 0);
-                        long[] max = transform.cell(sx - 1, sy - 1, sz - 1);
-                        bounds(world, min[0], min[1], min[2]);
-                        bounds(world, max[0], max[1], max[2]);
+                        checkExtent(world, transform, sx, sy, sz);
                         InstanceFacts facts = new InstanceFacts(
                             UUID.randomUUID(),
                             owner,
@@ -852,10 +865,7 @@ public final class ServerRuntime implements SingleplayerSession.Backend {
                     requested.anchor(SpatialTransform.Axis.Z),
                     requested.basis());
                 WorldServer world = world(facts.dimension);
-                long[] first = transform.cell(0, 0, 0),
-                    last = transform.cell(facts.sizeX - 1, facts.sizeY - 1, facts.sizeZ - 1);
-                bounds(world, first[0], first[1], first[2]);
-                bounds(world, last[0], last[1], last[2]);
+                checkExtent(world, transform, facts.sizeX, facts.sizeY, facts.sizeZ);
                 boolean same = java.util.Arrays.equals(facts.transform.basis(), transform.basis());
                 for (SpatialTransform.Axis axis : SpatialTransform.Axis.values())
                     if (facts.transform.anchor(axis) != transform.anchor(axis)) same = false;

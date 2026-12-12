@@ -160,7 +160,10 @@ final class InstancePanel implements AutoCloseable {
 
     private void select(Section next) {
         if (closed || closing || model.confirming()) return;
-        if (selected.get() == Section.SITE && next != Section.SITE) inspection.clear();
+        if (selected.get() == Section.SITE && next != Section.SITE) {
+            inspection.clearCell();
+            inspection.cancelReview();
+        }
         selected.set(next);
         pollMaterials();
     }

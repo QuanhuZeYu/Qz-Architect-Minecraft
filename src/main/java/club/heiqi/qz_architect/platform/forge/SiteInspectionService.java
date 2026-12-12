@@ -14,6 +14,7 @@ import club.heiqi.qz_architect.core.construction.ConstructionData;
 import club.heiqi.qz_architect.core.construction.SiteInspection.Cell;
 import club.heiqi.qz_architect.core.construction.SiteInspection.Changes;
 import club.heiqi.qz_architect.core.construction.SiteInspection.Result;
+import club.heiqi.qz_architect.core.construction.SiteReview;
 import club.heiqi.qz_architect.core.instance.InstanceFacts;
 import club.heiqi.qz_architect.core.tool.SingleplayerSession;
 import club.heiqi.qz_architect.core.tool.SingleplayerSession.Outcome;
@@ -25,11 +26,14 @@ import club.heiqi.qz_architect.storage.png.PngCardReader;
 /** 宿主与后台轮流持有一批解释。只有宿主能读世界，只有后台能打开或释放卡。 */
 final class SiteInspectionService {
 
-    private static final int MAX_REQUESTS = 2;
+    // 单格、可见窗口和整实例各有一次在途查询；限制低持有量或无解释目标的批长。
+    private static final int MAX_REQUESTS = 3;
+    private static final int BATCH_CELLS = 1024;
     private static final long TARGET_LIMIT = 16L * 1024 * 1024;
     private static final long BATCH_THRESHOLD = 1024 * 1024;
-    // 一个位置留给已发布批次、尚未退出执行壳的工作者。检查只读正式卡，不使用会话临时目录。
-    private final SessionWorker worker = new SessionWorker("qz-architect-inspect", "现场检查", MAX_REQUESTS + 1, () -> {});
+    // 为刚取消、仍在释放读取器的一组请求保留位置，另留一个给刚发布批次、尚未退出的工作者。
+    private static final int MAX_PENDING = 2 * MAX_REQUESTS;
+    private final SessionWorker worker = new SessionWorker("qz-architect-inspect", "现场检查", MAX_PENDING + 1, () -> {});
     private final List<Request> pending = new ArrayList<>();
     private final Function<InstanceFacts, WorldServer> validate;
     private SiteWatch watch;
@@ -54,12 +58,76 @@ final class SiteInspectionService {
 
     SingleplayerSession.Query inspect(InstanceFacts fixed, WorldServer world, Path file, List<Cell> cells,
         Consumer<Outcome<List<Result>>> reply) {
-        if (pending.size() >= MAX_REQUESTS) {
+        checkCapacity();
+        return start(new Request(fixed, world, file, cells.size()) {
+
+            private final List<Result> results = new ArrayList<>();
+
+            @Override
+            Cell cell(long ordinal) {
+                return cells.get(Math.toIntExact(ordinal));
+            }
+
+            @Override
+            void accept(Result result) {
+                results.add(result);
+            }
+
+            @Override
+            void finish(String failure) {
+                reply.accept(failure == null ? Outcome.ok(Collections.unmodifiableList(results)) : Outcome.failed(failure));
+            }
+        }, true);
+    }
+
+    SingleplayerSession.Query review(InstanceFacts fixed, WorldServer world, Path file, Consumer<Outcome<SiteReview>> reply) {
+        checkCapacity();
+        long total = Math.multiplyExact(fixed.sizeX, Math.multiplyExact(fixed.sizeY, fixed.sizeZ));
+        SiteReview.Scan scan = new SiteReview.Scan(total);
+        SingleplayerSession.Query ticket = start(new Request(fixed, world, file, total) {
+
+            @Override
+            Cell cell(long ordinal) {
+                long row = ordinal / fixed.sizeZ;
+                long[] worldCell = fixed.transform.cell(row / fixed.sizeY, row % fixed.sizeY, ordinal % fixed.sizeZ);
+                return new Cell(worldCell[0], worldCell[1], worldCell[2]);
+            }
+
+            @Override
+            void accept(Result result) {
+                scan.accept(result);
+            }
+
+            @Override
+            void progress() {
+                reply.accept(Outcome.ok(scan.snapshot()));
+            }
+
+            @Override
+            void finish(String failure) {
+                if (failure == null) progress();
+                else reply.accept(Outcome.failed(failure));
+            }
+        }, false);
+        reply.accept(Outcome.ok(scan.snapshot()));
+        return ticket;
+    }
+
+    private void checkCapacity() {
+        int active = 0;
+        for (Request request : pending) {
+            if (!request.ticket.cancelled) active++;
+        }
+        if (active >= MAX_REQUESTS || pending.size() >= MAX_PENDING) {
             throw new IllegalArgumentException(worker.busyMessage());
         }
-        Request request = new Request(fixed, world, file, cells, reply);
+    }
+
+    private SingleplayerSession.Query start(Request request, boolean interactive) {
         request.submit();
-        pending.add(request);
+        // 点查和投影有自己的短批次，不被整实例扫描占满宿主时段。
+        if (interactive) pending.add(0, request);
+        else pending.add(request);
         return request.ticket;
     }
 
@@ -67,10 +135,11 @@ final class SiteInspectionService {
         if (pending.isEmpty()) {
             return;
         }
+        // 给后续材料查询和作业留出时间。取消回收只做交接，不读取世界。
+        long now = System.nanoTime();
+        long until = now + Math.max(0, deadline - now) / 2;
         for (Request request : new ArrayList<>(pending)) {
-            if (request.ready && System.nanoTime() < deadline) {
-                request.observe(deadline);
-            }
+            if (request.ready && (request.ticket.cancelled || System.nanoTime() < until)) request.observe(until);
         }
     }
 
@@ -99,40 +168,47 @@ final class SiteInspectionService {
         }
     }
 
-    private final class Request {
+    private abstract class Request {
 
         private final InstanceFacts fixed;
         private final WorldServer world;
         private final Path file;
-        private final List<Cell> cells;
-        private final Consumer<Outcome<List<Result>>> reply;
+        private final long total;
         private final ForgeBlockContent content = ForgeBlockContent.snapshot();
         private final ConstructionData.Interpreter interpreter;
         private final ConstructionPreparation preparation = new ConstructionPreparation(false);
         private final List<ConstructionData.Interpretation> batch = new ArrayList<>();
-        private final List<Result> results = new ArrayList<>();
+        private final List<Cell> positions = new ArrayList<>();
         private final Ticket ticket = new Ticket();
         // 后台发布后不再接触本批，直到宿主消费完并提交下一批。
         private volatile boolean ready;
         private BodyReader body;
         private ConstructionData.Target candidate;
         private long held;
-        private int prepared;
+        private long prepared;
+        private int consumed;
         private String failure;
 
-        Request(InstanceFacts fixed, WorldServer world, Path file, List<Cell> cells, Consumer<Outcome<List<Result>>> reply) {
+        Request(InstanceFacts fixed, WorldServer world, Path file, long total) {
             this.fixed = fixed;
             this.world = world;
             this.file = file;
-            this.cells = cells;
-            this.reply = reply;
+            this.total = total;
             interpreter = content.semantics().forConstruction(fixed.construction.initialContents);
         }
+
+        abstract Cell cell(long ordinal);
+
+        abstract void accept(Result result);
+
+        void progress() {}
+
+        abstract void finish(String failure);
 
         private void submit() {
             ready = false;
             worker.executeSlices(this::advance, () -> {
-                if (ticket.cancelled || failure != null || prepared == cells.size()) {
+                if (ticket.cancelled || failure != null || prepared == total) {
                     release();
                 }
                 ready = true;
@@ -152,12 +228,14 @@ final class SiteInspectionService {
                     }
                 }
                 // 只留下当前格解释。越过交接线后先交付，至多多持有一个已准入的目标。
-                while (!ticket.cancelled && prepared < cells.size() && held < BATCH_THRESHOLD) {
+                while (!ticket.cancelled && prepared < total && batch.size() < BATCH_CELLS && held < BATCH_THRESHOLD) {
                     if (System.nanoTime() >= deadline) {
                         return false;
                     }
                     if (candidate == null) {
-                        candidate = locate(cells.get(prepared));
+                        Cell position = cell(prepared);
+                        candidate = locate(position);
+                        positions.add(position);
                     }
                     ConstructionData.Prepared step = preparation.prepare(body, candidate, TARGET_LIMIT,
                         ConstructionPreparation.TARGET_BYTES, interpreter, fixed.transform, deadline);
@@ -206,20 +284,24 @@ final class SiteInspectionService {
                     if (validate.apply(fixed) != world) {
                         throw new IllegalArgumentException("世界已变化，请重新检查");
                     }
-                    int first = prepared - batch.size();
-                    while (!ticket.cancelled && results.size() < prepared) {
+                    int start = consumed;
+                    while (!ticket.cancelled && consumed < batch.size()) {
                         if (System.nanoTime() >= deadline) {
+                            if (consumed > start) progress();
                             return;
                         }
-                        int index = results.size() - first;
-                        results.add(SiteObservation.read(world, content, cells.get(results.size()), batch.get(index)));
-                        batch.set(index, null);
+                        accept(SiteObservation.read(world, content, positions.get(consumed), batch.get(consumed)));
+                        batch.set(consumed, null);
+                        consumed++;
                     }
+                    if (!ticket.cancelled && prepared < total) progress();
                 } catch (RuntimeException error) {
                     fail(error);
                 }
             }
             batch.clear();
+            positions.clear();
+            consumed = 0;
             held = 0;
             if (worker.isShutdown()) {
                 return;
@@ -230,9 +312,7 @@ final class SiteInspectionService {
                 return;
             }
             pending.remove(this);
-            if (!ticket.cancelled) {
-                reply.accept(failure == null ? Outcome.ok(Collections.unmodifiableList(results)) : Outcome.failed(failure));
-            }
+            if (!ticket.cancelled) finish(failure);
         }
 
         private void fail(Exception error) {
@@ -243,8 +323,8 @@ final class SiteInspectionService {
                 failure = "现场检查失败：" + error.getMessage();
             }
             if (!(error instanceof IllegalArgumentException)) {
-                int index = ready ? results.size() : prepared;
-                Cell cell = cells.get(Math.min(index, cells.size() - 1));
+                long index = ready ? prepared - batch.size() + consumed : prepared;
+                Cell cell = cell(Math.min(index, total - 1));
                 ServerRuntime.LOG.error("现场检查失败，实例：" + fixed.id + "，格位：" + cell.x + "," + cell.y + "," + cell.z, error);
             }
         }
