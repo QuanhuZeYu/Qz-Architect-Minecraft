@@ -161,7 +161,8 @@ final class ForgePlacementGroup {
             return stopped("现场主体冲突");
         }
         if (!configuring && !before.solidSupport) return stopped("目标安装缺少支撑或放置条件");
-        if (!configuring && !air(before) && !matches(before, plan) && !existingTile(member, before)) {
+        // 同一方块也可能先改木种或朝向再配置实体。仅明确接管配置的适配器自行裁决。
+        if (!configuring && !air(before) && !matches(before, plan)) {
             Outcome denied = checkRemoval(member);
             if (denied != null) return denied;
         }
@@ -169,7 +170,7 @@ final class ForgePlacementGroup {
         return problem.isEmpty() ? null : stopped(problem);
     }
 
-    // 整组预检与各成员写入前都要检查被替换者；原地配置仍由原主体裁决。
+    // 整组预检与每次普通写入前都按原主体核验，避免同步回调改变相邻成员。
     private Outcome checkRemoval(Member member) throws IOException {
         int[] p = member.position;
         Placement plan = member.plan;
