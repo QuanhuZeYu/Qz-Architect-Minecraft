@@ -56,8 +56,8 @@ public final class VanillaAppearanceTransform {
             if (metadata < 0 || identity == null)
                 return new AppearanceTransforms.Result(record, data, "当前宿主无法呈现该目标姿态；蓝图语义与变换已保留", after);
             try {
-                data = AppearanceSnapshots
-                    .project(AppearanceSnapshots.snapshot(), record, host, after, transform, key.x, key.y, key.z);
+                data = AppearanceSnapshots.project(AppearanceSnapshots.snapshot(), record, host, after, transform,
+                    key.x, key.y, key.z, identity, metadata);
             } catch (ForgeBlockContent.HostEncodingGap unavailable) {
                 return new AppearanceTransforms.Result(
                     record,
@@ -69,7 +69,8 @@ public final class VanillaAppearanceTransform {
                 ForgeAppearanceRecords.source(record, identity, metadata),
                 data,
                 null,
-                after);
+                after,
+                new AppearanceTransforms.Encoding(identity, metadata));
         } catch (IOException error) {
             throw new IllegalArgumentException("共同外观姿态解释失败 cell=" + key + " contract=" + record.contract, error);
         }

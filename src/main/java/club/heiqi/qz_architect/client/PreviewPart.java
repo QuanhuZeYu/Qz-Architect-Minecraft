@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
+import club.heiqi.qz_architect.client.appearance.AppearanceTransforms;
 import club.heiqi.qz_architect.core.content.ContentRecord;
 
 /** 按渲染分区组织的局部只读资料；halo 供边界面判断，输出归当前分区。 */
@@ -24,6 +25,8 @@ public final class PreviewPart {
     public final club.heiqi.qz_architect.core.content.ContentSemantics semantics;
     public final Map<Key, club.heiqi.qz_architect.core.construction.ConstructionData.Interpretation> contentStates;
     public final Map<Key, Garage> garages;
+    /** 仅目标分区持有，按记录实例匹配，坐标不同的同源记录不能共享编码。 */
+    public final Map<ContentRecord, AppearanceTransforms.Encoding> encodings;
     public static final int ENTITY_EDGE = 4, MAX_ENTITIES = 64;
     public final List<EntityMark> entities;
     public final String entityReason;
@@ -102,6 +105,17 @@ public final class PreviewPart {
         club.heiqi.qz_architect.platform.forge.content.ForgeBlockContent blockContent,
         club.heiqi.qz_architect.core.content.ContentSemantics semantics,
         Map<Key, club.heiqi.qz_architect.core.construction.ConstructionData.Interpretation> contentStates, Map<Key, Garage> garages) {
+        this(key, edge, cells, neighbors, entities, reason, appearanceData, appearanceProblems, blockContent, semantics,
+            contentStates, garages, Collections.emptyMap());
+    }
+
+    PreviewPart(Key key, int edge, List<Cell> cells, Map<Key, ContentRecord> neighbors, List<EntityMark> entities, String reason,
+        Map<Key, club.heiqi.qz_architect.core.content.SemanticValue> appearanceData, Map<Key, String> appearanceProblems,
+        club.heiqi.qz_architect.platform.forge.content.ForgeBlockContent blockContent,
+        club.heiqi.qz_architect.core.content.ContentSemantics semantics,
+        Map<Key, club.heiqi.qz_architect.core.construction.ConstructionData.Interpretation> contentStates,
+        Map<Key, Garage> garages, Map<ContentRecord, AppearanceTransforms.Encoding> encodings) {
+        this.encodings = Collections.unmodifiableMap(encodings);
         this.edge = edge;
         this.blockContent = blockContent;
         this.semantics = semantics;
@@ -129,7 +143,8 @@ public final class PreviewPart {
             blockContent,
             semantics,
             contentStates,
-            garages);
+            garages,
+            encodings);
     }
 
     public static final class Garage {

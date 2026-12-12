@@ -15,10 +15,12 @@ import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL14;
 import org.lwjgl.opengl.GL20;
 
+import club.heiqi.qz_architect.client.appearance.VanillaBlockAppearance;
+
 /** 自有 backend 回放 CPU 外观指令；RenderBlocks、TESR、Entity 与 Tessellator 生命周期归宿主。 */
 public final class PreviewBackend {
 
-    private final club.heiqi.qz_architect.client.appearance.VanillaBlockAppearance appearance = new club.heiqi.qz_architect.client.appearance.VanillaBlockAppearance();
+    private final VanillaBlockAppearance appearance = new VanillaBlockAppearance();
     private final StateScope state = new StateScope();
     private final List<Mesh> commands = new ArrayList<>(), drawCommands = new ArrayList<>();
     private final PreviewVertexBatch batch = new PreviewVertexBatch();
@@ -262,15 +264,16 @@ public final class PreviewBackend {
             }
             if (problem == null) try {
                 // 分层时先保留模型内部面，再按可见主体及 halo 统一裁剪剖面。
-                model = appearance.compile(orientation.target, target, terrain && (session.view == null || !session.view.layered), Math.max(0, maximum - faces.size()));
+                VanillaBlockAppearance.Compiled compiled = appearance.preview(orientation.target, target,
+                    terrain && (session.view == null || !session.view.layered), Math.max(0, maximum - faces.size()));
+                model = compiled.mesh;
                 if (model != null && model.getQuadCount() > maximum - faces.size()) {
                     limited = true;
                     model = null;
                     problem = "单格外观超过当前图形工作集容量，保留语义并显示占位";
-                }
-                if (model != null) {
-                    String visual = appearance.problem(orientation.target, target);
-                    if (visual != null && !visual.isEmpty()) { problem = visual; stage = "capability"; }
+                } else if (model != null && compiled.problem != null && !compiled.problem.isEmpty()) {
+                    problem = compiled.problem;
+                    stage = "capability";
                 }
             } catch (club.heiqi.qz_architect.client.appearance.VanillaBlockAppearance.Unavailable unavailable) {
                 if (unavailable instanceof club.heiqi.qz_architect.client.appearance.VanillaBlockAppearance.BudgetUnavailable) limited = true;

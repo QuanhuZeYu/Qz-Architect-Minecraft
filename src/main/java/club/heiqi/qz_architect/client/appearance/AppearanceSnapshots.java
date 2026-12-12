@@ -104,6 +104,14 @@ public final class AppearanceSnapshots {
         if (identity == null || metadata < 0)
             throw new club.heiqi.qz_architect.platform.forge.content.ForgeBlockContent.HostEncodingGap(
                 "当前宿主无法编码目标外观：" + content.identity);
+        return project(capabilities, record, host, content, transform, x, y, z, identity, metadata);
+    }
+
+    static SemanticValue project(ContentRegistry<Capability> capabilities, ContentRecord record,
+        club.heiqi.qz_architect.platform.forge.content.ForgeBlockContent host,
+        club.heiqi.qz_architect.core.construction.ConstructionData.Interpretation content,
+        club.heiqi.qz_architect.core.space.SpatialTransform transform, long x, long y, long z, String identity,
+        int metadata) throws IOException {
         Capability capability = capabilities.find(identity);
         if (capability == null) capability = capabilities.find(record.contract);
         if (capability == null && !VanillaBlockAppearance.hasSnapshot(identity)) return null;

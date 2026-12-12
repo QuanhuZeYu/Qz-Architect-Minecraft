@@ -53,7 +53,7 @@ public final class BlockAccess implements IBlockAccess {
     public State resolve(ContentRecord record) {
         if (record == null) return null;
         if (resolved.containsKey(record)) return resolved.get(record);
-        State state = AppearanceStates.resolve(part.blockContent, record);
+        State state = AppearanceStates.target(part, record);
         resolved.put(record, state);
         return state;
     }

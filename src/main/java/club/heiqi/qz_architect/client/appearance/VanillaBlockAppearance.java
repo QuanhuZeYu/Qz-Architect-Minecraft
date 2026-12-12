@@ -44,6 +44,18 @@ public final class VanillaBlockAppearance {
         public BudgetUnavailable(String message) { super(message); }
     }
 
+    /** 单次编译的几何与视觉差距；仅用于当前分区，不缓存材质与图集版本。 */
+    public static final class Compiled {
+
+        public final AppearanceMesh mesh;
+        public final String problem;
+
+        public Compiled(AppearanceMesh mesh, String problem) {
+            this.mesh = mesh;
+            this.problem = problem;
+        }
+    }
+
     public interface Renderer {
 
         AppearanceMesh compile(PreviewPart part, PreviewPart.Cell cell, boolean terrain);
@@ -54,6 +66,13 @@ public final class VanillaBlockAppearance {
         /** 复杂模型在分配网格前核对当前剩余额度；既有有界模型沿原入口。 */
         default AppearanceMesh compile(PreviewPart part, PreviewPart.Cell cell, boolean terrain, int maximumFaces) {
             return compile(part, cell, terrain);
+        }
+
+        /** 共享材质准备的提供者可一次返回几何和说明，独立覆盖检查仍可调用 problem。 */
+        default Compiled preview(PreviewPart part, PreviewPart.Cell cell, boolean terrain, int maximumFaces) {
+            AppearanceMesh mesh = compile(part, cell, terrain, maximumFaces);
+            if (mesh == null || mesh.getQuadCount() > maximumFaces) return new Compiled(mesh, "");
+            return new Compiled(mesh, problem(part, cell));
         }
     }
 
@@ -97,13 +116,23 @@ public final class VanillaBlockAppearance {
     }
 
     public AppearanceMesh compile(PreviewPart part, PreviewPart.Cell cell, boolean terrain, int maximumFaces) {
+        Renderer renderer = renderer(part, cell);
+        return renderer == null ? null : renderer.compile(part, cell, terrain, maximumFaces);
+    }
+
+    public Compiled preview(PreviewPart part, PreviewPart.Cell cell, boolean terrain, int maximumFaces) {
+        Renderer renderer = renderer(part, cell);
+        return renderer == null ? new Compiled(null, "") : renderer.preview(part, cell, terrain, maximumFaces);
+    }
+
+    private Renderer renderer(PreviewPart part, PreviewPart.Cell cell) {
         String identity = identity(cell.record);
         Renderer renderer = identity == null ? null : registry.find(identity);
         if (renderer == null && part.blockContent.supports(cell.record)
             && part.blockContent.installationIdentity(cell.record)
                 .startsWith("minecraft:"))
             renderer = this::vanilla;
-        return renderer == null ? null : renderer.compile(part, cell, terrain, maximumFaces);
+        return renderer;
     }
 
     /** 使用同一模型注册快照报告视觉差距，基础网格继续正常绘制。 */
@@ -135,7 +164,7 @@ public final class VanillaBlockAppearance {
 
     public boolean opaque(PreviewPart part, ContentRecord record) {
         BlockAccess.State state = part == null ? AppearanceStates.resolve(record)
-            : AppearanceStates.resolve(part.blockContent, record);
+            : AppearanceStates.target(part, record);
         return state != null && state.block != Blocks.air
             && state.block.isOpaqueCube()
             && state.block.renderAsNormalBlock();

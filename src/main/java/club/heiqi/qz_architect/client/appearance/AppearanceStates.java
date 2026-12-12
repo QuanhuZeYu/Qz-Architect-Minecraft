@@ -42,16 +42,24 @@ public final class AppearanceStates {
         return capability == null ? null : capability.resolve(record);
     }
 
+    /** 只复用本分区正式输出；未编码的来源和其他贡献者照常经过各自的状态能力。 */
+    static BlockAccess.State target(club.heiqi.qz_architect.client.PreviewPart part, ContentRecord record) {
+        AppearanceTransforms.Encoding encoded = part.encodings.get(record);
+        return encoded == null ? resolve(part.blockContent, record) : registered(encoded.identity, encoded.metadata);
+    }
+
+    private static BlockAccess.State registered(String identity, int metadata) {
+        if (identity == null || metadata < 0) return null;
+        net.minecraft.block.Block block = net.minecraft.block.Block.getBlockFromName(identity);
+        if (block == null || !identity.equals(net.minecraft.block.Block.blockRegistry.getNameForObject(block)))
+            return null;
+        return new BlockAccess.State(block, metadata);
+    }
+
     public static BlockAccess.State common(club.heiqi.qz_architect.platform.forge.content.ForgeBlockContent content,
         ContentRecord record) {
         try {
-            String identity = content.installationIdentity(record);
-            int metadata = content.metadata(record);
-            if (identity == null || metadata < 0) return null;
-            net.minecraft.block.Block block = net.minecraft.block.Block.getBlockFromName(identity);
-            return block == null || !identity.equals(net.minecraft.block.Block.blockRegistry.getNameForObject(block))
-                ? null
-                : new BlockAccess.State(block, metadata);
+            return registered(content.installationIdentity(record), content.metadata(record));
         } catch (java.io.IOException error) {
             throw new IllegalArgumentException("共同外观状态解释失败", error);
         }

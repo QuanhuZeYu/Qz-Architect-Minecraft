@@ -30,12 +30,24 @@ public final class AppearanceTransforms {
         return REGISTRY.revision();
     }
 
+    /** 正式变换已取得的宿主编码，只含值，不在后台读取 Block 注册表。 */
+    public static final class Encoding {
+        final String identity;
+        final int metadata;
+
+        Encoding(String identity, int metadata) {
+            this.identity = identity;
+            this.metadata = metadata;
+        }
+    }
+
     public static final class Result {
 
         public final ContentRecord record;
         public final SemanticValue data;
         public final String problem;
         public final club.heiqi.qz_architect.core.construction.ConstructionData.Interpretation content;
+        public final Encoding encoding;
 
         public Result(ContentRecord record, SemanticValue data, String problem) {
             this(record, data, problem, null);
@@ -43,6 +55,12 @@ public final class AppearanceTransforms {
 
         public Result(ContentRecord record, SemanticValue data, String problem,
             club.heiqi.qz_architect.core.construction.ConstructionData.Interpretation content) {
+            this(record, data, problem, content, null);
+        }
+
+        Result(ContentRecord record, SemanticValue data, String problem,
+            club.heiqi.qz_architect.core.construction.ConstructionData.Interpretation content, Encoding encoding) {
+            this.encoding = encoding;
             this.record = record;
             this.data = data;
             this.problem = problem;
