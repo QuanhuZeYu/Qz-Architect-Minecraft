@@ -2,6 +2,7 @@ package club.heiqi.qz_architect.client.ui;
 
 import java.util.UUID;
 
+import club.heiqi.qz_architect.client.SiteProjection;
 import club.heiqi.qz_architect.core.construction.ConstructionIssue;
 import club.heiqi.qz_architect.core.construction.ConstructionReport;
 import club.heiqi.qz_architect.core.construction.SiteInspection;
@@ -89,6 +90,10 @@ interface InstancePort {
     default void retryPreview(UUID instance) {}
 
     default SiteInspection.Cell pointed(InstanceFacts facts) {
+        return null;
+    }
+
+    default SiteProjection projection() {
         return null;
     }
 

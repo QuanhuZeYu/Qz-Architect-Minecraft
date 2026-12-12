@@ -22,12 +22,57 @@ public final class PreviewSession {
     public Mode mode = Mode.TERRAIN;
     public float opacity = .5f;
     InstanceView view;
+    SiteProjection projection;
 
     void configureView(InstanceView next) {
         if (!next.sameGeometry(view, transform, transform)) invalidate();
         view = next;
         opacity = next.opacity;
-        mode = next.display == club.heiqi.qz_architect.core.instance.InstanceFacts.Display.TERRAIN ? Mode.TERRAIN : Mode.BLOCKS;
+        mode = displayMode();
+    }
+
+    private Mode displayMode() {
+        if (projection != null) return Mode.BLOCKS;
+        return view.display == club.heiqi.qz_architect.core.instance.InstanceFacts.Display.TERRAIN ? Mode.TERRAIN : Mode.BLOCKS;
+    }
+
+    /** 现场筛选需要逐格洞壁，临时使用方块网格；不覆写用户的显示或施工完成集合。 */
+    void projection(SiteProjection next) {
+        if (projection == next) return;
+        projection = next;
+        Mode desired = displayMode();
+        if (mode != desired) invalidate();
+        mode = desired;
+        maskEpoch++;
+        completionRevision++;
+    }
+
+    boolean hidden(PreviewPart.Key key) {
+        if (projection != null) return !projection.models().contains(key);
+        return mode == Mode.BLOCKS && completed.contains(key);
+    }
+
+    /** 单点检查可以命中描边或已完成格，但不能穿过筛选选中不可见的前排投影。 */
+    boolean inspectable(PreviewPart.Key key) {
+        return projection == null || projection.marked(key);
+    }
+
+    /** 遮挡关系只跨相邻面。单格变化仅更新本分区和共面邻区，避免连续施工打断远处分区。 */
+    void maskChanged(PreviewPart.Key key, boolean removed) {
+        int edge = workset.edge();
+        long x = key.x / edge, y = key.y / edge, z = key.z / edge;
+        invalidateSection(x, y, z, removed);
+        if (key.x % edge == 0) invalidateSection(x - 1, y, z, removed);
+        if (key.y % edge == 0) invalidateSection(x, y - 1, z, removed);
+        if (key.z % edge == 0) invalidateSection(x, y, z - 1, removed);
+        if (key.x % edge == edge - 1) invalidateSection(x + 1, y, z, removed);
+        if (key.y % edge == edge - 1) invalidateSection(x, y + 1, z, removed);
+        if (key.z % edge == edge - 1) invalidateSection(x, y, z + 1, removed);
+    }
+
+    private void invalidateSection(long x, long y, long z, boolean removed) {
+        PreviewBackend.Mesh mesh = meshes.get(new PreviewPart.Key(x, y, z));
+        if (mesh != null) mesh.section.maskChanged(removed);
     }
 
     boolean visibleCell(long x, long y, long z) {
@@ -71,6 +116,7 @@ public final class PreviewSession {
     }
 
     long completionRevision;
+    long maskEpoch;
     long generation;
     boolean closed, active, failed;
     long transformRevision;

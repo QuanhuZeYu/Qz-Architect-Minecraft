@@ -14,6 +14,7 @@ import net.minecraft.item.ItemStack;
 import net.minecraft.world.World;
 
 import club.heiqi.qz_architect.client.ClientRuntime;
+import club.heiqi.qz_architect.client.SiteProjection;
 import club.heiqi.qz_architect.core.construction.ConstructionIssue;
 import club.heiqi.qz_architect.core.construction.ConstructionReport;
 import club.heiqi.qz_architect.core.construction.SiteInspection;
@@ -397,6 +398,11 @@ final class InstancePage {
         @Override
         public SiteInspection.Cell pointed(InstanceFacts facts) {
             return current() ? client.pointed(facts) : null;
+        }
+
+        @Override
+        public SiteProjection projection() {
+            return client.projection();
         }
 
         @Override

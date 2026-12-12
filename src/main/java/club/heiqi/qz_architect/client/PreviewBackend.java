@@ -579,7 +579,8 @@ public final class PreviewBackend {
             GL20.glUseProgram(0);
             GL11.glDisable(GL11.GL_POLYGON_OFFSET_FILL);
             GL11.glDisable(GL11.GL_TEXTURE_2D);
-            for (PreviewSession s : renderingSessions) if (s.active && s.transform != null && s.opacity > 0) {
+            // 差异已有独立描边，整图外框会把筛掉的格和已满足项再次染色。
+            for (PreviewSession s : renderingSessions) if (s.active && s.transform != null && s.opacity > 0 && s.projection == null) {
                 s.bounds.overlay
                     .camera(cameraX, cameraY, cameraZ, Math.max(1f, Minecraft.getMinecraft().displayHeight / 720f));
                 s.bounds.overlay.run();
@@ -637,6 +638,14 @@ public final class PreviewBackend {
         issueOverlay.origin(marker.x, marker.y, marker.z);
         issueOverlay.camera(cx, cy, cz, Math.max(1f, Minecraft.getMinecraft().displayHeight / 720f));
         state.run(issueOverlay);
+    }
+
+    void site(SiteOverlay overlay, double cx, double cy, double cz) {
+        if (overlay == null) return;
+        RegionOverlayRenderer renderer = overlay.renderer();
+        if (renderer == null) return;
+        renderer.camera(cx, cy, cz, Math.max(1f, Minecraft.getMinecraft().displayHeight / 720f));
+        state.run(renderer);
     }
 
     /** attrib 栈保存固定管线状态；program 由独立快照恢复。 */

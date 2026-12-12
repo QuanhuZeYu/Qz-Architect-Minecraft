@@ -12,6 +12,7 @@ import net.minecraft.world.WorldServer;
 
 import club.heiqi.qz_architect.core.construction.ConstructionData;
 import club.heiqi.qz_architect.core.construction.SiteInspection.Cell;
+import club.heiqi.qz_architect.core.construction.SiteInspection.Changes;
 import club.heiqi.qz_architect.core.construction.SiteInspection.Result;
 import club.heiqi.qz_architect.core.instance.InstanceFacts;
 import club.heiqi.qz_architect.core.tool.SingleplayerSession;
@@ -31,9 +32,24 @@ final class SiteInspectionService {
     private final SessionWorker worker = new SessionWorker("qz-architect-inspect", "现场检查", MAX_REQUESTS + 1, () -> {});
     private final List<Request> pending = new ArrayList<>();
     private final Function<InstanceFacts, WorldServer> validate;
+    private SiteWatch watch;
 
     SiteInspectionService(Function<InstanceFacts, WorldServer> validate) {
         this.validate = validate;
+    }
+
+    /** 单人工作台同时只有一个选中对象；更换订阅时旧票据只能关闭自身。 */
+    SingleplayerSession.Query watch(WorldServer world, Consumer<Outcome<Changes>> reply) {
+        if (watch != null) watch.close();
+        SiteWatch next = new SiteWatch(world);
+        watch = next;
+        reply.accept(Outcome.ok(next.changes));
+        return () -> {
+            if (watch == next) {
+                next.close();
+                watch = null;
+            }
+        };
     }
 
     SingleplayerSession.Query inspect(InstanceFacts fixed, WorldServer world, Path file, List<Cell> cells,
@@ -59,6 +75,10 @@ final class SiteInspectionService {
     }
 
     void close() {
+        if (watch != null) {
+            watch.close();
+            watch = null;
+        }
         List<Request> closing = new ArrayList<>(pending);
         pending.clear();
         for (Request request : closing) {

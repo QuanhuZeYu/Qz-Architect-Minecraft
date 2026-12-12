@@ -3,6 +3,7 @@ package club.heiqi.qz_architect.client.ui;
 import java.util.Collections;
 import java.util.List;
 
+import club.heiqi.qz_architect.client.SiteProjection;
 import club.heiqi.qz_architect.core.construction.SiteInspection.Cell;
 import club.heiqi.qz_architect.core.construction.SiteInspection.Result;
 import club.heiqi.qz_architect.core.instance.InstanceFacts;
@@ -35,6 +36,44 @@ final class SiteInspectionModel {
 
     boolean available() {
         return instance.actionable() && instance.facts.get().contentAvailable() && !loading.get();
+    }
+
+    boolean supportsProjection() {
+        return port.projection() != null;
+    }
+
+    private boolean projectionSelected() {
+        return instance.current() && supportsProjection() && instance.id.equals(port.workspace().selected().get());
+    }
+
+    boolean projecting() {
+        return projectionSelected() && port.projection().active(instance.id);
+    }
+
+    SiteProjection.Summary summary() {
+        return projecting() ? port.projection().summary() : null;
+    }
+
+    boolean canToggleProjection() {
+        if (!projectionSelected()) return false;
+        return port.projection().active(instance.id) || instance.actionable() && instance.facts.get().contentAvailable();
+    }
+
+    void toggleProjection() {
+        if (!canToggleProjection()) return;
+        if (projecting()) {
+            port.projection().stop();
+        } else {
+            port.projection().start(instance.id);
+        }
+    }
+
+    void refreshProjection() {
+        if (projecting()) port.projection().refresh();
+    }
+
+    void filter(SiteProjection.Filter next) {
+        if (projecting()) port.projection().filter(next);
     }
 
     void pointed() {

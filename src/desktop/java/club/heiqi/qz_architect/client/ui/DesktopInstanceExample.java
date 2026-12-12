@@ -131,6 +131,14 @@ final class DesktopInstanceExample implements InstancePort, SingleplayerSession.
     }
 
     @Override
+    public SingleplayerSession.Query watchSite(UUID instance, long revision,
+        Consumer<SingleplayerSession.Outcome<SiteInspection.Changes>> reply) {
+        require(instance);
+        reply.accept(SingleplayerSession.Outcome.failed("桌面工作台未连接世界"));
+        return SingleplayerSession.Query.NONE;
+    }
+
+    @Override
     public SingleplayerSession.Query inspectSite(UUID instance, long revision, List<SiteInspection.Cell> cells,
         Consumer<SingleplayerSession.Outcome<List<SiteInspection.Result>>> reply) {
         require(instance);

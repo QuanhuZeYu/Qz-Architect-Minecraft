@@ -24,6 +24,7 @@ public final class ClientInstanceWorkspace {
     private final Signal<Long> viewRevision;
     private final Map<UUID, InstanceView> views = new HashMap<>();
     private final Runnable changed;
+    private final Runnable deselected;
     private SingleplayerSession session;
     private Object world, player;
     private int dimension;
@@ -46,7 +47,12 @@ public final class ClientInstanceWorkspace {
     }
 
     public ClientInstanceWorkspace(ReactiveDomain domain, Runnable changed) {
+        this(domain, changed, () -> {});
+    }
+
+    ClientInstanceWorkspace(ReactiveDomain domain, Runnable changed, Runnable deselected) {
         this.changed = changed;
+        this.deselected = deselected;
         selected = domain.signal(null);
         facts = domain.signal(null);
         assisting = domain.signal(false);
@@ -94,6 +100,7 @@ public final class ClientInstanceWorkspace {
         if (next != null && next.dimension != dimension) next = null;
         UUID value = next == null ? null : next.id;
         if (!java.util.Objects.equals(selected.get(), value)) {
+            deselected.run();
             clearMarker();
             selected.set(value);
             assisting.set(false);

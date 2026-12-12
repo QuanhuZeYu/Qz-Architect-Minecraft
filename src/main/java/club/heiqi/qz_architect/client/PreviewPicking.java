@@ -81,7 +81,7 @@ final class PreviewPicking {
         return trace(session, eye, look, reach, false);
     }
 
-    static Hit trace(PreviewSession session, Vec3 eye, Vec3 look, double reach, boolean includeCompleted) {
+    static Hit trace(PreviewSession session, Vec3 eye, Vec3 look, double reach, boolean inspection) {
         if (session == null || session.transform == null || !session.active || session.failed
             || !Double.isFinite(reach) || reach <= 0 || reach > 512) return null;
         int edge = session.workset.edge();
@@ -108,7 +108,7 @@ final class PreviewPicking {
                 PreviewBackend.Mesh mesh = session.meshes.get(new PreviewPart.Key(
                     source[0] / edge, source[1] / edge, source[2] / edge));
                 if (mesh != null && mesh.cells.contains(key)
-                    && (includeCompleted || session.mode != PreviewSession.Mode.BLOCKS || !session.completed.contains(key))) {
+                    && (inspection ? session.inspectable(key) : !session.hidden(key))) {
                     return new Hit(key, cell, side, distance, Vec3.createVectorHelper(
                         origin[0] + direction[0] * distance, origin[1] + direction[1] * distance,
                         origin[2] + direction[2] * distance));

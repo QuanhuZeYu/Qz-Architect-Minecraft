@@ -3,6 +3,7 @@ package club.heiqi.qz_architect.client;
 import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
 import java.util.List;
+import java.util.Set;
 
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
@@ -34,6 +35,9 @@ final class PreviewSection {
     private int[] basis;
     private double wx, wy, wz;
     private long completionRevision = -1;
+    private long filterEpoch = -1, uploadedEpoch = -1;
+    private long maskRevision, withdrawals;
+    private Set<PreviewPart.Key> filterModels;
     private PreviewSession.Mode mode;
     private int vertexBuffer, indexBuffer, indexCount;
     private boolean indicesDirty, reversed, orderChanged;
@@ -166,10 +170,11 @@ final class PreviewSection {
     /** 重排只修改候选索引；预算耗尽时保留 GPU 上的上一份有效顺序。 */
     void advanceOrder(PreviewBackend.TimeSlice time) {
         if (indicesDirty) return;
+        if (phase == 3 && filterEpoch != maskEpoch()) beginFilter();
         if (phase == 0) {
             // 面距离依赖真实局部坐标，格内移动也能换序；在途工作冻结起点，结束后再吸收新位置。
             if (lx == sortX && ly == sortY && lz == sortZ && mode == session.mode) {
-                if (mode != PreviewSession.Mode.BLOCKS || completionRevision == session.completionRevision) return;
+                if (filterCurrent()) return;
                 beginFilter();
             } else {
                 sortX = lx;
@@ -198,7 +203,7 @@ final class PreviewSection {
                 // 相邻距离仍远到近就复用原索引；细微移动不必触发归并与 GPU 上传。
                 if (!orderChanged) {
                     phase = 0;
-                    if (mode != PreviewSession.Mode.BLOCKS || completionRevision == session.completionRevision) return;
+                    if (filterCurrent()) return;
                     beginFilter();
                 } else beginSort();
             }
@@ -251,6 +256,7 @@ final class PreviewSection {
                     continue;
                 }
                 indices.flip();
+                filterModels = null;
                 pendingCount = indices.remaining();
                 indicesDirty = true;
                 phase = 0;
@@ -266,9 +272,25 @@ final class PreviewSection {
         phase = 2;
     }
 
+    void maskChanged(boolean removed) {
+        maskRevision++;
+        if (removed) withdrawals++;
+    }
+
+    private long maskEpoch() {
+        return session.maskEpoch + withdrawals;
+    }
+
+    private boolean filterCurrent() {
+        return mode != PreviewSession.Mode.BLOCKS
+            || completionRevision == session.completionRevision + maskRevision && filterEpoch == maskEpoch();
+    }
+
     private void beginFilter() {
         // 本轮过滤完成后发布索引；revision 保留起点事实，跨帧更新在下一轮复用排序重新过滤。
-        completionRevision = session.completionRevision;
+        completionRevision = session.completionRevision + maskRevision;
+        filterEpoch = maskEpoch();
+        filterModels = session.projection == null ? null : session.projection.models();
         indices.clear();
         cursor = 0;
         phase = 3;
@@ -277,6 +299,10 @@ final class PreviewSection {
     private boolean hidden(OrderedFace ordered) {
         if (mode != PreviewSession.Mode.BLOCKS) return ordered.occluder != null;
         PreviewBackend.Face face = ordered.face;
+        if (filterModels != null) {
+            return face.cell == null || !filterModels.contains(face.cell)
+                || ordered.occluder != null && filterModels.contains(ordered.occluder);
+        }
         if (face.cell == null) return session.completedEntities.contains(face.entity);
         return session.completed.contains(face.cell)
             || ordered.occluder != null && !session.completed.contains(ordered.occluder);
@@ -294,6 +320,11 @@ final class PreviewSection {
 
     void upload(PreviewBackend.TimeSlice time) {
         if (!indicesDirty || !time.take()) return;
+        if (filterEpoch != maskEpoch()) {
+            indicesDirty = false;
+            completionRevision = -1;
+            return;
+        }
         if (vertexBuffer == 0) {
             vertexBuffer = GL15.glGenBuffers();
             indexBuffer = GL15.glGenBuffers();
@@ -304,11 +335,13 @@ final class PreviewSection {
         GL15.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, indexBuffer);
         GL15.glBufferData(GL15.GL_ELEMENT_ARRAY_BUFFER, indices, GL15.GL_DYNAMIC_DRAW);
         indexCount = pendingCount;
+        uploadedEpoch = filterEpoch;
         indicesDirty = false;
     }
 
     boolean draw() {
-        if (indexCount == 0) return false;
+        if (indexCount == 0 || uploadedEpoch != maskEpoch()) return false;
+        if (session.projection != null && !session.projection.current()) return false;
         GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, vertexBuffer);
         GL15.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, indexBuffer);
         GL11.glTexCoordPointer(3, GL11.GL_FLOAT, STRIDE, 0L);

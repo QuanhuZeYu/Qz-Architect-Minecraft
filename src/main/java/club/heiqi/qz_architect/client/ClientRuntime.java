@@ -47,6 +47,7 @@ public final class ClientRuntime {
     private final ToolController toolController = new ToolController(this);
     private PreviewCoordinator previews;
     private ClientInstanceWorkspace workspace;
+    private SiteProjection projection;
     private PlacementAssist placementAssist;
     private BlueprintCovers covers;
 
@@ -56,6 +57,10 @@ public final class ClientRuntime {
 
     public ClientInstanceWorkspace workspace() {
         return workspace;
+    }
+
+    public SiteProjection projection() {
+        return projection;
     }
 
     PreviewSession instancePreview(java.util.UUID instance) {
@@ -375,7 +380,8 @@ public final class ClientRuntime {
             resourceRevision = uiDomain.signal(0);
             previewRevision = uiDomain.signal(0);
             diagnosticsSaving = uiDomain.signal(false);
-            workspace = new ClientInstanceWorkspace(uiDomain, () -> previews.changed());
+            projection = new SiteProjection(this);
+            workspace = new ClientInstanceWorkspace(uiDomain, () -> previews.changed(), projection::stop);
         });
         Files.createDirectories(directory);
         imports = directory.resolve("qz-architect/imports");
@@ -582,13 +588,16 @@ public final class ClientRuntime {
         placementAssist.tick();
         prepareCaptureSelection(mc);
         if (mc.theWorld == null || mc.thePlayer == null) {
+            projection.stop();
             previews.clearWorld();
             if (!sessions.isEmpty()) closeAll();
             return;
         }
         long start = System.nanoTime();
         covers.advance(start + Math.max(0, deadline - start) / 2);
-        previews.advance(mc, distance, deadline, () -> receiveReturned(deadline));
+        long previewDeadline = projection.running() ? deadline - Math.max(0, deadline - System.nanoTime()) / 4 : deadline;
+        previews.advance(mc, distance, previewDeadline, () -> receiveReturned(previewDeadline));
+        projection.tick(deadline);
     }
 
     private void receiveReturned(long deadline) {
@@ -634,6 +643,7 @@ public final class ClientRuntime {
         double z = eye.lastTickPosZ + (eye.posZ - eye.lastTickPosZ) * t;
         backend.selection(x, y, z);
         backend.render(previews.visible(), x, y, z, budgetNanos);
+        backend.site(projection.overlay(), x, y, z);
         backend.issue(workspace.marker(), x, y, z);
     }
 

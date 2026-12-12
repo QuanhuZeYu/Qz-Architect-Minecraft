@@ -473,18 +473,27 @@ public final class ServerRuntime implements SingleplayerSession.Backend {
     }
 
     @Override
+    public SingleplayerSession.Query watchSite(UUID id, long revision, Consumer<Outcome<SiteInspection.Changes>> reply) {
+        InstanceFacts fixed = inspectionInstance(id, revision);
+        return inspections.watch(inspectionWorld(fixed), reply);
+    }
+
+    @Override
     public SingleplayerSession.Query inspectSite(UUID id, long revision, List<SiteInspection.Cell> cells,
         Consumer<Outcome<List<SiteInspection.Result>>> reply) {
-        requireReady();
-        InstanceFacts fixed = instance(id);
-        if (fixed.revision != revision) {
-            throw new IllegalArgumentException("实例版本已变化，请重新检查");
-        }
+        InstanceFacts fixed = inspectionInstance(id, revision);
         WorldServer world = inspectionWorld(fixed);
         for (SiteInspection.Cell cell : cells) {
             bounds(world, cell.x, cell.y, cell.z);
         }
         return inspections.inspect(fixed, world, library.file(fixed.content.id), cells, reply);
+    }
+
+    private InstanceFacts inspectionInstance(UUID id, long revision) {
+        requireReady();
+        InstanceFacts fixed = instance(id);
+        if (fixed.revision != revision) throw new IllegalArgumentException("实例版本已变化，请重新检查");
+        return fixed;
     }
 
     private WorldServer inspectionWorld(InstanceFacts fixed) {

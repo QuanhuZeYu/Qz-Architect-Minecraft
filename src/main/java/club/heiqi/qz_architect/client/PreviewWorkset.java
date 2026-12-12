@@ -34,6 +34,16 @@ final class PreviewWorkset {
     private InstanceView view;
     private boolean exploring, geometryLimited;
     private int edge = PreviewPart.EDGE;
+    private long revision;
+
+    long revision() {
+        return revision;
+    }
+
+    /** 沿用相机近处优先的发布顺序，读取方不持有探索中的游标。 */
+    Iterable<PreviewPart.Key> visibleParts() {
+        return wanted.keySet();
+    }
 
     int edge() {
         return edge;
@@ -52,6 +62,8 @@ final class PreviewWorkset {
     void update(PreviewSession session, PreviewBackend backend, double x, double y, double z, float lookYaw,
         float lookPitch, double distance, int limit, int faces, long deadline) {
         int nextEdge = partitionEdge(faces);
+        // 范围检查按完整分区取近处窗口，单分区最多占半窗，避免只查到大分区的一角。
+        if (session.projection != null) nextEdge = Math.min(nextEdge, SiteProjection.PART_EDGE);
         boolean budgetChanged = faceBudget != faces;
         if (edge != nextEdge) {
             // 新请求网格改变分区坐标的含义；旧 GL 网格与在途结果共同失效。
@@ -133,6 +145,7 @@ final class PreviewWorkset {
     }
 
     private void requeueBudgetMeshes(PreviewSession session, int faces) {
+        revision++;
         boolean expanded = faces > faceBudget;
         Iterator<Map.Entry<PreviewPart.Key, PreviewBackend.Mesh>> iterator = session.meshes.entrySet().iterator();
         while (iterator.hasNext()) {
@@ -196,6 +209,7 @@ final class PreviewWorkset {
     }
 
     private void publish(PreviewSession session) {
+        revision++;
         exploring = false;
         wanted.clear();
         wanted.putAll(preparing);
@@ -220,6 +234,7 @@ final class PreviewWorkset {
                 skipped.add(key);
                 mesh.close();
                 session.meshes.remove(key);
+                revision++;
             } else {
                 faces += mesh.faces.size();
                 sections++;
@@ -234,6 +249,7 @@ final class PreviewWorkset {
                 entry.getValue()
                     .close();
                 iterator.remove();
+                revision++;
             }
         }
     }
@@ -275,6 +291,7 @@ final class PreviewWorkset {
             mesh.close();
             return false;
         }
+        revision++;
         if (mesh.faces.size() > faceBudget) {
             skipped.add(key);
             mesh.close();
@@ -286,6 +303,7 @@ final class PreviewWorkset {
     }
 
     void clear() {
+        revision++;
         transform = null;
         wanted.clear();
         requests.clear();

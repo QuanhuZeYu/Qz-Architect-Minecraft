@@ -57,7 +57,7 @@ final class ClientInstancePicking {
         double reach = hit ? Math.min(distance, eye.distanceTo(block.hitVec) + FACE_EPSILON) : distance;
         PreviewPicking.Hit projected = PreviewPicking.trace(preview, eye, look, Math.min(512, reach), true);
         if (projected != null) return new SiteInspection.Cell(projected.x, projected.y, projected.z);
-        if (!hit || eye.distanceTo(block.hitVec) > distance) return null;
+        if (!hit || preview.projection != null || eye.distanceTo(block.hitVec) > distance) return null;
         long[] local = facts.transform.inverseCell(block.blockX, block.blockY, block.blockZ);
         if (local[0] < 0 || local[0] >= facts.sizeX || local[1] < 0 || local[1] >= facts.sizeY
             || local[2] < 0 || local[2] >= facts.sizeZ || !preview.visibleCell(local[0], local[1], local[2])) return null;
