@@ -558,8 +558,12 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
                     if (!validated) try {
                         // 该边界只验证工厂与来源，不执行正式写入。
                         if (phase == 0) {
-                            if (tag != null) world.apply(6, x, y, z, identity, metadata, tag);
-                            else if (ForgeCreativeRestoreWorld.block(identity)
+                            // 组合实体只能在正式准备中按整组部件构造并校验，不能用空方块的默认类推断。
+                            if (tag != null) {
+                                if (content.restoreFactory(restoreTarget) == null) {
+                                    world.apply(6, x, y, z, identity, metadata, tag);
+                                }
+                            } else if (ForgeCreativeRestoreWorld.block(identity)
                                 .hasTileEntity(metadata)) world.apply(6, x, y, z, identity, metadata, null);
                         } else if (phase == 2) preflightEntity(tag.getString("id"));
                     } catch (IOException error) {

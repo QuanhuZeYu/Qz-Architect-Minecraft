@@ -78,6 +78,11 @@ public final class ForgeBlockContent {
         }
     }
 
+    /** 动态组合的实体没有固定的注册类。工厂只从正式目标和已定位的资料构造未挂载主体。 */
+    public interface RestoreFactory {
+        TileEntity create(RestoreTarget target, Block block, int metadata, NBTTagCompound tag) throws IOException;
+    }
+
     public interface Adapter {
 
         /** 仅按传入的固定语义组合不可变宿主能力；null表示该组合缺少能力，不读取实时注册表或修改世界。 */
@@ -121,6 +126,8 @@ public final class ForgeBlockContent {
         default void afterConfiguration(TileEntity tile, SemanticValue state, int metadata, Object token, java.util.UUID actor) throws IOException { afterConfiguration(tile, state, metadata, token); }
         /** 旧主体所有者的只读离开门禁；目标变成原版或空气时也不能绕过。 */
         default void checkRemoval(RestoreContext context) throws IOException {}
+        /** 缺省仍由注册类和原生方块工厂双重核验。专用工厂自行核验原生类型及内容，不读写世界。 */
+        default RestoreFactory restoreFactory() { return null; }
         /** 只读准入本次新主体；token仅在同次prepare到apply间存活，不得持有需异步释放的资源。 */
         default Object beforeRestore(RestoreContext context) throws IOException { return null; }
         /** 新主体已挂载后的原生刷新；异常表示写后结果未知，不能补调用或转成前置缺口。 */
@@ -226,6 +233,11 @@ public final class ForgeBlockContent {
 
     public Adapter adapter(String identity) { return adapters.get(identity); }
     public long maximumRestoreWorkspaceBytes() { return restoreWorkspaceBytes; }
+
+    public RestoreFactory restoreFactory(RestoreTarget target) {
+        Adapter adapter = target == null ? null : adapters.get(target.semanticIdentity);
+        return adapter == null || !target.tileEntity ? null : adapter.restoreFactory();
+    }
 
     public void checkRemoval(RestoreContext context) throws IOException {
         if (context.content != this) throw new HostEncodingGap("恢复现场与固定宿主快照不符");

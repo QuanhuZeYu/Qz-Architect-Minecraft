@@ -163,7 +163,7 @@ final class ForgeCreativeRestoreWorld implements CreativeRestoreJob.WorldAccess 
         if (phase == 1 && (previousBlock != desired || previousMetadata != metadata))
             throw new ForgeBlockContent.HostEncodingGap("最终TE恢复前方块或metadata已变化");
         requirePrevious(previous, x, y, z);
-        TileEntity replacement = restoredTile(tag, x, y, z);
+        TileEntity replacement = restoredTile(tag, x, y, z, target, desired, metadata);
         if (target.tileEntity != (replacement != null)) throw new ForgeBlockContent.HostEncodingGap("恢复目标TE声明与本次新主体不符");
         if (replacement != null && (replacement == previous || replacement.getWorldObj() != null))
             throw new ForgeBlockContent.HostEncodingGap("恢复新主体必须是本次尚未挂载的独立对象");
@@ -216,9 +216,21 @@ final class ForgeCreativeRestoreWorld implements CreativeRestoreJob.WorldAccess 
     }
 
     /** 两次 TE 安装共用缺省规则；显式空库存也是蓝图事实，现场仅补未声明的库存。 */
-    private TileEntity restoredTile(NBTTagCompound tag, int x, int y, int z) throws IOException {
+    private TileEntity restoredTile(NBTTagCompound tag, int x, int y, int z, RestoreTarget goal, Block block,
+        int metadata) throws IOException {
         if (tag == null) return null;
-        TileEntity tile = TileEntity.createAndLoadEntity(tag);
+        ForgeBlockContent.RestoreFactory factory = content.restoreFactory(goal);
+        TileEntity tile;
+        if (factory == null) {
+            tile = TileEntity.createAndLoadEntity(tag);
+        } else {
+            if (!block.hasTileEntity(metadata)) throw new ForgeBlockContent.HostEncodingGap("目标方块缺少实体能力");
+            tile = factory.create(goal, block, metadata, tag);
+            if (tile == null || tile.isInvalid() || tile.getWorldObj() != null
+                || tile.xCoord != x || tile.yCoord != y || tile.zCoord != z) {
+                throw new ForgeBlockContent.HostEncodingGap("专用工厂未返回目标格位的独立实体");
+            }
+        }
         if (tile == null) throw new CreativeRestoreJob.CapabilityGap("TE类型无法构造：" + tag.getString("id"));
         if (!(tile instanceof IInventory) || tag.hasKey("Items") || tag.hasKey("Inventory")) return tile;
         // 类型预检不加载现场；正式应用已持有目标区块，写入前按最新现场重新校验。
