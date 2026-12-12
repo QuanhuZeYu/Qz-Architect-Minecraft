@@ -710,21 +710,34 @@ public final class ForgeBlockContent {
         @Override public Adapter snapshot(String identity, ContentSemantics semantics, ForgeSourceInput sourceInput) {
             return new HostCodec(identity, sourceInput);
         }
+        @Override
         public int encode(SemanticValue state) {
             if (state == null || state.type != SemanticValue.Type.PROPERTIES) return -1;
+            // 先采用显式姿态，缺省字段只作兜底。例如石英柱给出 axis 和 surface，
+            // 不能把缺省的 up、variant 补齐后提前匹配成普通石英块。
+            int fallback = -1;
             for (int metadata = 0; metadata < 16; metadata++) {
                 SemanticValue expected = ForgeVanillaStateCodec.decodeSpatial(identity, metadata);
                 if (expected == null) continue;
                 boolean matches = true;
+                boolean implicit = false;
                 for (Map.Entry<String, SemanticValue> field : expected.propertyValues().entrySet()) {
                     SemanticValue actual = SemanticFields.get(state, field.getKey());
-                    if (actual == null && field.getKey().equals("variant")) actual = SemanticValue.intValue(0);
-                    if (actual == null && field.getKey().equals("up")) actual = SemanticValue.text("up");
-                    if (!field.getValue().equals(actual)) { matches = false; break; }
+                    if (actual == null) {
+                        implicit = true;
+                        if (field.getKey().equals("variant")) actual = SemanticValue.intValue(0);
+                        if (field.getKey().equals("up")) actual = SemanticValue.text("up");
+                    }
+                    if (!field.getValue().equals(actual)) {
+                        matches = false;
+                        break;
+                    }
                 }
-                if (matches) return metadata;
+                if (!matches) continue;
+                if (!implicit) return metadata;
+                if (fallback < 0) fallback = metadata;
             }
-            return -1;
+            return fallback;
         }
         public SemanticValue observe(int metadata, NBTTagCompound data) { try { return sourceInput.observeContent(identity, metadata, data); } catch (IOException error) { throw new IllegalArgumentException("宿主状态映射失败", error); } }
     }
