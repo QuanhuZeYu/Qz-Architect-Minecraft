@@ -54,6 +54,7 @@ final class InstanceConstructionView {
         InstancePort port, Runnable showMaterials) {
         SceneNode container = PanelStyle.full(PanelStyle.column()), body = ui.scroll(container);
         body.padding(0);
+        ConstructionReportView.add(page, body, ui, text, model);
         SceneNode columns = PanelStyle.row(12);
         columns.bind(NodeBinding.value(
             () -> PanelStyle.panelWidth(page) >= PanelStyle.em(page) * 66 ? SceneNode.Axis.ROW : SceneNode.Axis.COLUMN,
