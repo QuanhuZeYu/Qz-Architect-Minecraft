@@ -31,6 +31,7 @@ import club.heiqi.qz_architect.core.construction.ConstructionStatus;
 import club.heiqi.qz_architect.core.instance.InstanceFacts;
 import club.heiqi.qz_architect.core.job.JobScheduler;
 import club.heiqi.qz_architect.core.library.BlueprintIdentity;
+import club.heiqi.qz_architect.core.library.BlueprintIndex;
 import club.heiqi.qz_architect.core.library.BlueprintLibrary;
 import club.heiqi.qz_architect.core.material.MaterialDemand;
 import club.heiqi.qz_architect.core.material.MaterialDemandResolver;
@@ -54,7 +55,8 @@ public final class ServerRuntime implements SingleplayerSession.Backend {
     private final MinecraftServer server;
     private final Thread host = Thread.currentThread();
     private final BooleanSupplier privateSingleplayer;
-    private final Path cards, temporary;
+    private final BlueprintIndex cards;
+    private final Path temporary;
     private static final int MAX_MUTATIONS = 16, MAX_CAPTURE_JOBS = 8;
     // 元信息与保存、目录管理、捕获封装、建造和材料解算分别由独立后台工作者执行；队满时报告拒绝。
     private final AtomicInteger temporaryWorkers = new AtomicInteger(5);
@@ -117,8 +119,7 @@ public final class ServerRuntime implements SingleplayerSession.Backend {
         server = MinecraftServer.getServer();
         if (server == null || !server.isSinglePlayer()) throw new IOException("只允许单人内置服务器建立会话");
         this.privateSingleplayer = java.util.Objects.requireNonNull(privateSingleplayer);
-        cards = libraryRoot.toAbsolutePath()
-            .normalize();
+        cards = new BlueprintIndex(libraryRoot);
         management = new BlueprintManagement(cards);
         temporary = root.toAbsolutePath()
             .normalize()
@@ -148,16 +149,18 @@ public final class ServerRuntime implements SingleplayerSession.Backend {
         net.minecraftforge.common.MinecraftForge.EVENT_BUS.register(driver);
         final SingleplayerBlueprintStore.LoadSession[] loading = { null };
         final BlueprintLibrary[] opening = { null };
+        final BlueprintIndex.Scan scan = cards.scan();
         metadataWorker.executeSlices(() -> {
             if (closed) return true;
             try {
-                if (loading[0] == null) {
+                if (opening[0] == null) {
                     Files.createDirectories(temporary);
                     opening[0] = new BlueprintLibrary(cards);
-                    loading[0] = store.beginLoad();
                 }
-                club.heiqi.qz_architect.core.instance.InstanceSnapshot restored = loading[0]
-                    .advance(System.nanoTime() + ForgeJobDriver.budgetNanos());
+                long deadline = System.nanoTime() + ForgeJobDriver.budgetNanos();
+                if (!scan.advance(deadline, () -> !closed)) return false;
+                if (loading[0] == null) loading[0] = store.beginLoad();
+                club.heiqi.qz_architect.core.instance.InstanceSnapshot restored = loading[0].advance(deadline);
                 if (restored == null) return false;
                 BlueprintLibrary opened = opening[0];
                 post(() -> publishLibrary(opened, restored));
@@ -174,6 +177,11 @@ public final class ServerRuntime implements SingleplayerSession.Backend {
             }
             return true;
         }, () -> {
+            try {
+                scan.close();
+            } catch (IOException error) {
+                LOG.error("关闭蓝图库扫描失败", error);
+            }
             if (loading[0] != null) try {
                 loading[0].close();
             } catch (IOException error) {
@@ -184,7 +192,7 @@ public final class ServerRuntime implements SingleplayerSession.Backend {
 
     private void publishLibrary(BlueprintLibrary opened, club.heiqi.qz_architect.core.instance.InstanceSnapshot snapshot) {
         library = opened;
-        catalog = new BlueprintCatalog(cards, opened, libraryWorker, this::post, () -> !closed);
+        catalog = new BlueprintCatalog(cards, libraryWorker, this::post, () -> !closed);
         instances = snapshot;
         session.publishInstances(snapshot);
         session.ready(true);

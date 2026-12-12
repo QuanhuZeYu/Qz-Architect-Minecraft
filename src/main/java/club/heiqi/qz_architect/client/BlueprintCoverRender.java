@@ -15,7 +15,7 @@ import club.heiqi.qz_architect.core.space.SpatialTransform;
 final class BlueprintCoverRender implements AutoCloseable {
 
     final BlueprintIdentity identity;
-    private final Path file;
+    final Path file;
     private final ClientRuntime client;
     private final Executor worker;
     private final SharedContentAccess content;

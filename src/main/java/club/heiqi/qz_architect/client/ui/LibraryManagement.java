@@ -23,13 +23,13 @@ final class LibraryManagement {
                 model.name,
                 () -> new SceneField.Labels(
                     ToolText.trackedText("library_name"),
-                    ToolText.trackedText("library_name_hint"),
+                    ToolText.trackedText("library_name_hint", model.fileName()),
                     PanelStyle.error(model.name)),
                 () -> !model.actionable() || model.loading.get() || model.deleting(),
                 submission -> model.name.accept(submission, submission.text)));
         ui.button(
             card,
-            () -> ToolText.trackedText("library_save"),
+            () -> ToolText.trackedText(model.needsFileNameSync() ? "library_sync_filename" : "library_save"),
             PanelStyle.ActionStyle.STANDARD,
             SceneCommand.of(() -> interactive.get() && model.canRename(), model::rename));
     }

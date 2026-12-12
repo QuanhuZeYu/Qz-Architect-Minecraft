@@ -14,6 +14,7 @@ import club.heiqi.qz_architect.client.ToolController;
 import club.heiqi.qz_architect.core.construction.ConstructionStatus;
 import club.heiqi.qz_architect.core.instance.InstanceFacts;
 import club.heiqi.qz_architect.core.instance.InstanceSnapshot;
+import club.heiqi.qz_architect.core.library.BlueprintFileName;
 import club.heiqi.qz_architect.core.library.BlueprintSummary;
 import club.heiqi.qz_architect.core.tool.SingleplayerSession;
 import club.heiqi.uilib.ui.reactive.Signal;
@@ -232,6 +233,17 @@ final class LibraryBrowser implements AutoCloseable {
             name.reset(card == null ? "" : card.name);
     }
 
+    String fileName() {
+        BlueprintSummary card = selected.get();
+        return card == null ? "" : session.cardFile(card.identity).getFileName().toString();
+    }
+
+    boolean needsFileNameSync() {
+        BlueprintSummary card = selected.get();
+        return card != null && name.text().get().equals(card.name)
+            && !BlueprintFileName.matches(fileName(), card.name, card.identity.id);
+    }
+
     boolean canRename() {
         BlueprintSummary card = selected.get();
         SceneEditState.Snapshot draft = name.snapshot()
@@ -241,7 +253,7 @@ final class LibraryBrowser implements AutoCloseable {
             && !draft.composing
             && !draft.text.trim()
                 .isEmpty()
-            && !draft.text.equals(card.name);
+            && (!draft.text.equals(card.name) || needsFileNameSync());
     }
 
     void rename() {

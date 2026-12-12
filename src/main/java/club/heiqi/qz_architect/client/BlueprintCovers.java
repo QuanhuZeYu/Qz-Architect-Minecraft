@@ -1,6 +1,7 @@
 package club.heiqi.qz_architect.client;
 
 import java.io.IOException;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -69,12 +70,18 @@ public final class BlueprintCovers {
     }
 
     public void show(List<BlueprintSummary> cards, BlueprintIdentity selection) {
+        if (session == null) return;
         selected = selection;
         Map<BlueprintIdentity, Entry> previous = new LinkedHashMap<>(page);
         page.clear();
         for (BlueprintSummary card : cards) {
             Entry entry = previous.remove(card.identity);
-            page.put(card.identity, entry == null ? new Entry(card) : entry);
+            Path file = session.cardFile(card.identity);
+            if (entry != null && !entry.file.equals(file)) {
+                entry.retired = true;
+                entry = null;
+            }
+            page.put(card.identity, entry == null ? new Entry(card, file) : entry);
         }
         for (Entry entry : previous.values()) entry.retired = true;
         if (view != null && !view.identity.equals(selected)) {
@@ -89,7 +96,7 @@ public final class BlueprintCovers {
         closeRender(view);
         page.replaceAll((id, entry) -> {
             entry.retired = true;
-            return new Entry(entry.card);
+            return new Entry(entry.card, session.cardFile(id));
         });
         idle = false;
         revision.changed();
@@ -172,6 +179,11 @@ public final class BlueprintCovers {
     }
 
     private void advance(BlueprintCoverRender render, long deadline) {
+        // 改名不改变正文。只淘汰持有旧路径的绘制，保留原来的保存请求。
+        if (!render.file.equals(session.cardFile(render.identity))) {
+            closeRender(render);
+            return;
+        }
         boolean writing = render == save;
         BlueprintIdentity id = render.identity;
         try {
@@ -290,7 +302,7 @@ public final class BlueprintCovers {
     private void read(SingleplayerSession owner, Entry entry) {
         BlueprintIdentity id = entry.card.identity;
         try {
-            ImageSource image = BlueprintCoverImage.load(owner.cardFile(id), id, () -> owner.ready() && !entry.retired);
+            ImageSource image = BlueprintCoverImage.load(entry.file, id, () -> owner.ready() && !entry.retired);
             client.post(() -> {
                 if (entry != page.get(id) || !unread(entry)) return;
                 entry.image = image;
@@ -307,12 +319,14 @@ public final class BlueprintCovers {
     private static final class Entry {
 
         final BlueprintSummary card;
+        final Path file;
         ImageSource image;
         String problem = "";
         boolean checked, empty;
         volatile boolean retired;
 
-        Entry(BlueprintSummary card) {
+        Entry(BlueprintSummary card, Path file) {
+            this.file = file;
             this.card = card;
         }
 

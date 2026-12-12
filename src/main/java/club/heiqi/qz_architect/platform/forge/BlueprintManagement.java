@@ -1,13 +1,12 @@
 package club.heiqi.qz_architect.platform.forge;
 
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.HashMap;
 import java.util.Map;
 
 import club.heiqi.qz_architect.core.library.BlueprintIdentity;
+import club.heiqi.qz_architect.core.library.BlueprintIndex;
 import club.heiqi.qz_architect.storage.png.PngCardReader;
 import club.heiqi.qz_architect.storage.png.PngCardRewriter;
 
@@ -15,12 +14,13 @@ import club.heiqi.qz_architect.storage.png.PngCardRewriter;
 final class BlueprintManagement {
 
     private static final Map<Path, BlueprintManagement> OWNERS = new HashMap<>();
+    private final BlueprintIndex index;
     private final Path directory;
     private boolean closed;
 
-    BlueprintManagement(Path directory) {
-        this.directory = directory.toAbsolutePath()
-            .normalize();
+    BlueprintManagement(BlueprintIndex index) {
+        this.index = index;
+        directory = index.directory();
         synchronized (OWNERS) {
             OWNERS.put(this.directory, this);
         }
@@ -37,27 +37,24 @@ final class BlueprintManagement {
     }
 
     PngCardRewriter.RewriteSession beginRename(BlueprintIdentity identity, String name) throws IOException {
-        return PngCardRewriter.beginRename(directory.resolve(identity.id + ".png"), identity, name, this::publish);
+        return PngCardRewriter.beginRename(index.file(identity.id), identity, name,
+            (staged, source) -> publish(staged, source, identity, name));
     }
 
     PngCardRewriter.RewriteSession beginCover(BlueprintIdentity identity, int side, byte[] pixels) throws IOException {
-        return PngCardRewriter.beginCover(directory.resolve(identity.id + ".png"), identity, side, side, pixels,
-            this::publish);
+        return PngCardRewriter.beginCover(index.file(identity.id), identity, side, side, pixels,
+            (staged, source) -> publish(staged, source, identity, null));
     }
 
-    private void publish(Path staged, Path target) throws IOException {
+    private void publish(Path staged, Path source, BlueprintIdentity identity, String name) throws IOException {
         synchronized (OWNERS) {
             requireOwner();
-            try {
-                Files.move(staged, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-            } catch (IOException | RuntimeException error) {
-                throw new PngCardRewriter.PublicationUnknown("蓝图原子替换结果未知", error);
-            }
+            index.replace(staged, source, identity, name);
         }
     }
 
     void delete(BlueprintIdentity identity) throws IOException {
-        Path file = directory.resolve(identity.id + ".png");
+        Path file = index.file(identity.id);
         synchronized (OWNERS) {
             requireOwner();
         }
@@ -68,7 +65,7 @@ final class BlueprintManagement {
         }
         synchronized (OWNERS) {
             requireOwner();
-            Files.delete(file);
+            index.delete(identity, file);
         }
     }
 

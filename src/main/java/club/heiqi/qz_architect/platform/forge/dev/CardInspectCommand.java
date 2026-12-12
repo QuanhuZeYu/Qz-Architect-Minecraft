@@ -110,6 +110,7 @@ public final class CardInspectCommand extends CommandBase {
         private void open() throws IOException {
             if ((args.length != 2 && args.length != 8) || !args[0].equals("inspect")) throw new IOException("卡片检查参数无效");
             card = PngCardReader.openStreaming(file, this::usable);
+            if (!card.identity().id.equals(UUID.fromString(args[1]))) throw new IOException("蓝图身份已变化，请刷新列表");
             body = new BodyReader(card, 256, this::usable);
             minX = minY = minZ = 0;
             maxX = Math.min(7, body.sizeX() - 1);

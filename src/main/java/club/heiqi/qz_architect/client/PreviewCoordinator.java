@@ -216,6 +216,14 @@ final class PreviewCoordinator {
             reconcile(fact, mc, distance);
             if (session.closed) return;
         }
+        if (fact != null && runtime.session() != null && runtime.session().ready()) {
+            // 身份不因重命名改变，已保存的投影也不必重放；只替换旧路径持有的租约。
+            java.nio.file.Path source = runtime.session().cardFile(fact.content);
+            if (!source.equals(session.source)) {
+                session.source = source;
+                runtime.retryPreview(fact.id);
+            }
+        }
         if (session.lease != null && !session.lease.valid()) {
             release(session, "蓝图文件变化，正在重新验证");
             if (session.expectedContent != null) session.failed = false;

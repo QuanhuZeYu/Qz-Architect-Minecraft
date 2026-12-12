@@ -20,6 +20,8 @@ Minecraft 1.7.10 Forge／GTNH 单人蓝图工具，提供捕获、PNG 蓝图库�
 
 蓝图库位于游戏根 `qz-architect/cards/`，PNG 卡片跨世界共享。实例保存在 `<save>/qz-architect/singleplayer-instances.dat`，材料保存在 `<save>/data/qz-architect-instance-materials.dat`，执行记录随世界保存。原地演进保持协议版本和已有资料；旧 `instances.dat` 及库存资料继续保留，读取失败保留原资料并报告原因。
 
+新卡默认保存为 `蓝图名称.png`。重名时加短标识，Windows 不允许的字符会替换成下划线；管理页显示实际文件名。改名会同步修改文件名，旧卡可在 **管理 → 同步文件名** 单独整理。外部改名或复制后刷新蓝图库，按卡内身份识别。请分享原始 PNG，图片编辑器另存时可能丢失蓝图数据。
+
 捕获完成后，客户端根据蓝图原始方向生成等距预览图，自动写入同一张 PNG。蓝图库中点击详情图片可查看大图；没有预览图的旧卡按需补绘，选中后点 **管理 → 更新预览图** 才会写入文件，也可用此操作按当前资源包重新生成。
 
 主菜单 **Qz Architect → Config** 与游戏内配置共用设置页，保存后写入 `config/qz-architect.properties` 生效。取消或 Esc 丢弃未提交草稿。`debugProbes` 控制开发诊断，`buildEfficiencyProbe` 控制新施工作业的效率采集，默认关闭。

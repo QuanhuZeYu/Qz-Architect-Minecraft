@@ -444,7 +444,8 @@ public final class ClientRuntime {
                     returned.add(() -> {
                         acquiringLeases--;
                         s.opening = false;
-                        if (!s.closed && sessions.get(s.id) == s) previewFailed(s, "失败：" + reason);
+                        if (!s.closed && sessions.get(s.id) == s && acquiredSource.equals(s.source))
+                            previewFailed(s, "失败：" + reason);
                     });
                 } finally {
                     if (lease != null) closeLeaseNow(lease);
