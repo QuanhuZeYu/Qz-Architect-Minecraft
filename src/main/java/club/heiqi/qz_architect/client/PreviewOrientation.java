@@ -15,15 +15,18 @@ final class PreviewOrientation {
 
     final PreviewPart source, target;
     private final SpatialTransform orientation;
-    private final int[] basis;
+    private final int[] inverse = new int[3];
+    private final boolean unchangedAxes;
     final boolean reflected;
 
     PreviewOrientation(PreviewPart source, SpatialTransform transform) {
         this.source = source;
-        basis = transform.basis();
-        orientation = SpatialTransform.restore(1, 1, 1, 0, 0, 0, basis);
+        int[] basis = transform.basis();
+        orientation = transform.orientation();
+        unchangedAxes = orientation.isTranslation();
         int parity = 1;
         for (int i = 0; i < 3; i++) {
+            inverse[Math.abs(basis[i]) - 1] = basis[i] < 0 ? -(i + 1) : i + 1;
             if (basis[i] < 0) parity = -parity;
             for (int j = i + 1; j < 3; j++) if (Math.abs(basis[i]) > Math.abs(basis[j])) parity = -parity;
         }
@@ -35,7 +38,8 @@ final class PreviewOrientation {
         Map<PreviewPart.Key, String> problems = new HashMap<>();
         Map<PreviewPart.Key, club.heiqi.qz_architect.core.construction.ConstructionData.Interpretation> contentStates = new HashMap<>();
         for (Map.Entry<PreviewPart.Key, ContentRecord> entry : source.neighbors.entrySet()) {
-            PreviewPart.Key key = entry.getKey(), next = key(key.x, key.y, key.z);
+            PreviewPart.Key key = entry.getKey();
+            PreviewPart.Key next = unchangedAxes ? key : key(key.x, key.y, key.z);
             AppearanceTransforms.Result result = AppearanceTransforms
                 .transform(transforms, source, key, entry.getValue(), orientation);
             neighbors.put(next, result.record);
@@ -117,6 +121,7 @@ final class PreviewOrientation {
     }
 
     PreviewPart.Key key(long x, long y, long z) {
+        if (unchangedAxes) return new PreviewPart.Key(x, y, z);
         long[] point = orientation.cell(x, y, z);
         return new PreviewPart.Key(point[0], point[1], point[2]);
     }
@@ -131,21 +136,28 @@ final class PreviewOrientation {
      * 不再施加第二次业务姿态；实例平移仍只更新绘制矩阵。
      */
     void sourceEntityVertex(double[] vertices) {
+        if (unchangedAxes) return;
         for (int corner = 0; corner < 4; corner++) {
-            double[] local = { 0, 0, 0 };
-            for (int row = 0; row < 3; row++)
-                local[Math.abs(basis[row]) - 1] = (basis[row] < 0 ? -1 : 1) * vertices[corner * 3 + row];
-            for (int axis = 0; axis < 3; axis++) vertices[corner * 3 + axis] = local[axis];
+            int start = corner * 3;
+            double x = vertices[start], y = vertices[start + 1], z = vertices[start + 2];
+            vertices[start] = component(inverse[0], x, y, z);
+            vertices[start + 1] = component(inverse[1], x, y, z);
+            vertices[start + 2] = component(inverse[2], x, y, z);
         }
+    }
+
+    private static double component(int axis, double x, double y, double z) {
+        int index = Math.abs(axis);
+        double value = index == 1 ? x : index == 2 ? y : z;
+        return axis < 0 ? -value : value;
     }
 
     /** 目标模型逆映射回来源分区，经绘制矩阵正向映射后呈现目标姿态。 */
     void sourceVertex(double[] vertices, int corner, long x, long y, long z, double vx, double vy, double vz) {
-        double[] target = { vx - .5, vy - .5, vz - .5 }, local = { 0, 0, 0 };
-        for (int row = 0; row < 3; row++)
-            local[Math.abs(basis[row]) - 1] = (basis[row] < 0 ? -1 : 1) * target[row] + .5;
-        vertices[corner * 3] = x + local[0];
-        vertices[corner * 3 + 1] = y + local[1];
-        vertices[corner * 3 + 2] = z + local[2];
+        double dx = vx - .5, dy = vy - .5, dz = vz - .5;
+        int start = corner * 3;
+        vertices[start] = x + (component(inverse[0], dx, dy, dz) + .5);
+        vertices[start + 1] = y + (component(inverse[1], dx, dy, dz) + .5);
+        vertices[start + 2] = z + (component(inverse[2], dx, dy, dz) + .5);
     }
 }

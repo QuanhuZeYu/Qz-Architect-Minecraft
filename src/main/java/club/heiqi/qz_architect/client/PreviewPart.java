@@ -3,7 +3,6 @@ package club.heiqi.qz_architect.client;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 
 import club.heiqi.qz_architect.client.appearance.AppearanceTransforms;
 import club.heiqi.qz_architect.core.content.ContentRecord;
@@ -269,7 +268,9 @@ public final class PreviewPart {
 
         @Override
         public int hashCode() {
-            return Objects.hash(x, y, z);
+            int hash = 31 + Long.hashCode(x);
+            hash = 31 * hash + Long.hashCode(y);
+            return 31 * hash + Long.hashCode(z);
         }
 
         @Override
