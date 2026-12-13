@@ -332,26 +332,17 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
 
         final int[] worldPosition;
         final long[] local;
-        final club.heiqi.qz_architect.core.content.RecordRef ref;
+        final RecordRef ref;
         ContentRecord content;
         ContentSemantics.Cursor selector;
         boolean leafResolved;
-        final java.util.BitSet projectedCells = new java.util.BitSet(4096);
+        java.util.BitSet projectedCells;
         final ForgeCreativeRestoreContent.Attachments parts = new ForgeCreativeRestoreContent.Attachments();
 
         CellRead(long[] point) throws IOException {
             worldPosition = position(point[0], point[1], point[2]);
             local = facts.transform.inverseCell(point[0], point[1], point[2]);
-            final club.heiqi.qz_architect.core.content.RecordRef[] found = { null };
-            reader.readCellRefs(
-                local[0],
-                local[1],
-                local[2],
-                local[0],
-                local[1],
-                local[2],
-                (x, y, z, value) -> found[0] = value);
-            ref = found[0];
+            ref = reader.cellReference(local[0], local[1], local[2]);
         }
 
         @Override
@@ -391,8 +382,10 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
         if (ContentRecord.COMPOSITE.equals(reading.ref.partition) && !reading.leafResolved) {
             if (projection == null) projection = new UnitProjection(unit.bounds);
             if (!projection.completed(reading.ref)) {
-                if (reading.selector == null) reading.selector = content.semantics()
-                    .components(reader, reading.content, projection::contains);
+                if (reading.selector == null) {
+                    reading.projectedCells = new java.util.BitSet(4096);
+                    reading.selector = content.semantics().components(reader, reading.content, projection::contains);
+                }
                 boolean complete = reading.selector
                     .advance(deadline, 512, (workspaceLimit - overhead) / 2, (part, record) -> {
                         if (!ContentRecord.COMPOSITE.equals(record.ref.partition)) {
@@ -463,7 +456,19 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
         if (attachmentProblem != null) problem(new CreativeRestoreJob.CapabilityGap(
             attachmentProblem + " 蓝图格位=" + local[0] + "," + local[1] + "," + local[2]
                 + " 世界格位=" + p[0] + "," + p[1] + "," + p[2]));
-        return new Work(0, p[0], p[1], p[2], cell.identity, cell.metadata, cell.tag, cell.tag != null, cell.restoreTarget);
+        RestoreTarget targetState = cell.restoreTarget;
+        // 每格仍独立解释并校验来源。只在当前批内合并已经完全相同的不可变目标，不共享原生 NBT。
+        RestoreTarget previous = previousBlockTarget();
+        if (cell.tag == null && !targetState.tileEntity && previous != null && !previous.tileEntity
+            && previous.semanticIdentity.equals(targetState.semanticIdentity)
+            && previous.state.equals(targetState.state)) targetState = previous;
+        return new Work(0, p[0], p[1], p[2], cell.identity, cell.metadata, cell.tag, cell.tag != null, targetState);
+    }
+
+    private RestoreTarget previousBlockTarget() {
+        if (prepared.isEmpty()) return null;
+        Work previous = prepared.get(prepared.size() - 1);
+        return previous.tile ? null : previous.restoreTarget;
     }
 
     /** 复用生存施工的来源、配对和预算游标。两格只生成一次主体动作，不再拆成独立的最终 TE 条目。 */
@@ -564,6 +569,22 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
             this.tag = tag;
             this.tile = tile;
             this.restoreTarget = restoreTarget;
+        }
+
+        /** 普通方块直接把不可变目标交给宿主，不生成随后就丢弃的最终 TE 清单。 */
+        long blockCharge() throws IOException {
+            if (tile || group != null) {
+                byte[] payload = encode();
+                long bytes = restoreCharge(payload.length, targetRetained, targetTemporary);
+                return group == null ? bytes : Math.addExact(bytes, group.semanticBytes);
+            }
+            // 操作和确认记录逐项计费；同一棵树的首次引用与后续引用在整批确认后一起释放。
+            long retained = 1024L + 2L * identity.length();
+            if (restoreTarget != previousBlockTarget()) {
+                retained = Math.addExact(retained, 128L + 2L * restoreTarget.semanticIdentity.length());
+                retained = Math.addExact(retained, restoreTarget.state.memoryBytes());
+            }
+            return Math.addExact(retained, content.maximumRestoreWorkspaceBytes());
         }
 
         byte[] encode() throws IOException {
@@ -866,12 +887,19 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
     private final class BatchCompletion implements CreativeRestoreJob.Completion {
 
         private final List<Work> work;
+        private final long hostWorkspace;
         private int cursor;
         private boolean done;
 
-        BatchCompletion(List<Work> work) {
+        BatchCompletion(List<Work> work, long hostWorkspace) {
             this.work = work;
+            this.hostWorkspace = hostWorkspace;
             outstanding++;
+        }
+
+        @Override
+        public long hostWorkspaceBytes() {
+            return hostWorkspace;
         }
 
         @Override
@@ -915,7 +943,7 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
 
     private CreativeRestoreJob.Next publish(List<CreativeRestoreJob.Operation> operations, List<Work> work,
         long occupied) {
-        return new CreativeRestoreJob.Next(operations, 512, false, occupied, false, new BatchCompletion(work));
+        return new CreativeRestoreJob.Next(operations, 512, false, occupied, false, new BatchCompletion(work, 0));
     }
 
     @Override
@@ -1070,12 +1098,12 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
             attempted = true;
             check();
             if (!prepared.isEmpty() && available - preparedItemBytes <= content.maximumRestoreWorkspaceBytes())
-                return publishUnit();
+                return publishUnit(limit);
             if (unit == null) {
                 ConstructionUnits.Unit bounds = blocksEnded ? null : units.next();
                 if (bounds == null) {
                     blocksEnded = true;
-                    if (!prepared.isEmpty()) return publishUnit();
+                    if (!prepared.isEmpty()) return publishUnit(limit);
                     if (outstanding != 0) return empty(512, false, true);
                     for (ConstructionSliceSpool spool : spools) if (spool != null) spool.seal(true);
                     stage++;
@@ -1092,7 +1120,7 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
                     unit = null;
                     clearProjection();
                 }
-                if (!prepared.isEmpty()) return publishUnit();
+                if (!prepared.isEmpty()) return publishUnit(limit);
                 continue;
             }
             Work work;
@@ -1109,9 +1137,7 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
                     deferredMinimum = 0;
                     continue;
                 }
-                byte[] payload = work.encode();
-                charged = restoreCharge(payload.length, work.targetRetained, work.targetTemporary);
-                if (work.group != null) charged = Math.addExact(charged, work.group.semanticBytes);
+                charged = work.blockCharge();
                 if (charged > available - preparedItemBytes) throw new NeedsBytes(charged, true);
             } catch (NeedsBytes needed) {
                 clearReading();
@@ -1125,7 +1151,7 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
                     problem(new CreativeRestoreJob.CapabilityGap("单格恢复工作集超过当前快照额度，需要=" + needed.minimum));
                     continue;
                 }
-                if (!prepared.isEmpty()) return publishUnit();
+                if (!prepared.isEmpty()) return publishUnit(limit);
                 minimum = restoreBatchMinimum(needed.minimum, limit);
                 break;
             } catch (CreativeRestoreJob.CapabilityGap gap) {
@@ -1150,17 +1176,21 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
     }
 
     /** 完整单元或已达额度的部分交接宿主，当前解码工作区由后台继续独占。 */
-    private CreativeRestoreJob.Next publishUnit() throws IOException {
+    private CreativeRestoreJob.Next publishUnit(long limit) throws IOException {
         unchanged();
         List<CreativeRestoreJob.Operation> result = new ArrayList<>(prepared.size());
         List<Work> work = new ArrayList<>(prepared);
         for (Work item : work) result.add(item.operation());
-        // 每批独立持有一次峰值至确认，不能与并行预读或其他作业共用。
-        long bytes = Math.addExact(preparedItemBytes, content.maximumRestoreWorkspaceBytes());
+        // 世界提交后，现场检查和 token 已释放；确认只用逐项留存的资料及计费过的编码空间。
+        long workspace = content.maximumRestoreWorkspaceBytes();
+        long bytes = Math.addExact(preparedItemBytes, workspace);
         prepared.clear();
         preparedItemBytes = 0;
         currentStage = Stage.BLOCKS;
-        return publish(result, work, bytes);
+        // 宿主峰值已占半额时，下一批仍需扩容。不能沿用单元尾批的实际占用，否则批量会逐次缩水。
+        long minimum = !blocksEnded && workspace >= limit / 2 && workspace < limit
+            ? restoreBatchMinimum(workspace + 1, limit) : 512;
+        return new CreativeRestoreJob.Next(result, minimum, false, bytes, false, new BatchCompletion(work, workspace));
     }
 
     private synchronized void summarizeChunkNotReady() {
