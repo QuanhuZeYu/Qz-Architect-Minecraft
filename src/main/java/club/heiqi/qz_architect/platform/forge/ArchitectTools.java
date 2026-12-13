@@ -1,7 +1,9 @@
 package club.heiqi.qz_architect.platform.forge;
 
 import net.minecraft.creativetab.CreativeTabs;
+import net.minecraft.init.Items;
 import net.minecraft.item.Item;
+import net.minecraftforge.oredict.ShapelessOreRecipe;
 
 import cpw.mods.fml.common.registry.GameRegistry;
 
@@ -34,6 +36,11 @@ public final class ArchitectTools {
         register(CAPTURE, "selection_tool");
         register(LIBRARY, "library_tool");
         register(INTERACT, "interaction_tool");
+
+        // 随身合成栏即可制作。三种工具共用一组材料，第四格决定用途。
+        GameRegistry.addRecipe(new ShapelessOreRecipe(CAPTURE, "stickWood", "plankWood", Items.flint, "stickWood"));
+        GameRegistry.addRecipe(new ShapelessOreRecipe(LIBRARY, "stickWood", "plankWood", Items.flint, "plankWood"));
+        GameRegistry.addRecipe(new ShapelessOreRecipe(INTERACT, "stickWood", "plankWood", Items.flint, Items.flint));
     }
 
     private static void register(ToolItem item, String name) {
