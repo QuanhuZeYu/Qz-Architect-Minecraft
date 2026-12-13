@@ -26,6 +26,12 @@ public final class VanillaVehicles implements ContentSemantics.Capability {
 
     public static int slots(String identity) { return CHEST.equals(identity) ? 27 : HOPPER.equals(identity) ? 5 : 0; }
 
+    @Override
+    public long interpretationWorkspaceBytes(ContentSemantics context, ContentRecord record) {
+        // 正式载具只解释本机姿态、名称和槽数，不分派其他内容能力。库存与来源仍由公共投影包络按量计费。
+        return maximumInterpretationBytes();
+    }
+
     @Override public SemanticValue constructionState(ContentSemantics context, String identity, SemanticValue state,
         club.heiqi.qz_architect.core.construction.ConstructionConfig.InitialContents contents) {
         if (contents.inventory || slots(identity) == 0 || state == null || state.type != SemanticValue.Type.PROPERTIES) return state;
