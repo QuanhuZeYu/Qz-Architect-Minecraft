@@ -74,34 +74,44 @@ public final class SavedTileSurvey {
         try (DirectoryStream<Path> files = Files.newDirectoryStream(region, "*.mca")) {
             for (Path file : files) {
                 check(active);
-                Matcher name = REGION.matcher(file.getFileName().toString());
-                BasicFileAttributes before = attributes(file);
-                if (!before.isRegularFile() || !name.matches()) throw new IOException("区域文件无效：" + file);
-                try (FileChannel input = FileChannel.open(file, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
-                    int rx = Math.multiplyExact(Integer.parseInt(name.group(1)), 32);
-                    int rz = Math.multiplyExact(Integer.parseInt(name.group(2)), 32);
-                    if (input.size() < 2 * SECTOR || input.size() % SECTOR != 0) throw new IOException("区域文件长度异常：" + file);
-                    ByteBuffer locations = read(input, 0, SECTOR);
-                    BitSet used = new BitSet();
-                    for (int slot = 0; locations.hasRemaining(); slot++) {
-                        check(active);
-                        int entry = locations.getInt();
-                        if (entry == 0) continue;
-                        int first = entry >>> 8, end = first + (entry & 255);
-                        int overlap = used.nextSetBit(first);
-                        if (first < 2 || first == end || (long) end * SECTOR > input.size() || overlap >= 0 && overlap < end)
-                            throw new IOException("区块扇区无效：" + file + " #" + slot);
-                        used.set(first, end);
-                        NBTTagList tiles = chunk(input, first, end, rx + slot % 32, rz + slot / 32);
-                        for (int i = 0; i < tiles.tagCount(); i++) visitor.accept(directory, tiles.getCompoundTagAt(i));
-                    }
-                } catch (RuntimeException error) {
-                    throw new IOException("无法确认区域内容：" + file, error);
-                }
-                BasicFileAttributes after = attributes(file);
-                if (before.size() != after.size() || !before.lastModifiedTime().equals(after.lastModifiedTime())
-                    || !java.util.Objects.equals(before.fileKey(), after.fileKey())) throw new IOException("扫描期间区域变化：" + file);
+                region(directory, file, active, visitor);
             }
+        }
+    }
+
+    private static void region(Path directory, Path file, BooleanSupplier active, BiConsumer<Path, NBTTagCompound> visitor)
+        throws IOException {
+        Matcher name = REGION.matcher(file.getFileName().toString());
+        BasicFileAttributes before = attributes(file);
+        if (!before.isRegularFile() || !name.matches()) throw new IOException("区域文件无效：" + file);
+        try (FileChannel input = FileChannel.open(file, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
+            int rx = Math.multiplyExact(Integer.parseInt(name.group(1)), 32);
+            int rz = Math.multiplyExact(Integer.parseInt(name.group(2)), 32);
+            if (input.size() < 2 * SECTOR || input.size() % SECTOR != 0) throw new IOException("区域文件长度异常：" + file);
+            sectors(directory, file, input, rx, rz, active, visitor);
+        } catch (RuntimeException error) {
+            throw new IOException("无法确认区域内容：" + file, error);
+        }
+        BasicFileAttributes after = attributes(file);
+        if (before.size() != after.size() || !before.lastModifiedTime().equals(after.lastModifiedTime())
+            || !java.util.Objects.equals(before.fileKey(), after.fileKey())) throw new IOException("扫描期间区域变化：" + file);
+    }
+
+    private static void sectors(Path directory, Path file, FileChannel input, int rx, int rz, BooleanSupplier active,
+        BiConsumer<Path, NBTTagCompound> visitor) throws IOException {
+        ByteBuffer locations = read(input, 0, SECTOR);
+        BitSet used = new BitSet();
+        for (int slot = 0; locations.hasRemaining(); slot++) {
+            check(active);
+            int entry = locations.getInt();
+            if (entry == 0) continue;
+            int first = entry >>> 8, end = first + (entry & 255);
+            int overlap = used.nextSetBit(first);
+            if (first < 2 || first == end || (long) end * SECTOR > input.size() || overlap >= 0 && overlap < end)
+                throw new IOException("区块扇区无效：" + file + " #" + slot);
+            used.set(first, end);
+            NBTTagList tiles = chunk(input, first, end, rx + slot % 32, rz + slot / 32);
+            for (int i = 0; i < tiles.tagCount(); i++) visitor.accept(directory, tiles.getCompoundTagAt(i));
         }
     }
 

@@ -57,6 +57,12 @@ public final class ForgeCaptureSource implements CaptureJob.Source {
         /** 只处理本格来源副本，在普通、创造与正式内容分流前统一去除外部地址。 */
         SemanticValue capture(TileEntity tile, NBTTagCompound source, SemanticValue observations) throws IOException;
 
+        /** 本格成功进入批次后核销；序列化或额度让出重试时不得重复计入。 */
+        default void accepted() throws IOException {}
+
+        /** 所有方块交付后核对实际收集的连接，证据变化时中止本次发布。 */
+        default void verify() throws IOException {}
+
         @Override void close();
     }
 
@@ -117,6 +123,9 @@ public final class ForgeCaptureSource implements CaptureJob.Source {
             if (cursor != part.pageCells) break;
             cursor = 0;
             advancePage();
+        }
+        if (blocksFinished) {
+            for (Connections survey : surveys.values()) survey.verify();
         }
         return parts.isEmpty() ? null : new UnitBatch(parts.toArray(new Batch[0]), occupied, units);
     }
@@ -205,10 +214,10 @@ public final class ForgeCaptureSource implements CaptureJob.Source {
                 NBTTagCompound tag = new NBTTagCompound();
                 tile.writeToNBT(tag);
                 ConnectionFactory factory = snapshot == null ? null : snapshot.connections();
+                Connections survey = factory == null ? null : surveys.computeIfAbsent(factory, key -> key.open(world, request));
                 LimitedBytes bytes;
                 try {
-                    if (factory != null) {
-                        Connections survey = surveys.computeIfAbsent(factory, key -> key.open(world, request));
+                    if (survey != null) {
                         if (!survey.ready(tile, tag, deadline, availableBytes - occupied - base)) break;
                         SemanticValue next = survey.capture(tile, tag, observations);
                         if (next != observations) {
@@ -225,6 +234,7 @@ public final class ForgeCaptureSource implements CaptureJob.Source {
                     throw tooLarge(x, y, z, availableBytes);
                 }
                 nbt = bytes.bytes();
+                if (survey != null) survey.accepted();
             }
             occupied += base + (nbt == null ? 0 : nbt.length * 4L);
             cells.add(
