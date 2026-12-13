@@ -48,6 +48,9 @@ final class ForgePairInstallation {
         ForgeBlockContent.Adapter provider = content.adapter(target.identity);
         if (!(provider instanceof PairedInstallation)) throw new HostEncodingGap("宿主缺少双格安装能力");
         adapter = (PairedInstallation) provider;
+        if (!adapter.adjacent(target, q[0] - p[0], q[1] - p[1], q[2] - p[2])
+            || !adapter.adjacent(second.interpretation, p[0] - q[0], p[1] - q[1], p[2] - q[2]))
+            throw new HostEncodingGap("双格目标引用与世界坐标不符");
         main = new Site(target, p);
         member = new Site(second.interpretation, q);
         if (main.block != member.block || main.metadata != member.metadata)

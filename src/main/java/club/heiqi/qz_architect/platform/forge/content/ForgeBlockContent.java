@@ -85,6 +85,7 @@ public final class ForgeBlockContent {
 
     /** 两格均由同一适配器负责。准备阶段只构造离线实体，挂载后才允许建立跨格引用。 */
     public interface PairedInstallation {
+        boolean adjacent(Interpretation target, int dx, int dy, int dz);
         TileEntity prepareMember(Interpretation target, int x, int y, int z) throws IOException;
         boolean emptyCarrier(TileEntity tile) throws IOException;
         void connect(TileEntity main, TileEntity member, java.util.function.BooleanSupplier live) throws IOException;

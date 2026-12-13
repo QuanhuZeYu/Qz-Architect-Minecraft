@@ -483,7 +483,11 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
         Target other = group.members.get(1);
         long[] q = facts.transform.cell(other.x, other.y, other.z);
         int[] p = position(point[0], point[1], point[2]);
-        Work work = new Work(0, p[0], p[1], p[2], group.interpretation.identity, 0, null, false);
+        String identity = content.installationIdentity(group.interpretation);
+        int metadata = content.encode(group.interpretation);
+        if (identity == null || metadata < 0)
+            throw new CreativeRestoreJob.CapabilityGap("双格载体无法编码：" + group.interpretation.identity);
+        Work work = new Work(0, p[0], p[1], p[2], identity, metadata, null, false);
         work.group = group;
         work.peer = position(q[0], q[1], q[2]);
         return work;
