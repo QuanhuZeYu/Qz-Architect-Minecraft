@@ -36,6 +36,7 @@ final class ForgeCreativeRestoreWorld implements CreativeRestoreJob.WorldAccess 
     private final ForgeBlockContent content;
     private final ForgeConstructionChunks chunks;
     private final ForgeBlockPlacement placement;
+    final ForgeConnectionChecks connections;
     private Chunk chunk;
     private int baseX, baseZ;
     private boolean closed, lightWindow, preparingWindow;
@@ -55,6 +56,7 @@ final class ForgeCreativeRestoreWorld implements CreativeRestoreJob.WorldAccess 
             throw new IllegalArgumentException("创造恢复世界与实例不符");
         this.world = world;
         content = ForgeBlockContent.snapshot();
+        connections = new ForgeConnectionChecks(world, facts, content);
         chunks = new ForgeConstructionChunks(world);
         placement = new ForgeBlockPlacement(world, chunks, error -> itemProblem.accept(error));
     }
@@ -384,6 +386,7 @@ final class ForgeCreativeRestoreWorld implements CreativeRestoreJob.WorldAccess 
         try { placement.close(); }
         catch (IOException | RuntimeException error) { failure = collect(failure, error); }
         finally {
+            connections.close();
             try { finishFlush(); }
             catch (IOException | RuntimeException error) { failure = collect(failure, error); }
         }

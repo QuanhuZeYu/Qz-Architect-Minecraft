@@ -18,6 +18,7 @@ import club.heiqi.qz_architect.core.construction.ConstructionData.Interpretation
 import club.heiqi.qz_architect.core.construction.ConstructionData.Target;
 import club.heiqi.qz_architect.core.construction.ConstructionStatus.Mode;
 import club.heiqi.qz_architect.core.instance.InstanceFacts;
+import club.heiqi.qz_architect.platform.forge.content.ForgeBlockContent;
 
 /** 宿主端口执行已声明动作；完整安装组在一次有界宿主机会执行，结果未知时保留现场与已扣材料。 */
 public final class ForgeConstructionWorld implements ConstructionCapability.Source {
@@ -44,6 +45,7 @@ public final class ForgeConstructionWorld implements ConstructionCapability.Sour
     private final PlayerContext player;
     private final ForgeConstructionChunks chunks;
     private final ForgeBlockPlacement placement;
+    private final ForgeConnectionChecks connections;
     private final long cellBytes;
     private boolean closed;
 
@@ -72,6 +74,7 @@ public final class ForgeConstructionWorld implements ConstructionCapability.Sour
         this.fixed = fixed;
         this.mode = java.util.Objects.requireNonNull(mode);
         this.world = world;
+        this.connections = new ForgeConnectionChecks(world, fixed, content);
         this.chunks = new ForgeConstructionChunks(world);
         this.placement = new ForgeBlockPlacement(world, chunks, error -> {
             updateProblem.accept(error);
@@ -153,10 +156,15 @@ public final class ForgeConstructionWorld implements ConstructionCapability.Sour
         // 自由组合可以相距很远；只准备各成员邻域，逐区块取得而不填满整组包围矩形。
         preparingWindow = false;
         try {
-            boolean ready = chunks.retainRegions(regions, deadline);
+            boolean ready = connections.ready(target.interpretation, deadline);
+            for (Target member : target.members) {
+                if (!ready) break;
+                ready = connections.ready(member.interpretation, deadline);
+            }
+            if (ready) ready = chunks.retainRegions(regions, deadline);
             preparingWindow = !ready;
             return ready;
-        } catch (ForgeConstructionChunks.CapacityGap gap) {
+        } catch (ForgeConstructionChunks.CapacityGap | ForgeBlockContent.HostEncodingGap gap) {
             preparationProblem = gap.getMessage();
             chunks.close();
             return true;
@@ -343,6 +351,7 @@ public final class ForgeConstructionWorld implements ConstructionCapability.Sour
         catch (RuntimeException error) { failure = error; }
         finally {
             vehicle.clear();
+            connections.close();
             preparingWindow = false;
             preparing = null;
             regions = Collections.emptyList();

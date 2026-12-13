@@ -653,8 +653,11 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
                     validated = true;
                     if (!world.prepare(phase, x, y, z, deadline)) return false;
                     if (phase == 0 || phase == 1) {
-                        try { replacement = world.prepareRestore(phase, x, y, z, identity, metadata, tag, restoreTarget); }
-                        catch (ForgeBlockContent.HostEncodingGap gap) {
+                        try {
+                            if (restoreTarget.tileEntity && !world.connections.ready(restoreTarget.semanticIdentity,
+                                restoreTarget.state, deadline)) return false;
+                            replacement = world.prepareRestore(phase, x, y, z, identity, metadata, tag, restoreTarget);
+                        } catch (ForgeBlockContent.HostEncodingGap gap) {
                             throw new CreativeRestoreJob.CapabilityGap("恢复写前能力缺口 phase=" + phase + " block=" + identity
                                 + " @ " + x + "," + y + "," + z + "：" + gap.getMessage(), gap);
                         }

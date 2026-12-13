@@ -12,6 +12,7 @@ import net.minecraft.item.Item;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.tileentity.TileEntity;
 import net.minecraft.world.World;
+import net.minecraft.world.WorldServer;
 
 import club.heiqi.qz_architect.content.vanilla.VanillaConstruction;
 import club.heiqi.qz_architect.content.vanilla.VanillaSpatialContracts;
@@ -26,6 +27,7 @@ import club.heiqi.qz_architect.core.content.ContentSemantics;
 import club.heiqi.qz_architect.core.content.RecordRef;
 import club.heiqi.qz_architect.core.content.SemanticFields;
 import club.heiqi.qz_architect.core.content.SemanticValue;
+import club.heiqi.qz_architect.core.instance.InstanceFacts;
 import club.heiqi.qz_architect.core.space.SpatialTransform;
 import club.heiqi.qz_architect.platform.forge.construction.ForgeInventoryConstruction;
 import club.heiqi.qz_architect.platform.forge.construction.ForgeVehicleHosts;
@@ -91,7 +93,19 @@ public final class ForgeBlockContent {
         void connect(TileEntity main, TileEntity member, java.util.function.BooleanSupplier live) throws IOException;
     }
 
+    public interface ConnectionDomain {
+        ConnectionCheck open(WorldServer world, InstanceFacts instance);
+    }
+
+    public interface ConnectionCheck extends AutoCloseable {
+        /** 未完成时让出当前目标；地址不可用时按单项能力缺口反馈。 */
+        boolean ready(SemanticValue state, long deadline) throws HostEncodingGap;
+        @Override void close();
+    }
+
     public interface Adapter {
+
+        default ConnectionDomain connections(SemanticValue state) { return null; }
 
         /** 仅按传入的固定语义组合不可变宿主能力；null表示该组合缺少能力，不读取实时注册表或修改世界。 */
         default Adapter snapshot(String identity, ContentSemantics semantics) { return this; }
