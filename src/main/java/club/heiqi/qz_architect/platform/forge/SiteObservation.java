@@ -33,10 +33,12 @@ final class SiteObservation {
         if (identity == null) return SiteInspection.unsupported(cell, "现场方块没有注册身份");
         // World.getTileEntity 在 1.7.10 可能惰性创建实体。这里只看区块已有映射，不把未就绪判成缺块。
         TileEntity tile = chunk.chunkTileEntityMap.get(new ChunkPosition(x & 15, y, z & 15));
-        if ((tile != null) != block.hasTileEntity(metadata)) return SiteInspection.unchecked(cell);
         if (tile != null && (tile.isInvalid() || tile.getWorldObj() != world || tile.xCoord != x || tile.yCoord != y
             || tile.zCoord != z)) return SiteInspection.unchecked(cell);
+        boolean provider = block.hasTileEntity(metadata);
         try {
+            boolean expectedTile = content.memberOwnsTileEntity(identity, metadata, provider, target);
+            if ((tile != null) != expectedTile) return SiteInspection.unchecked(cell);
             Interpretation actual = content.observeContent(identity, metadata, tile, target);
             return SiteInspection.compare(cell, target, actual, block == Blocks.air && tile == null, (value, detail) -> {
                 ForgeBlockContent.Adapter adapter = content.adapter(value.identity);

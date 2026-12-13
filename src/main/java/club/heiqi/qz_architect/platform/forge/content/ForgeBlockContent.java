@@ -117,6 +117,9 @@ public final class ForgeBlockContent {
         /** 宿主线程只读目标态支撑；null沿既有支撑规则，非null替代其裁决。坐标只读，邻域须已由调用方持有。 */
         default Boolean targetSupported(World world, int[] p, ConstructionData.Target target, ForgeBlockContent content) throws IOException { return null; }
         default boolean internalTileEntity() { return false; }
+
+        /** 方块声明提供实体时，按实际成员判定本格是否持有实体，与目标语义是否需要配置无关。 */
+        default boolean memberOwnsTileEntity(int metadata) { return true; }
         default Interpretation observe(ForgeBlockContent content, String hostIdentity, int metadata, TileEntity tile, Interpretation target) throws IOException { return null; }
 
         /** 单侧正式解释的业务身份与可读字段；只对已声明、可核对的内容补充说明。 */
@@ -459,6 +462,17 @@ public final class ForgeBlockContent {
         return encode(semantics.interpret(record, SpatialTransform.identity(1, 1, 1)));
     }
 
+    private Adapter observationAdapter(String hostIdentity, Interpretation target) {
+        return target != null && hostIdentity.equals(installationIdentity(target))
+            ? adapters.get(target.identity) : adapters.get(semanticIdentity(hostIdentity));
+    }
+
+    public boolean memberOwnsTileEntity(String hostIdentity, int metadata, boolean provider, Interpretation target) {
+        if (!provider) return false;
+        Adapter adapter = observationAdapter(hostIdentity, target);
+        return adapter == null || adapter.memberOwnsTileEntity(metadata);
+    }
+
     public Interpretation observeContent(String hostIdentity, int metadata, TileEntity tile) throws IOException {
         return observeContent(hostIdentity, metadata, tile, null);
     }
@@ -466,12 +480,12 @@ public final class ForgeBlockContent {
     /** 同一实际宿主可按目标已声明的原版门契约观察；默认观察仍采用宿主的正式契约。 */
     public Interpretation observeContent(String hostIdentity, int metadata, TileEntity tile, Interpretation target)
         throws IOException {
-        String identity = semanticIdentity(hostIdentity);
-        Adapter adapter = target != null && hostIdentity.equals(installationIdentity(target)) ? adapters.get(target.identity) : adapters.get(identity);
+        Adapter adapter = observationAdapter(hostIdentity, target);
         if (adapter != null) {
             Interpretation observed = adapter.observe(this, hostIdentity, metadata, tile, target);
             if (observed != null) return observed;
         }
+        String identity = semanticIdentity(hostIdentity);
         NBTTagCompound data = null;
         if (tile != null && (hostIdentity.equals("minecraft:flower_pot") || hostIdentity.equals("minecraft:skull") || hostIdentity.equals("minecraft:noteblock") || identity.equals("minecraft:beacon") || club.heiqi.qz_architect.content.vanilla.VanillaSignText.sign(hostIdentity))) { data = new NBTTagCompound(); tile.writeToNBT(data); }
         SemanticValue state = sourceInput.observeContent(identity, metadata, data);
