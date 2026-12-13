@@ -1,6 +1,7 @@
 package club.heiqi.qz_architect.client;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -19,6 +20,8 @@ final class PreviewWorkset {
 
     private final LinkedHashMap<PreviewPart.Key, Double> wanted = new LinkedHashMap<>();
     private final Set<PreviewPart.Key> skipped = new HashSet<>();
+    private final Map<PreviewPart.Key, Cost> costs = new HashMap<>();
+    private final Set<PreviewPart.Key> outlines = new HashSet<>();
     private final PriorityQueue<Candidate> frontier = new PriorityQueue<>(
         (a, b) -> Double.compare(a.distance, b.distance));
     private final Set<PreviewPart.Key> visited = new HashSet<>();
@@ -26,9 +29,9 @@ final class PreviewWorkset {
     private final List<PreviewPart.Key> requests = new ArrayList<>();
     private SpatialTransform transform;
     private long cx = Long.MIN_VALUE, cy, cz;
-    private int yaw, pitch, capacity, faceBudget, cursor, explored;
-    private long viewRevision = Long.MIN_VALUE;
-    private double range, eyeX, eyeY, eyeZ;
+    private final PreviewFrustum.View camera = new PreviewFrustum.View();
+    private int capacity, faceBudget, cursor, explored;
+    private double range;
     private long nx, ny, nz;
     private final long[] lower = new long[3], upper = new long[3];
     private InstanceView view;
@@ -38,6 +41,13 @@ final class PreviewWorkset {
 
     long revision() {
         return revision;
+    }
+
+    String inspect() {
+        return "候选分区=" + wanted.size() + "，跳过分区=" + skipped.size()
+            + "，远景分区=" + outlines.size()
+            + "，分区预算=" + capacity + "，面预算=" + faceBudget
+            + "，几何降级=" + geometryLimited + "，探索中=" + exploring;
     }
 
     /** 沿用相机近处优先的发布顺序，读取方不持有探索中的游标。 */
@@ -59,8 +69,8 @@ final class PreviewWorkset {
         return edge * edge * edge * PreviewPart.CELL_FACES;
     }
 
-    void update(PreviewSession session, PreviewBackend backend, double x, double y, double z, float lookYaw,
-        float lookPitch, double distance, int limit, int faces, long deadline) {
+    void update(PreviewSession session, PreviewFrustum.View frame, double distance, int limit, int faces,
+        long deadline) {
         int nextEdge = partitionEdge(faces);
         // 范围检查按完整分区取近处窗口，单分区最多占半窗，避免只查到大分区的一角。
         if (session.projection != null) nextEdge = Math.min(nextEdge, SiteProjection.PART_EDGE);
@@ -76,34 +86,28 @@ final class PreviewWorkset {
         }
         // 只约束单份完整请求；常驻数量仍按实际面数裁决，保留地形合面后的可见范围。
         int nextCapacity = faces >= minimumFaces(edge) ? limit : 0;
-        long[] local = session.transform.inverseCell((long) Math.floor(x), (long) Math.floor(y), (long) Math.floor(z));
+        long[] local = session.transform.inverseCell(
+            (long) Math.floor(frame.x), (long) Math.floor(frame.y), (long) Math.floor(frame.z));
         long px = Math.floorDiv(local[0], edge), py = Math.floorDiv(local[1], edge),
             pz = Math.floorDiv(local[2], edge);
-        int nextYaw = Math.floorMod((int) Math.floor(lookYaw / 10), 36), nextPitch = (int) Math.floor(lookPitch / 10);
         faceBudget = faces;
-        long nextView = backend.viewRevision();
-        if (viewRevision != nextView || view != session.view || transform != session.transform
+        if (camera.revision != frame.revision || view != session.view || transform != session.transform
             || px != cx
             || py != cy
             || pz != cz
-            || yaw != nextYaw
-            || pitch != nextPitch
+            || camera.yaw != frame.yaw
+            || camera.pitch != frame.pitch
             || range != distance
             || capacity != nextCapacity
             || budgetChanged) {
-            viewRevision = nextView;
+            camera.copyFrom(frame);
             view = session.view;
             transform = session.transform;
             cx = px;
             cy = py;
             cz = pz;
-            yaw = nextYaw;
-            pitch = nextPitch;
             range = distance;
             capacity = nextCapacity;
-            eyeX = x;
-            eyeY = y;
-            eyeZ = z;
             nx = count(session.sx);
             ny = count(session.sy);
             nz = count(session.sz);
@@ -132,7 +136,7 @@ final class PreviewWorkset {
                 break;
             }
             PreviewPart.Key key = next.key;
-            if (backend.partVisible(transform, key, edge, session.sx, session.sy, session.sz, edge))
+            if (camera.partVisible(transform, key, edge, session.sx, session.sy, session.sz))
                 preparing.put(key, next.distance);
             if (key.x > 0) add(key.x - 1, key.y, key.z);
             if (key.x + 1 < nx) add(key.x + 1, key.y, key.z);
@@ -141,7 +145,7 @@ final class PreviewWorkset {
             if (key.z > 0) add(key.x, key.y, key.z - 1);
             if (key.z + 1 < nz) add(key.x, key.y, key.z + 1);
         }
-        trim(session);
+        if (budgetChanged && exploring) assignDetail(session);
     }
 
     private void requeueBudgetMeshes(PreviewSession session, int faces) {
@@ -149,17 +153,16 @@ final class PreviewWorkset {
         boolean expanded = faces > faceBudget;
         Iterator<Map.Entry<PreviewPart.Key, PreviewBackend.Mesh>> iterator = session.meshes.entrySet().iterator();
         while (iterator.hasNext()) {
-            PreviewBackend.Mesh mesh = iterator.next().getValue();
+            Map.Entry<PreviewPart.Key, PreviewBackend.Mesh> entry = iterator.next();
+            PreviewBackend.Mesh mesh = entry.getValue();
             if (mesh.faces.size() > faces || expanded && mesh.limited) {
+                costs.remove(entry.getKey());
                 mesh.close();
                 iterator.remove();
             }
         }
-        // 预算切换是新一轮准入，不沿用旧额度的跳过事实；frontier 在 update 的变更分支重新播种。
-        skipped.clear();
-        requests.clear();
-        requests.addAll(wanted.keySet());
-        cursor = 0;
+        // 在旧预算下无法容纳的分区没有常驻结果，额度改变后允许重新测量。
+        for (PreviewPart.Key key : skipped) costs.remove(key);
     }
 
     private long count(long size) {
@@ -200,7 +203,8 @@ final class PreviewWorkset {
         double[] a = transform.point(x * edge, y * edge, z * edge);
         double[] b = transform
             .point((x + 1) * edge, (y + 1) * edge, (z + 1) * edge);
-        double dx = outside(eyeX, a[0], b[0]), dy = outside(eyeY, a[1], b[1]), dz = outside(eyeZ, a[2], b[2]);
+        double dx = outside(camera.x, a[0], b[0]), dy = outside(camera.y, a[1], b[1]),
+            dz = outside(camera.z, a[2], b[2]);
         frontier.add(new Candidate(key, dx * dx + dy * dy + dz * dz));
     }
 
@@ -216,40 +220,81 @@ final class PreviewWorkset {
         preparing.clear();
         frontier.clear();
         visited.clear();
-        skipped.clear();
+        costs.keySet().retainAll(wanted.keySet());
         requests.clear();
         requests.addAll(wanted.keySet());
-        cursor = 0;
-        trim(session);
+        assignDetail(session);
     }
 
-    private void trim(PreviewSession session) {
-        int faces = 0, sections = 0;
-        geometryLimited = false;
-        // wanted 按距离有序；先保留最近的有用结果，再释放被淘汰的 CPU/GL 几何。
-        for (PreviewPart.Key key : wanted.keySet()) {
-            PreviewBackend.Mesh mesh = session.meshes.get(key);
-            if (mesh == null) continue;
-            if (sections >= capacity || faces + mesh.faces.size() > faceBudget) {
+    boolean outline(PreviewPart.Key key) {
+        return outlines.contains(key);
+    }
+
+    boolean hasOutlines() {
+        return !outlines.isEmpty();
+    }
+
+    /** 只随需求和实测费用变化重排。优先近身细节，再给远景留面，余量从近到远恢复细节。 */
+    private void assignDetail(PreviewSession session) {
+        int remaining = faceBudget, sections = capacity;
+        skipped.clear();
+        outlines.clear();
+        cursor = 0;
+        for (PreviewPart.Key key : requests) {
+            Cost cost = costs.get(key);
+            if (sections-- <= 0) {
                 skipped.add(key);
+            } else if (cost != null) {
+                if (wanted.get(key) <= edge * edge && cost.detail <= remaining) {
+                    remaining -= cost.detail;
+                } else if (cost.base <= remaining) {
+                    remaining -= cost.base;
+                    if (cost.base < cost.detail) outlines.add(key);
+                } else skipped.add(key);
+            }
+        }
+        for (PreviewPart.Key key : requests) {
+            if (!outlines.contains(key)) continue;
+            Cost cost = costs.get(key);
+            int extra = cost.detail - cost.base;
+            if (extra <= remaining) {
+                outlines.remove(key);
+                remaining -= extra;
+            }
+        }
+        // 旧的远景可以等近景接替；旧的精细网格只有在闲余额度内才能继续占用。
+        geometryLimited = false;
+        Iterator<Map.Entry<PreviewPart.Key, PreviewBackend.Mesh>> iterator = session.meshes.entrySet().iterator();
+        while (iterator.hasNext()) {
+            Map.Entry<PreviewPart.Key, PreviewBackend.Mesh> entry = iterator.next();
+            PreviewPart.Key key = entry.getKey();
+            PreviewBackend.Mesh mesh = entry.getValue();
+            Cost cost = costs.get(key);
+            int excess = cost == null ? 0 : mesh.faces.size() - (outline(key) ? cost.base : cost.detail);
+            if (!wants(key) || cost == null || excess > remaining) {
                 mesh.close();
-                session.meshes.remove(key);
+                iterator.remove();
                 revision++;
             } else {
-                faces += mesh.faces.size();
-                sections++;
+                remaining -= Math.max(0, excess);
                 geometryLimited |= mesh.limited;
             }
         }
-        Iterator<Map.Entry<PreviewPart.Key, PreviewBackend.Mesh>> iterator = session.meshes.entrySet()
-            .iterator();
-        while (iterator.hasNext()) {
-            Map.Entry<PreviewPart.Key, PreviewBackend.Mesh> entry = iterator.next();
-            if (!wanted.containsKey(entry.getKey())) {
-                entry.getValue()
-                    .close();
-                iterator.remove();
-                revision++;
+    }
+
+    /** 费用只覆盖当前候选。精细与远景切换后沿用实测值，避免按估算值来回重建。 */
+    private static final class Cost {
+
+        int detail, base;
+        boolean measured;
+
+        void record(PreviewBackend.Mesh mesh) {
+            if (mesh.outline) {
+                base = Math.min(detail, mesh.faces.size());
+                measured = true;
+            } else {
+                detail = mesh.faces.size();
+                base = measured ? Math.min(base, detail) : mesh.outlineFaces;
             }
         }
     }
@@ -257,7 +302,8 @@ final class PreviewWorkset {
     PreviewPart.Key next(PreviewSession session) {
         while (cursor < requests.size()) {
             PreviewPart.Key key = requests.get(cursor);
-            if (session.meshes.containsKey(key) || skipped.contains(key)) {
+            PreviewBackend.Mesh mesh = session.meshes.get(key);
+            if (skipped.contains(key) || mesh != null && mesh.outline == outline(key)) {
                 cursor++;
                 continue;
             }
@@ -287,18 +333,18 @@ final class PreviewWorkset {
     }
 
     boolean accept(PreviewSession session, PreviewPart.Key key, PreviewBackend.Mesh mesh) {
-        if (!wants(key)) {
+        PreviewBackend.Mesh old = session.meshes.get(key);
+        // 构建跨片时相机可能已经折返，不用过期精度的回执替换恰好合用的旧网格。
+        if (!wants(key) || mesh.outline && !costs.containsKey(key)
+            || old != null && old.outline == outline(key) && old.outline != mesh.outline) {
             mesh.close();
             return false;
         }
         revision++;
-        if (mesh.faces.size() > faceBudget) {
-            skipped.add(key);
-            mesh.close();
-            return false;
-        }
+        costs.computeIfAbsent(key, ignored -> new Cost()).record(mesh);
         session.meshes.put(key, mesh);
-        trim(session);
+        if (old != null) old.close();
+        assignDetail(session);
         return session.meshes.containsKey(key);
     }
 
@@ -308,6 +354,8 @@ final class PreviewWorkset {
         wanted.clear();
         requests.clear();
         skipped.clear();
+        outlines.clear();
+        costs.clear();
         preparing.clear();
         frontier.clear();
         visited.clear();

@@ -91,7 +91,8 @@ public final class PreviewBackend {
         private final PreviewPart part;
         private final PreviewOrientation orientation;
         private final PreviewSession session;
-        private final boolean terrain;
+        private final boolean terrain, outline;
+        private int potentialSavings;
         private final List<Face> faces = new ArrayList<>();
         // 拾取集合保存全部实际占位格，合并面的代表格负责面定位。
         private final java.util.Set<PreviewPart.Key> cells = new java.util.LinkedHashSet<>();
@@ -114,6 +115,7 @@ public final class PreviewBackend {
             this.part = part.source;
             this.session = session;
             terrain = session == null || session.mode == PreviewSession.Mode.TERRAIN;
+            outline = session != null && terrain && session.workset.outline(part.source.key);
             faceLimit = session == null ? 65536 : Math.max(6, session.workset.faceBudget());
         }
 
@@ -197,7 +199,9 @@ public final class PreviewBackend {
             if (part.entityReason != null) reasons.put(
                 Problem.key("entity-limit", "entity", part.entityReason),
                 new Problem("entity-limit", "entity", part.entityReason, "part=" + part.key));
-            return new Mesh(faces, reasons, section, cells, limited || part.entityReason != null);
+            // 未实作远景前按未剔除的外表估算上界；实作后只按实有面数计费。
+            int estimated = potentialSavings == 0 ? faces.size() : Math.min(faces.size(), pruneCursor - potentialSavings);
+            return new Mesh(faces, reasons, section, cells, limited || part.entityReason != null, outline, estimated);
         }
 
         /** 先按实际可见主体保留六面占位，再将剩余额度用于实际实体，整分区始终可接纳。 */
@@ -379,6 +383,10 @@ public final class PreviewBackend {
                 return;
             }
             if (session != null && model.getVertexCount() > 0) cells.add(key);
+            if (session != null && terrain && PreviewOutline.worthwhile(model)) {
+                if (outline) model = PreviewOutline.simplify(model, VERTICES);
+                else potentialSavings += model.getQuadCount() - PreviewPart.CELL_FACES;
+            }
             for (int first = 0; first < model.getVertexCount(); first += 4) {
                 double[] vertices = new double[12];
                 float[] uv = new float[8], colors = new float[16];
@@ -436,21 +444,8 @@ public final class PreviewBackend {
         frustum.ready = false;
     }
 
-    boolean partVisible(club.heiqi.qz_architect.core.space.SpatialTransform transform, PreviewPart.Key key, int edge, long sx,
-        long sy, long sz, double margin) {
-        if (!frustum.ready) return true;
-        double[] a = transform.point(key.x * edge, key.y * edge, key.z * edge);
-        double[] b = transform.point(
-            Math.min(sx, (key.x + 1) * edge),
-            Math.min(sy, (key.y + 1) * edge),
-            Math.min(sz, (key.z + 1) * edge));
-        return frustum.intersects(
-            Math.min(a[0], b[0]) - cameraX - margin,
-            Math.min(a[1], b[1]) - cameraY - margin,
-            Math.min(a[2], b[2]) - cameraZ - margin,
-            Math.max(a[0], b[0]) - cameraX + margin,
-            Math.max(a[1], b[1]) - cameraY + margin,
-            Math.max(a[2], b[2]) - cameraZ + margin);
+    PreviewFrustum.View camera() {
+        return frustum.ready ? frustum.view : null;
     }
 
     private final List<Mesh> previousCandidates = new ArrayList<>();
@@ -458,10 +453,6 @@ public final class PreviewBackend {
     private long viewRevision;
     private int viewWidth, viewHeight;
     private float viewFov;
-
-    long viewRevision() {
-        return viewRevision;
-    }
 
     private boolean displayed(PreviewSession session) {
         return session.active && session.transform != null && session.opacity > 0
@@ -489,7 +480,8 @@ public final class PreviewBackend {
                 viewFov = mc.gameSettings.fovSetting;
                 viewRevision++;
             }
-            frustum.capture();
+            // 即使尚无候选也采样，首轮工作集在下一次调度即可使用完整视图。
+            frustum.capture(cx, cy, cz, mc.renderViewEntity.rotationYaw, mc.renderViewEntity.rotationPitch, viewRevision);
             boolean moved = false;
             for (PreviewSession s : sessions) if (displayed(s)) {
                 s.syncOrientation();
@@ -730,11 +722,14 @@ public final class PreviewBackend {
         final Map<String, Problem> reasons;
         final java.util.Set<PreviewPart.Key> cells;
         final PreviewSection section;
-        final boolean limited;
+        final boolean limited, outline;
+        final int outlineFaces;
 
         Mesh(List<Face> faces, Map<String, Problem> reasons, PreviewSection section,
-            java.util.Set<PreviewPart.Key> cells, boolean limited) {
+            java.util.Set<PreviewPart.Key> cells, boolean limited, boolean outline, int outlineFaces) {
             this.limited = limited;
+            this.outline = outline;
+            this.outlineFaces = outlineFaces;
             this.faces = faces;
             this.reasons = Collections.unmodifiableMap(reasons);
             this.section = section;

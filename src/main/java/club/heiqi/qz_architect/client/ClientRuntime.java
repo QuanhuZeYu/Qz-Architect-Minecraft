@@ -393,6 +393,7 @@ public final class ClientRuntime {
         if (preview.failed) return preview.status;
         StringBuilder text = new StringBuilder();
         if (preview.workset.limited()) text.append("图形工作集已达容量，已保留近处结果");
+        else if (preview.workset.hasOutlines()) text.append("远景已简化，优先显示近处细节");
         java.util.Set<String> seen = new java.util.LinkedHashSet<>();
         for (PreviewBackend.Mesh mesh : preview.meshes.values())
             for (PreviewBackend.Problem issue : mesh.reasons.values()) {

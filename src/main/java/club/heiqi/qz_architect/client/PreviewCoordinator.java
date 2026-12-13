@@ -8,7 +8,6 @@ import java.util.Map;
 import java.util.UUID;
 
 import net.minecraft.client.Minecraft;
-import net.minecraft.entity.EntityLivingBase;
 
 import club.heiqi.qz_architect.core.instance.InstanceFacts;
 import club.heiqi.qz_architect.core.instance.InstanceSnapshot;
@@ -172,8 +171,9 @@ final class PreviewCoordinator {
 
     /** 轮转一份可见用途后才检查截止，避免固定输入开销耗光每轮全部额度。 */
     private void updateWorksets(Minecraft mc, double distance, long deadline) {
-        EntityLivingBase eye = mc.renderViewEntity;
-        if (eye == null) return;
+        // tick 的实体位置可能已传送，分区播种和视锥筛选统一读取最近的世界渲染帧。
+        PreviewFrustum.View camera = backend.camera();
+        if (camera == null) return;
         int count = eligible.size();
         long workStarted = System.nanoTime();
         long workDeadline = workStarted + Math.max(0, deadline - workStarted) / 2;
@@ -188,8 +188,7 @@ final class PreviewCoordinator {
             // 每个用途只用当前剩余预算的一份，首项不能持续占满整个工作集阶段。
             long now = System.nanoTime();
             long share = now + Math.max(0, workDeadline - now) / (count - visited);
-            session.workset.update(session, backend, eye.posX, eye.posY, eye.posZ, eye.rotationYaw,
-                eye.rotationPitch, Math.min(distance, mc.gameSettings.renderDistanceChunks * 16.0), slots,
+            session.workset.update(session, camera, Math.min(distance, mc.gameSettings.renderDistanceChunks * 16.0), slots,
                 RESIDENT_FACES / Math.min(count, RESIDENT_SECTIONS), share);
             if (slots > 0) {
                 if (session.visibleIndex < 0 && visible.size() < RESIDENT_SECTIONS) {

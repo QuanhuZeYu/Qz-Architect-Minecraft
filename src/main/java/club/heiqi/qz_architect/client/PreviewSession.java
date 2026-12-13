@@ -184,7 +184,9 @@ public final class PreviewSession {
 
     /** 仅既有debug inspect按需读取；不以共享流水计数冒充本会话的网格创建或关闭次数。 */
     String inspectResources() {
-        return "generation=" + generation + " liveMeshes=" + meshes.size();
+        long faces = 0;
+        for (PreviewBackend.Mesh mesh : meshes.values()) faces += mesh.faces.size();
+        return "generation=" + generation + " liveMeshes=" + meshes.size() + "，常驻面=" + faces + "，" + workset.inspect();
     }
 
     final PreviewBounds bounds = new PreviewBounds();
