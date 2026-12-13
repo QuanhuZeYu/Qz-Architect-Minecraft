@@ -13,7 +13,7 @@ import java.util.Set;
 import club.heiqi.qz_architect.core.space.SpatialTransform;
 
 /**
- * 相机附近的有界分区工作集。探索由近到远推进，视锥外只作为到达可见分区的路径，
+ * 相机附近的有界分区工作集。探索由近到远推进，视锥外不发起新建。
  * 不生成全图索引；需求完成后一次发布，旧工作集在探索期间继续可用。
  */
 final class PreviewWorkset {
@@ -30,12 +30,13 @@ final class PreviewWorkset {
     private SpatialTransform transform;
     private long cx = Long.MIN_VALUE, cy, cz;
     private final PreviewFrustum.View camera = new PreviewFrustum.View();
-    private int capacity, faceBudget, cursor, explored;
+    private int capacity, faceBudget, cursor, explored, outsideView;
+    private int residentFaces, residentOutlines, limitedMeshes;
     private double range;
     private long nx, ny, nz;
     private final long[] lower = new long[3], upper = new long[3];
     private InstanceView view;
-    private boolean exploring, geometryLimited;
+    private boolean exploring;
     private int edge = PreviewPart.EDGE;
     private long revision;
 
@@ -45,9 +46,9 @@ final class PreviewWorkset {
 
     String inspect() {
         return "候选分区=" + wanted.size() + "，跳过分区=" + skipped.size()
-            + "，远景分区=" + outlines.size()
+            + "，远景分区=" + residentOutlines
             + "，分区预算=" + capacity + "，面预算=" + faceBudget
-            + "，几何降级=" + geometryLimited + "，探索中=" + exploring;
+            + "，几何降级=" + (limitedMeshes > 0) + "，探索中=" + exploring;
     }
 
     /** 沿用相机近处优先的发布顺序，读取方不持有探索中的游标。 */
@@ -115,6 +116,7 @@ final class PreviewWorkset {
             visited.clear();
             preparing.clear();
             explored = 0;
+            outsideView = 0;
             exploring = capacity > 0 && range(session);
             if (exploring) add(
                 Math.max(lower[0], Math.min(upper[0], px)),
@@ -136,8 +138,11 @@ final class PreviewWorkset {
                 break;
             }
             PreviewPart.Key key = next.key;
-            if (camera.partVisible(transform, key, edge, session.sx, session.sy, session.sz))
+            if (camera.partVisible(transform, key, edge, session.sx, session.sy, session.sz)) {
                 preparing.put(key, next.distance);
+            } else if (session.mode == PreviewSession.Mode.TERRAIN && session.meshes.containsKey(key)) {
+                outsideView++;
+            }
             if (key.x > 0) add(key.x - 1, key.y, key.z);
             if (key.x + 1 < nx) add(key.x + 1, key.y, key.z);
             if (key.y > 0) add(key.x, key.y - 1, key.z);
@@ -215,15 +220,32 @@ final class PreviewWorkset {
     private void publish(PreviewSession session) {
         revision++;
         exploring = false;
-        wanted.clear();
-        wanted.putAll(preparing);
+        // 实际绘制仍按每帧视锥裁剪。单纯转头不卸载附近的地形，以免折返时重新读片。
+        if (!sameNeighborhood(session)) {
+            wanted.clear();
+            wanted.putAll(preparing);
+            costs.keySet().retainAll(wanted.keySet());
+            requests.clear();
+            requests.addAll(wanted.keySet());
+        }
         preparing.clear();
         frontier.clear();
         visited.clear();
-        costs.keySet().retainAll(wanted.keySet());
-        requests.clear();
-        requests.addAll(wanted.keySet());
         assignDetail(session);
+    }
+
+    private boolean sameNeighborhood(PreviewSession session) {
+        // 只复用当前半径和层内已经装齐的分区。遇到新需求或额度收缩立即按可见集重新分配。
+        if (wanted.size() != preparing.size() && (outsideView == 0 || wanted.size() > capacity
+            || wanted.size() != session.meshes.size()
+            || wanted.size() != preparing.size() + outsideView)) return false;
+        // 与上一次真实分配的距离比较，反复小幅跨界不换精度，持续位移仍会更新。
+        for (Map.Entry<PreviewPart.Key, Double> entry : preparing.entrySet()) {
+            Double previous = wanted.get(entry.getKey());
+            if (previous == null || Math.abs(Math.sqrt(previous) - Math.sqrt(entry.getValue())) >= edge * .25)
+                return false;
+        }
+        return true;
     }
 
     boolean outline(PreviewPart.Key key) {
@@ -231,7 +253,7 @@ final class PreviewWorkset {
     }
 
     boolean hasOutlines() {
-        return !outlines.isEmpty();
+        return residentOutlines > 0;
     }
 
     /** 只随需求和实测费用变化重排。优先近身细节，再给远景留面，余量从近到远恢复细节。 */
@@ -262,24 +284,33 @@ final class PreviewWorkset {
                 remaining -= extra;
             }
         }
-        // 旧的远景可以等近景接替；旧的精细网格只有在闲余额度内才能继续占用。
-        geometryLimited = false;
+        // 目标费用只决定接下来建什么。降级网格尚未交接时，不能把预计省下的面借给升级。
+        residentFaces = residentOutlines = limitedMeshes = 0;
         Iterator<Map.Entry<PreviewPart.Key, PreviewBackend.Mesh>> iterator = session.meshes.entrySet().iterator();
         while (iterator.hasNext()) {
             Map.Entry<PreviewPart.Key, PreviewBackend.Mesh> entry = iterator.next();
             PreviewPart.Key key = entry.getKey();
             PreviewBackend.Mesh mesh = entry.getValue();
-            Cost cost = costs.get(key);
-            int excess = cost == null ? 0 : mesh.faces.size() - (outline(key) ? cost.base : cost.detail);
-            if (!wants(key) || cost == null || excess > remaining) {
+            if (!wants(key) || !costs.containsKey(key)) {
                 mesh.close();
                 iterator.remove();
                 revision++;
-            } else {
-                remaining -= Math.max(0, excess);
-                geometryLimited |= mesh.limited;
-            }
+            } else account(mesh, 1);
         }
+        // 新实例分走硬额度时必须立即收缩；只变更精度时常驻总量始终在原额度内。
+        for (int i = requests.size() - 1; residentFaces > faceBudget && i >= 0; i--) {
+            PreviewBackend.Mesh removed = session.meshes.remove(requests.get(i));
+            if (removed == null) continue;
+            account(removed, -1);
+            removed.close();
+            revision++;
+        }
+    }
+
+    private void account(PreviewBackend.Mesh mesh, int delta) {
+        residentFaces += delta * mesh.faces.size();
+        if (mesh.outline) residentOutlines += delta;
+        if (mesh.limited) limitedMeshes += delta;
     }
 
     /** 费用只覆盖当前候选。精细与远景切换后沿用实测值，避免按估算值来回重建。 */
@@ -299,15 +330,22 @@ final class PreviewWorkset {
         }
     }
 
+    boolean needs(PreviewSession session, PreviewPart.Key key) {
+        if (!wants(key)) return false;
+        PreviewBackend.Mesh old = session.meshes.get(key);
+        boolean simplified = outline(key);
+        if (old != null && old.outline == simplified) return false;
+        Cost cost = costs.get(key);
+        if (cost == null) return true;
+        int available = faceBudget - residentFaces + (old == null ? 0 : old.faces.size());
+        return (simplified ? cost.base : cost.detail) <= available;
+    }
+
     PreviewPart.Key next(PreviewSession session) {
         while (cursor < requests.size()) {
             PreviewPart.Key key = requests.get(cursor);
-            PreviewBackend.Mesh mesh = session.meshes.get(key);
-            if (skipped.contains(key) || mesh != null && mesh.outline == outline(key)) {
-                cursor++;
-                continue;
-            }
-            return key;
+            if (needs(session, key)) return key;
+            cursor++;
         }
         return null;
     }
@@ -325,27 +363,40 @@ final class PreviewWorkset {
     }
 
     boolean limited() {
-        return capacity == 0 && transform != null || !skipped.isEmpty() || geometryLimited;
+        return capacity == 0 && transform != null || !skipped.isEmpty() || limitedMeshes > 0;
     }
 
-    boolean wants(PreviewPart.Key key) {
+    private boolean wants(PreviewPart.Key key) {
         return wanted.containsKey(key) && !skipped.contains(key);
     }
 
+    boolean missing(int resident) {
+        return resident < wanted.size() - skipped.size();
+    }
+
     boolean accept(PreviewSession session, PreviewPart.Key key, PreviewBackend.Mesh mesh) {
-        PreviewBackend.Mesh old = session.meshes.get(key);
-        // 构建跨片时相机可能已经折返，不用过期精度的回执替换恰好合用的旧网格。
-        if (!wants(key) || mesh.outline && !costs.containsKey(key)
-            || old != null && old.outline == outline(key) && old.outline != mesh.outline) {
+        if (!wants(key) || mesh.outline && !costs.containsKey(key)) {
             mesh.close();
             return false;
         }
-        revision++;
         costs.computeIfAbsent(key, ignored -> new Cost()).record(mesh);
-        session.meshes.put(key, mesh);
-        if (old != null) old.close();
         assignDetail(session);
-        return session.meshes.containsKey(key);
+        // 首次测量或相机折返都可能改变目标精度。只在实测费用可接纳时交接。
+        if (!needs(session, key) || mesh.outline != outline(key)) {
+            mesh.close();
+            return false;
+        }
+        PreviewBackend.Mesh old = session.meshes.get(key);
+        if (session.mode == PreviewSession.Mode.TERRAIN && !mesh.faces.isEmpty())
+            mesh.section.takeOver(old == null ? null : old.section);
+        if (old != null) {
+            account(old, -1);
+            old.close();
+        }
+        session.meshes.put(key, mesh);
+        account(mesh, 1);
+        revision++;
+        return true;
     }
 
     void clear() {
@@ -361,7 +412,7 @@ final class PreviewWorkset {
         visited.clear();
         cursor = 0;
         exploring = false;
-        geometryLimited = false;
+        residentFaces = residentOutlines = limitedMeshes = 0;
     }
 
     private static final class Candidate {

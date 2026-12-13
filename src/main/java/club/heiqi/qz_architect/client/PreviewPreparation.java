@@ -263,7 +263,7 @@ final class PreviewPreparation {
                 && generation == session.generation
                 && lease == session.lease
                 && lease.valid()
-                && session.workset.wants(key);
+                && session.workset.needs(session, key);
         }
     }
 }

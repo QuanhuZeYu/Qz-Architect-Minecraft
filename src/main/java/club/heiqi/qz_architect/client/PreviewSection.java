@@ -318,6 +318,34 @@ final class PreviewSection {
         return x * x + y * y + z * z;
     }
 
+    boolean prepareHandoff(PreviewBackend.TimeSlice time) {
+        advanceOrder(time);
+        return indicesDirty && time.take();
+    }
+
+    /** 地形入场时首份索引已排好。同分区换精度直接复用旧缓冲，一次换齐顶点和索引。 */
+    void takeOver(PreviewSection old) {
+        if (!indicesDirty || filterEpoch != maskEpoch()) throw new IllegalStateException("地形网格索引尚未就绪");
+        int array = GL11.glGetInteger(GL15.GL_ARRAY_BUFFER_BINDING);
+        int elements = GL11.glGetInteger(GL15.GL_ELEMENT_ARRAY_BUFFER_BINDING);
+        try {
+            if (old != null) {
+                vertexBuffer = old.vertexBuffer;
+                indexBuffer = old.indexBuffer;
+            }
+            try {
+                uploadBuffers();
+            } finally {
+                GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, array);
+                GL15.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, elements);
+            }
+        } catch (RuntimeException | Error error) {
+            if (old == null || old.vertexBuffer == 0) close();
+            throw error;
+        }
+        if (old != null) old.vertexBuffer = old.indexBuffer = 0;
+    }
+
     void upload(PreviewBackend.TimeSlice time) {
         if (!indicesDirty || !time.take()) return;
         if (filterEpoch != maskEpoch()) {
@@ -325,9 +353,15 @@ final class PreviewSection {
             completionRevision = -1;
             return;
         }
+        uploadBuffers();
+    }
+
+    private void uploadBuffers() {
         if (vertexBuffer == 0) {
             vertexBuffer = GL15.glGenBuffers();
             indexBuffer = GL15.glGenBuffers();
+        }
+        if (vertices != null) {
             GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, vertexBuffer);
             GL15.glBufferData(GL15.GL_ARRAY_BUFFER, vertices, GL15.GL_STATIC_DRAW);
             vertices = null;

@@ -108,7 +108,7 @@ public final class PreviewBackend {
         private final int faceLimit;
         private boolean pruned;
         private PreviewSection section;
-        private boolean ready;
+        private boolean verticesReady, ready;
 
         private Builder(PreviewOrientation part, PreviewSession session) {
             this.orientation = part;
@@ -131,8 +131,17 @@ public final class PreviewBackend {
                 if (!time.take()) return false;
                 section = new PreviewSection(part.key, part.edge, faces, occlusion);
             }
-            ready = section.build(time);
-            return ready;
+            if (!verticesReady) {
+                if (!section.build(time)) return false;
+                verticesReady = true;
+            }
+            // 地形首轮排序占用原票据和时间片。刚转入视锥的常驻网格也能立即绘制。
+            if (terrain && !faces.isEmpty()) {
+                section.prepare(session, cameraX, cameraY, cameraZ);
+                if (!section.prepareHandoff(time)) return false;
+            }
+            ready = true;
+            return true;
         }
 
         private boolean visibleCell(long x, long y, long z) {
@@ -417,6 +426,7 @@ public final class PreviewBackend {
     private UUID hidden;
     private double cameraX, cameraY, cameraZ;
     private long preparationDeadline, renderNanos, maxRenderNanos, candidateFaces, submittedFaces;
+    private long terrainFrames, missingFrames, partialFrames;
     private int drawCalls, prepareCursor, totalSections, culledSections;
 
     public String inspect() {
@@ -431,6 +441,9 @@ public final class PreviewBackend {
             + candidateFaces
             + "，提交面="
             + submittedFaces
+            + "，地形帧=" + terrainFrames
+            + "，缺网格帧=" + missingFrames
+            + "，提交不全帧=" + partialFrames
             + "，本帧绘制ns="
             + renderNanos
             + "，最长绘制ns="
@@ -483,8 +496,13 @@ public final class PreviewBackend {
             // 即使尚无候选也采样，首轮工作集在下一次调度即可使用完整视图。
             frustum.capture(cx, cy, cz, mc.renderViewEntity.rotationYaw, mc.renderViewEntity.rotationPitch, viewRevision);
             boolean moved = false;
+            boolean terrain = false, blocks = false, missing = false;
             for (PreviewSession s : sessions) if (displayed(s)) {
                 s.syncOrientation();
+                if (s.mode == PreviewSession.Mode.TERRAIN) {
+                    terrain = true;
+                    missing |= s.workset.missing(s.meshes.size());
+                } else blocks = true;
                 s.bounds.update(s.transform, s.sx, s.sy, s.sz);
                 s.scanPosition = s.bounds
                     .scanPosition(s.construction.axis.ordinal(), s.construction.reverse, scanPhase);
@@ -516,6 +534,12 @@ public final class PreviewBackend {
                 sortedZ = cz;
             }
             state.run(sceneDraw);
+            // 仅纯地形的候选面已经剔除内面；方块模式另有施工与差异掩码，不能直接比较。
+            if (terrain && !blocks) {
+                terrainFrames++;
+                if (missing) missingFrames++;
+                if (submittedFaces != candidateFaces) partialFrames++;
+            }
         } finally {
             renderingSessions = null;
             this.hidden = null;
