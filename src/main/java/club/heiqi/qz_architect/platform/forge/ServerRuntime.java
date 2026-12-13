@@ -10,7 +10,9 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -97,6 +99,7 @@ public final class ServerRuntime implements SingleplayerSession.Backend {
     private final ForgeJobDriver driver = new ForgeJobDriver(scheduler, this::pump, this::checkpoint);
     private final Map<UUID, CaptureJob> jobs = new LinkedHashMap<>();
     private final ArrayDeque<Runnable> mutations = new ArrayDeque<>();
+    private final Set<CardRewrite> pendingCovers = ConcurrentHashMap.newKeySet();
     private boolean mutationUnknown;
     private final SingleplayerBlueprintStore store;
     private final Path progressRoot;
@@ -400,6 +403,14 @@ public final class ServerRuntime implements SingleplayerSession.Backend {
 
         abstract T advance(long deadline) throws IOException;
 
+        boolean waiting() {
+            return false;
+        }
+
+        void defer() {}
+
+        void discardPending() {}
+
         @Override
         public abstract void close() throws IOException;
 
@@ -419,7 +430,7 @@ public final class ServerRuntime implements SingleplayerSession.Backend {
                 if (closed) return true;
                 try {
                     T value = operation.advance(System.nanoTime() + ForgeJobDriver.budgetNanos());
-                    if (value == null) return false;
+                    if (value == null) return operation.waiting();
                     result.set(Outcome.ok(value));
                     return true;
                 } catch (IOException | RuntimeException error) {
@@ -430,6 +441,10 @@ public final class ServerRuntime implements SingleplayerSession.Backend {
                     return true;
                 }
             }, () -> {
+                if (!closed && result.get() == null && operation.waiting()) {
+                    operation.defer();
+                    return;
+                }
                 try {
                     operation.close();
                 } catch (IOException | RuntimeException error) {
@@ -442,6 +457,7 @@ public final class ServerRuntime implements SingleplayerSession.Backend {
                 if (outcome != null) post(() -> {
                     if (operation.unknown()) {
                         mutationUnknown = true;
+                        pendingCovers.forEach(CardRewrite::discardPending);
                         session.failed("蓝图库发布结果未知，当前会话已停止变更");
                     }
                     try {
@@ -453,6 +469,7 @@ public final class ServerRuntime implements SingleplayerSession.Backend {
             });
         } catch (RejectedExecutionException busy) {
             try {
+                operation.discardPending();
                 reply.accept(Outcome.failed(libraryWorker.busyMessage()));
             } finally {
                 if (mutation) nextMutation();
@@ -606,46 +623,99 @@ public final class ServerRuntime implements SingleplayerSession.Backend {
     }
 
     private void rewriteBlueprint(BlueprintIdentity content, Rewrite operation, Consumer<Outcome<BlueprintIdentity>> reply) {
-        mutate(() -> {
-            for (InstanceFacts facts : instances)
-                if (facts.content.id.equals(content.id) && constructionBusy(facts.id)) {
-                    try {
-                        reply.accept(Outcome.failed("请先停止引用该蓝图的施工作业再修改蓝图"));
-                    } finally {
-                        nextMutation();
-                    }
-                    return;
-                }
-            libraryRead(new LibraryOperation<BlueprintIdentity>() {
+        mutate(new CardRewrite(content, operation, reply));
+    }
 
-                private PngCardRewriter.RewriteSession rewrite;
+    private final class CardRewrite extends LibraryOperation<BlueprintIdentity> implements Runnable {
 
-                @Override
-                BlueprintIdentity advance(long deadline) throws IOException {
-                    if (rewrite == null) rewrite = operation.begin();
-                    return rewrite.advance(deadline) ? rewrite.publishedIdentity() : null;
-                }
+        private final BlueprintIdentity content;
+        private final Rewrite operation;
+        private final Consumer<Outcome<BlueprintIdentity>> reply;
+        private PngCardRewriter.RewriteSession rewrite;
 
-                @Override
-                BlueprintIdentity published() {
-                    return rewrite == null ? null : rewrite.publishedIdentity();
-                }
+        CardRewrite(BlueprintIdentity content, Rewrite operation, Consumer<Outcome<BlueprintIdentity>> reply) {
+            this.content = content;
+            this.operation = operation;
+            this.reply = reply;
+        }
 
-                @Override
-                boolean unknown() {
-                    return rewrite != null && rewrite.unknown();
+        @Override
+        public void run() {
+            for (InstanceFacts facts : instances) {
+                if (!facts.content.id.equals(content.id) || !constructionBusy(facts.id)) continue;
+                try {
+                    discardPending();
+                    reply.accept(Outcome.failed("请先停止引用该蓝图的施工作业再修改蓝图"));
+                } finally {
+                    nextMutation();
                 }
+                return;
+            }
+            libraryRead(this, reply, true);
+        }
 
-                @Override
-                public void close() throws IOException {
-                    try {
-                        if (rewrite != null) rewrite.close();
-                    } finally {
-                        if (published() != null) materialDemands.invalidate(content.id);
-                    }
+        @Override
+        BlueprintIdentity advance(long deadline) throws IOException {
+            if (rewrite == null) rewrite = operation.begin();
+            else if (waiting()) pendingCovers.remove(this);
+            if (rewrite.advance(deadline)) return rewrite.publishedIdentity();
+            if (waiting() && pendingCovers.size() >= MAX_MUTATIONS) throw new IOException("蓝图封面等待队列已满");
+            return null;
+        }
+
+        @Override
+        boolean waiting() {
+            return rewrite != null && rewrite.waitingForReaders() != null;
+        }
+
+        /** 已封口的临时卡归会话持有，归还队首与工作者。唤醒后重新排队并按原版本验证。 */
+        @Override
+        void defer() {
+            pendingCovers.add(this);
+            post(ServerRuntime.this::nextMutation);
+            rewrite.waitingForReaders().thenRun(() -> post(() -> {
+                try {
+                    requireReady();
+                    mutate(this);
+                } catch (IllegalArgumentException error) {
+                    discardPending();
+                    reply.accept(Outcome.failed(error.getMessage()));
                 }
-            }, reply, true);
-        });
+            }));
+        }
+
+        @Override
+        void discardPending() {
+            if (pendingCovers.remove(this)) java.util.concurrent.ForkJoinPool.commonPool().execute(this::discard);
+        }
+
+        void discard() {
+            try {
+                close();
+            } catch (IOException error) {
+                LOG.error("未发布的蓝图封面清理失败：" + content, error);
+            }
+        }
+
+        @Override
+        BlueprintIdentity published() {
+            return rewrite == null ? null : rewrite.publishedIdentity();
+        }
+
+        @Override
+        boolean unknown() {
+            return rewrite != null && rewrite.unknown();
+        }
+
+        @Override
+        public void close() throws IOException {
+            try {
+                pendingCovers.remove(this);
+                if (rewrite != null) rewrite.close();
+            } finally {
+                if (published() != null) materialDemands.invalidate(content.id);
+            }
+        }
     }
 
     @Override
@@ -759,6 +829,7 @@ public final class ServerRuntime implements SingleplayerSession.Backend {
                 if (outcome != null) post(() -> {
                     if (saving[0] != null && saving[0].unknown()) {
                         mutationUnknown = true;
+                        pendingCovers.forEach(CardRewrite::discardPending);
                         session.failed("实例保存结果未知，当前会话已停止变更");
                     }
                     if (outcome.success()) {
@@ -1425,7 +1496,10 @@ public final class ServerRuntime implements SingleplayerSession.Backend {
         }
         // 各作业由所属后台工作者排尾收尾并关闭队列，宿主投递后返回。
         metadataWorker.shutdown();
-        libraryWorker.shutdown();
+        libraryWorker.finish(() -> {
+            pendingCovers.forEach(CardRewrite::discard);
+            pendingCovers.clear();
+        });
         // 入队被拒时，清理移交公共线程池；Runtime 目录在作业收尾后删除。
         java.util.concurrent.CompletableFuture
             .allOf(capturesClosed.toArray(new java.util.concurrent.CompletableFuture<?>[0]))
