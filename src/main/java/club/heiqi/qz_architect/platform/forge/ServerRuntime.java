@@ -671,6 +671,7 @@ public final class ServerRuntime implements SingleplayerSession.Backend {
         /** 已封口的临时卡归会话持有，归还队首与工作者。唤醒后重新排队并按原版本验证。 */
         @Override
         void defer() {
+            if (ArchitectDiagnostics.debugEnabled()) LOG.info("蓝图封面等待读取结束：{}", content);
             pendingCovers.add(this);
             post(ServerRuntime.this::nextMutation);
             rewrite.waitingForReaders().thenRun(() -> post(() -> {

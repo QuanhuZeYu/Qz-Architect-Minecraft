@@ -131,6 +131,11 @@ final class PreviewPreparation {
         } catch (java.util.concurrent.CancellationException cancelled) {
             post.accept(() -> retire(ticket));
         } catch (Exception error) {
+            // 换封面也会改变文件版本。失效租约由调度器重新核验，旧片与取消走同一条归还路径。
+            if (error instanceof java.io.IOException && !ticket.lease.valid()) {
+                post.accept(() -> retire(ticket));
+                return true;
+            }
             org.apache.logging.log4j.LogManager.getLogger("Qz-Architect")
                 .error("预览局部读取失败 session=" + ticket.session.id + " part=" + ticket.key, error);
             post.accept(() -> {
