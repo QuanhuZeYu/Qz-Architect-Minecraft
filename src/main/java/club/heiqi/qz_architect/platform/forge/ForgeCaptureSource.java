@@ -34,6 +34,8 @@ import cpw.mods.fml.common.ModContainer;
 public final class ForgeCaptureSource implements CaptureJob.Source {
 
     public interface BlockSnapshot {
+        /** 同一族载体交付同一个固定工厂，一次捕获内共用一份关系调查。 */
+        default ConnectionFactory connections() { return null; }
         default String machine(TileEntity tile) throws IOException { return null; }
         /** 所属本地库存形状；代理/虚拟库存由内容提供者裁决，读取不得触发远端访问。负一表示无本地库存。 */
         default int inventorySlots(TileEntity tile) throws IOException {
@@ -43,6 +45,22 @@ public final class ForgeCaptureSource implements CaptureJob.Source {
         /** 宿主线程只读已持有位置，返回命名空间属性树；不得写世界、加载邻区块或保留平台对象，余量不足须抛空间异常。 */
         default SemanticValue observations(Chunk chunk, Block block, int metadata, int x, int y, int z, CaptureRequest request, long maximumBytes) throws IOException { return null; }
     }
+
+    public interface ConnectionFactory {
+        Connections open(WorldServer world, CaptureRequest request);
+    }
+
+    public interface Connections extends AutoCloseable {
+        /** 未就绪时保留当前格位；不得改变现场或持有本格的原生对象。 */
+        boolean ready(TileEntity tile, NBTTagCompound source, long deadline, long availableBytes) throws IOException;
+
+        /** 只处理本格来源副本，在普通、创造与正式内容分流前统一去除外部地址。 */
+        SemanticValue capture(TileEntity tile, NBTTagCompound source, SemanticValue observations) throws IOException;
+
+        @Override void close();
+    }
+
+    private final java.util.Map<ConnectionFactory, Connections> surveys = new java.util.IdentityHashMap<>();
     private static final club.heiqi.qz_architect.core.content.ContentRegistry<BlockSnapshot> SNAPSHOTS = new club.heiqi.qz_architect.core.content.ContentRegistry<>("capture:block-snapshot");
     public static void registerSnapshot(String identity, String provider, String replaces, BlockSnapshot snapshot) { SNAPSHOTS.register(identity, provider, replaces, snapshot); }
     private final WorldServer world;
@@ -184,11 +202,23 @@ public final class ForgeCaptureSource implements CaptureJob.Source {
             }
             byte[] nbt = null;
             if (tile != null) {
-                int maximum = (int) Math.min(ValueCodec.MAX_BYTES / 2, (availableBytes - occupied - base) / 4);
                 NBTTagCompound tag = new NBTTagCompound();
                 tile.writeToNBT(tag);
-                LimitedBytes bytes = new LimitedBytes(maximum);
+                ConnectionFactory factory = snapshot == null ? null : snapshot.connections();
+                LimitedBytes bytes;
                 try {
+                    if (factory != null) {
+                        Connections survey = surveys.computeIfAbsent(factory, key -> key.open(world, request));
+                        if (!survey.ready(tile, tag, deadline, availableBytes - occupied - base)) break;
+                        SemanticValue next = survey.capture(tile, tag, observations);
+                        if (next != observations) {
+                            if (observations != null) base -= observations.memoryBytes();
+                            base += observationBytes(next, Math.min(MAX_OBSERVATION_BYTES, availableBytes - occupied - base));
+                            observations = next;
+                        }
+                    }
+                    int maximum = (int) Math.min(ValueCodec.MAX_BYTES / 2, (availableBytes - occupied - base) / 4);
+                    bytes = new LimitedBytes(maximum);
                     CompressedStreamTools.write(tag, new DataOutputStream(bytes));
                 } catch (CaptureJob.SnapshotSpaceException e) {
                     if (!cells.isEmpty()) break;
@@ -508,6 +538,8 @@ public final class ForgeCaptureSource implements CaptureJob.Source {
             java.util.Arrays.fill(window, null);
             snapshots = null;
             windowOpen = false;
+            for (Connections survey : surveys.values()) survey.close();
+            surveys.clear();
         }
     }
 

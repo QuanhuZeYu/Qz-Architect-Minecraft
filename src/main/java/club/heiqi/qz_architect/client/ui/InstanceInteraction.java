@@ -364,6 +364,17 @@ final class InstanceInteraction implements AutoCloseable {
         submit("order_saving", "order_saved", reply -> session.configureConstruction(id, config, reply));
     }
 
+    boolean projectChannels() {
+        return facts.get() != null && facts.get().construction.retainConnections;
+    }
+
+    void projectChannels(boolean enabled) {
+        poll();
+        if (!canConfigure() || projectChannels() == enabled) return;
+        ConstructionConfig next = facts.get().construction.withConnections(enabled);
+        submit("channels_saving", "channels_saved", reply -> session.configureConstruction(id, next, reply));
+    }
+
     boolean fillInventory() { return facts.get() != null && facts.get().construction.initialContents.inventory; }
     boolean fillFluids() { return facts.get() != null && facts.get().construction.initialContents.fluids; }
     boolean fillEnergy() { return facts.get() != null && facts.get().construction.initialContents.energy; }

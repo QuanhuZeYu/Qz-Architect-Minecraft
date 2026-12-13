@@ -194,7 +194,7 @@ final class SiteInspectionService {
             this.world = world;
             this.file = file;
             this.total = total;
-            interpreter = content.semantics().forConstruction(fixed.construction.initialContents);
+            interpreter = content.semantics().forProjection(fixed).forConstruction(fixed.construction.initialContents);
         }
 
         abstract Cell cell(long ordinal);

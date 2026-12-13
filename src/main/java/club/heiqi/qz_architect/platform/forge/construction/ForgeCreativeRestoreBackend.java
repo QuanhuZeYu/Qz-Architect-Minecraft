@@ -121,7 +121,7 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
         this.library = library;
         this.world = world;
         content = world.content();
-        semantics = new ForgeSemanticRestore(content);
+        semantics = new ForgeSemanticRestore(content, facts);
         height = world.height();
         units = new ConstructionUnits(facts);
     }

@@ -47,6 +47,8 @@ Minecraft 1.7.10 Forge／GTNH 单人蓝图工具，提供捕获、PNG 蓝图库�
 
 核心语义独立于宿主；预览、材料与施工共享目标解释；流式工作集有界，宿主操作遵守线程归属。
 
+**后续性能方向（暂缓）**：优先降低创造复原尾段邻居通知的单刻占用，再看批次交接空等和超出内存窗口后的附件随机读。以澜港工业环线 256 × 16 × 256 为对照，同时复测总耗时、服务端 tick P95/P99 和最长施工片；世界自动保存单独归因。保持每格通知与现有时间预算。
+
 | 职责 | 源码入口 |
 | --- | --- |
 | 宿主内容与来源映射 | [ForgeBlockContent](src/main/java/club/heiqi/qz_architect/platform/forge/content/ForgeBlockContent.java)、[ForgeSourceInput](src/main/java/club/heiqi/qz_architect/platform/forge/content/ForgeSourceInput.java) |

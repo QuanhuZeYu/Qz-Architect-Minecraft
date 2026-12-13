@@ -84,6 +84,11 @@ final class InstanceConstructionView {
         energy.add(SceneSwitch.create(page, model::fillEnergy, () -> text.text("contents_energy"), page.theme(),
             model::fillEnergy, false).bind(NodeBinding.value(model::canConfigure, SceneNode::enabled)));
         ui.label(energy, "contents_energy", false);
+        SceneNode links = ui.section(settings, "connections_title", "connections_hint");
+        SceneNode channels = ui.actions(links);
+        channels.add(SceneSwitch.create(page, model::projectChannels, () -> text.text("project_channels"), page.theme(),
+            model::projectChannels, false).bind(NodeBinding.value(model::canConfigure, SceneNode::enabled)));
+        ui.label(channels, "project_channels", false);
         ui.text(settings, () -> model.constructionBusy() ? text.text("order_locked") : "", true);
 
         SceneNode preparation = ui.card(PanelStyle.cell(columns));

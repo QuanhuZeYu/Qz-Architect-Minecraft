@@ -7,6 +7,8 @@ import net.minecraft.nbt.NBTTagCompound;
 import club.heiqi.qz_architect.core.construction.ConstructionData.Interpretation;
 import club.heiqi.qz_architect.core.construction.CreativeRestoreJob;
 import club.heiqi.qz_architect.core.content.ContentRecord;
+import club.heiqi.qz_architect.core.content.ContentSemantics;
+import club.heiqi.qz_architect.core.instance.InstanceFacts;
 import club.heiqi.qz_architect.core.space.SpatialTransform;
 import club.heiqi.qz_architect.platform.forge.content.ForgeBlockContent;
 import club.heiqi.qz_architect.platform.forge.content.ForgeInventoryCodec;
@@ -15,9 +17,11 @@ import club.heiqi.qz_architect.platform.forge.content.ForgeInventoryCodec;
 final class ForgeSemanticRestore {
 
     private final ForgeBlockContent host;
+    private final ContentSemantics projection;
 
-    ForgeSemanticRestore(ForgeBlockContent host) {
+    ForgeSemanticRestore(ForgeBlockContent host, InstanceFacts instance) {
         this.host = java.util.Objects.requireNonNull(host);
+        projection = host.semantics().forProjection(instance);
     }
 
     private long declaredBytes(ContentRecord semantic, ContentRecord sourceContext) throws IOException {
@@ -37,7 +41,7 @@ final class ForgeSemanticRestore {
         if (source.semantic == null) throw new IllegalStateException("创造格位缺少正式内容上下文 @ " + x + "," + y + "," + z);
         long declared = declaredBytes(source.semantic, source.sourceContext);
         if (minimumBytes(source.semantic, source.sourceContext) > workspaceLimit) throw new IOException("正式恢复解释尚未取得声明的工作区");
-        Interpretation target = host.semantics()
+        Interpretation target = projection
             .interpret(source.semantic, source.sourceContext, transform);
         if (target.memoryBytes() > declared) throw new IOException("内容解释超过其声明的恢复工作区");
         if (target.state == null || !target.semanticComplete)

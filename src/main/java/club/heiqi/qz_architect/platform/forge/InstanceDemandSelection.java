@@ -53,7 +53,7 @@ abstract class InstanceDemandSelection implements MaterialDemandResolver.Selecti
         basis = CompletionPages.file(progressRoot, facts).toString();
         semanticRevision = club.heiqi.qz_architect.core.content.ContentSemantics.currentRevision();
         content = ForgeBlockContent.snapshot();
-        targetSemantics = content.semantics().forConstruction(facts.construction.initialContents);
+        targetSemantics = content.semantics().forProjection(facts).forConstruction(facts.construction.initialContents);
     }
 
     @Override
