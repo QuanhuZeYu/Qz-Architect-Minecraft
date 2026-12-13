@@ -345,6 +345,8 @@ public final class ClientRuntime {
     }
 
     private final ConcurrentLinkedQueue<Runnable> returned = new ConcurrentLinkedQueue<>();
+    // 读片回执仍占用原流水槽。帧间只接收这条队列，不提前执行交互、文件或世界回调。
+    private final ConcurrentLinkedQueue<Runnable> previewReturned = new ConcurrentLinkedQueue<>();
     private final Map<Integer, PreviewSession> sessions = new LinkedHashMap<>();
     private final PreviewPlanner planner = new PreviewPlanner();
     private final PreviewBackend backend = new PreviewBackend();
@@ -474,6 +476,7 @@ public final class ClientRuntime {
     private final java.util.ArrayDeque<SharedContentAccess.Lease> retiringLeases = new java.util.ArrayDeque<>();
     private double distance = 96;
     private long budgetNanos = 2_000_000;
+    private long frameRemainder;
     public final Path imports;
 
     public ClientRuntime(Path directory) throws IOException {
@@ -504,7 +507,7 @@ public final class ClientRuntime {
         uiDomain.execute(() -> covers = new BlueprintCovers(this, worker, content, planner, backend));
         preparation = new PreviewPreparation(
             worker,
-            this::post,
+            previewReturned::add,
             planner,
             backend,
             this::previewFailed,
@@ -653,7 +656,8 @@ public final class ClientRuntime {
 
     public void configureBudget(double ms) {
         if (!Double.isFinite(ms) || ms <= 0 || ms > 50) throw new IllegalArgumentException("准备预算需在(0,50]毫秒内");
-        budgetNanos = (long) (ms * 1_000_000);
+        // 正预算至少给首通道一次推进机会，零只表示本帧已耗尽。
+        budgetNanos = Math.max(1L, (long) (ms * 1_000_000));
     }
 
     @SubscribeEvent
@@ -714,10 +718,19 @@ public final class ClientRuntime {
     }
 
     private void receiveReturned(long deadline) {
-        // 每次机会至少接收一条已排队回执，避免租约和准备槽位被耗尽的预算长期卡住。
-        Runnable next = returned.poll();
-        if (next != null) next.run();
-        while (System.nanoTime() < deadline && (next = returned.poll()) != null) next.run();
+        receive(returned, deadline);
+        // 即使世界已关闭，也要让在途读片归还槽位。
+        receive(previewReturned, deadline);
+    }
+
+    private static void receive(ConcurrentLinkedQueue<Runnable> queue, long deadline) {
+        // 各队至少接收一条已排队回执，避免租约或流水槽被耗尽的预算长期卡住。
+        Runnable next;
+        do {
+            next = queue.poll();
+            if (next == null) return;
+            next.run();
+        } while (System.nanoTime() < deadline);
     }
 
     private void prepareCaptureSelection(Minecraft mc) {
@@ -746,6 +759,24 @@ public final class ClientRuntime {
         backend.prepareSelection(toolController.previewSelection(), progress, eye.posX, eye.posY, eye.posZ, range);
     }
 
+    /** 已有网格的排序和上传优先。每个绘制帧只将剩余准备预算交给有效租约上的局部任务。 */
+    @SubscribeEvent
+    public void renderTick(TickEvent.RenderTickEvent event) {
+        if (event.phase == TickEvent.Phase.START) {
+            // 同一帧可能有多个世界绘制通道。尚无通道时不在帧末建模。
+            frameRemainder = -1;
+            return;
+        }
+        long available = frameRemainder;
+        frameRemainder = 0;
+        if (available <= 0 || !returned.isEmpty() || !previews.canAdvanceFrame()) return;
+        if (previewReturned.isEmpty() && !preparation.hasFrameWork()) return;
+        Minecraft mc = Minecraft.getMinecraft();
+        if (mc.theWorld == null || mc.thePlayer == null) return;
+        long deadline = System.nanoTime() + available;
+        uiDomain.execute(() -> previews.advanceFrame(deadline, () -> receive(previewReturned, deadline)));
+    }
+
     @SubscribeEvent
     public void render(RenderWorldLastEvent event) {
         EntityLivingBase eye = Minecraft.getMinecraft().renderViewEntity;
@@ -755,7 +786,8 @@ public final class ClientRuntime {
         double y = eye.lastTickPosY + (eye.posY - eye.lastTickPosY) * t;
         double z = eye.lastTickPosZ + (eye.posZ - eye.lastTickPosZ) * t;
         backend.selection(x, y, z);
-        backend.render(previews.visible(), workspace.hidden(), x, y, z, budgetNanos);
+        long available = frameRemainder < 0 ? budgetNanos : frameRemainder;
+        frameRemainder = backend.render(previews.visible(), workspace.hidden(), x, y, z, available);
         if (workspace.hidden() != null) return;
         backend.site(projection.overlay(), x, y, z);
         boolean visible = backend.pivot(pivotCell, x, y, z);

@@ -191,7 +191,9 @@ final class PreviewSection {
                 }
             }
         }
-        while (time.take()) {
+        // 归并一步只搬一个引用，按小批检查时钟；首次上传仍独立核对截止时间。
+        int steps = 0;
+        while ((steps++ & 31) != 0 || time.take()) {
             if (phase == 4) {
                 if (cursor < activeFaces) {
                     OrderedFace face = order[cursor];

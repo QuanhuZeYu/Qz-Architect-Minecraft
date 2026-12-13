@@ -108,7 +108,7 @@ public final class PreviewBackend {
         private final int faceLimit;
         private boolean pruned;
         private PreviewSection section;
-        private boolean verticesReady, ready;
+        private boolean measured, verticesReady, ready;
 
         private Builder(PreviewOrientation part, PreviewSession session) {
             this.orientation = part;
@@ -119,17 +119,33 @@ public final class PreviewBackend {
             faceLimit = session == null ? 65536 : Math.max(6, session.workset.faceBudget());
         }
 
+        /** 在交接前只有 CPU 数据。改精度沿用本票的解码和姿态，不重新读取蓝图。 */
+        Builder forCurrentDetail() {
+            return outline == session.workset.outline(part.key) ? this : new Builder(orientation, session);
+        }
+
         public boolean advance(long deadlineNanos) {
             if (ready) return true;
             TimeSlice time = new TimeSlice(deadlineNanos);
-            if (section == null) {
+            if (!measured) {
                 if (!geometry(time)) return false;
                 if (session == null) {
                     ready = true;
                     return true;
                 }
                 if (!time.take()) return false;
-                section = new PreviewSection(part.key, part.edge, faces, occlusion);
+                // 压实后先报实费，确定要用该精度再分配顶点并排序。远景首次只估上界。
+                int size = faces.size();
+                int estimate = potentialSavings == 0 ? size : Math.min(size, pruneCursor - potentialSavings);
+                session.workset.measure(session, part.key, outline, size, estimate);
+                measured = true;
+                if (!session.workset.needs(session, part.key) || outline != session.workset.outline(part.key))
+                    return false;
+            }
+            if (section == null) {
+                if (!time.take()) return false;
+                // 地形内面已在 geometry 压实；只有逐格模式需要在完成状态变化时重新判断邻面。
+                section = new PreviewSection(part.key, part.edge, faces, terrain ? null : occlusion);
             }
             if (!verticesReady) {
                 if (!section.build(time)) return false;
@@ -208,9 +224,7 @@ public final class PreviewBackend {
             if (part.entityReason != null) reasons.put(
                 Problem.key("entity-limit", "entity", part.entityReason),
                 new Problem("entity-limit", "entity", part.entityReason, "part=" + part.key));
-            // 未实作远景前按未剔除的外表估算上界；实作后只按实有面数计费。
-            int estimated = potentialSavings == 0 ? faces.size() : Math.min(faces.size(), pruneCursor - potentialSavings);
-            return new Mesh(faces, reasons, section, cells, limited || part.entityReason != null, outline, estimated);
+            return new Mesh(faces, reasons, section, cells, limited || part.entityReason != null, outline);
         }
 
         /** 先按实际可见主体保留六面占位，再将剩余额度用于实际实体，整分区始终可接纳。 */
@@ -426,6 +440,7 @@ public final class PreviewBackend {
     private UUID hidden;
     private double cameraX, cameraY, cameraZ;
     private long preparationDeadline, renderNanos, maxRenderNanos, candidateFaces, submittedFaces;
+    private long remainingPreparation;
     private long terrainFrames, missingFrames, partialFrames;
     private int drawCalls, prepareCursor, totalSections, culledSections;
 
@@ -472,7 +487,7 @@ public final class PreviewBackend {
             && (hidden == null || !hidden.equals(session.instance));
     }
 
-    void render(Collection<PreviewSession> sessions, UUID hidden, double cx, double cy, double cz, long budgetNanos) {
+    long render(Collection<PreviewSession> sessions, UUID hidden, double cx, double cy, double cz, long budgetNanos) {
         long start = System.nanoTime(), deadline = start + budgetNanos;
         this.hidden = hidden;
         drawCalls = totalSections = culledSections = 0;
@@ -518,7 +533,7 @@ public final class PreviewBackend {
                     commands.add(mesh);
                 }
             }
-            preparationDeadline = deadline;
+            preparationDeadline = budgetNanos > 0 ? deadline : 0;
             boolean candidatesChanged = !commands.equals(previousCandidates);
             if (candidatesChanged) {
                 drawCommands.clear();
@@ -533,6 +548,7 @@ public final class PreviewBackend {
                 sortedY = cy;
                 sortedZ = cz;
             }
+            remainingPreparation = commands.isEmpty() ? Math.max(0, deadline - System.nanoTime()) : 0;
             state.run(sceneDraw);
             // 仅纯地形的候选面已经剔除内面；方块模式另有施工与差异掩码，不能直接比较。
             if (terrain && !blocks) {
@@ -540,6 +556,7 @@ public final class PreviewBackend {
                 if (missing) missingFrames++;
                 if (submittedFaces != candidateFaces) partialFrames++;
             }
+            return remainingPreparation;
         } finally {
             renderingSessions = null;
             this.hidden = null;
@@ -636,7 +653,10 @@ public final class PreviewBackend {
 
     private void drawSections() {
         // 上传和绘制共用 batch 的 GL 绑定保存/恢复作用域。
-        prepareSections(preparationDeadline);
+        if (preparationDeadline != 0) {
+            prepareSections(preparationDeadline);
+            remainingPreparation = Math.max(0, preparationDeadline - System.nanoTime());
+        }
         for (Mesh mesh : drawCommands) if (batch.draw(mesh.section)) {
             drawCalls++;
             submittedFaces += mesh.section.submittedFaceCount();
@@ -747,13 +767,11 @@ public final class PreviewBackend {
         final java.util.Set<PreviewPart.Key> cells;
         final PreviewSection section;
         final boolean limited, outline;
-        final int outlineFaces;
 
         Mesh(List<Face> faces, Map<String, Problem> reasons, PreviewSection section,
-            java.util.Set<PreviewPart.Key> cells, boolean limited, boolean outline, int outlineFaces) {
+            java.util.Set<PreviewPart.Key> cells, boolean limited, boolean outline) {
             this.limited = limited;
             this.outline = outline;
-            this.outlineFaces = outlineFaces;
             this.faces = faces;
             this.reasons = Collections.unmodifiableMap(reasons);
             this.section = section;

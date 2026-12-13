@@ -162,10 +162,24 @@ final class PreviewCoordinator {
         preparation.discardObsolete();
         // 成员变化后先轮转收敛全部额度，再接纳新几何；旧网格仅被缩减，避免暂态突破共享容量。
         if (allocationsRemaining > 0) return;
-        fill(deadline);
-        preparation.advance(deadline, () -> {
+        fill(deadline, true);
+        preparation.advance(deadline, true, () -> {
             receive.run();
-            fill(deadline);
+            fill(deadline, true);
+        });
+    }
+
+    boolean canAdvanceFrame() {
+        return allocationsRemaining == 0 && !eligible.isEmpty();
+    }
+
+    void advanceFrame(long deadline, Runnable receive) {
+        if (System.nanoTime() >= deadline) return;
+        preparation.advance(deadline, false, () -> {
+            receive.run();
+            if (System.nanoTime() >= deadline) return;
+            if (preparation.hasRoom()) fill(deadline, false);
+            else preparation.dispatch();
         });
     }
 
@@ -288,7 +302,7 @@ final class PreviewCoordinator {
         session.status = status;
     }
 
-    private void fill(long deadline) {
+    private void fill(long deadline, boolean allowAcquire) {
         if (allocationsRemaining > 0 || ordered.isEmpty()) return;
         int remaining = ordered.size();
         // 一整轮都没有新增请求就停；首次机会保留给租约获取和被拒后重投。
@@ -297,7 +311,7 @@ final class PreviewCoordinator {
             remaining--;
             if (session.closed || !session.active || session.failed) continue;
             if (session.lease == null) {
-                acquireIfNeeded(session);
+                if (allowAcquire) acquireIfNeeded(session);
                 continue;
             }
             if (!preparation.hasRoom()) break;

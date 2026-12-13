@@ -166,8 +166,8 @@ final class PreviewWorkset {
                 iterator.remove();
             }
         }
-        // 在旧预算下无法容纳的分区没有常驻结果，额度改变后允许重新测量。
-        for (PreviewPart.Key key : skipped) costs.remove(key);
+        // 旧预算下跳过或仅完成报价的分区尚无常驻结果，须按新额度重测。
+        costs.keySet().retainAll(session.meshes.keySet());
     }
 
     private long count(long size) {
@@ -318,16 +318,18 @@ final class PreviewWorkset {
 
         int detail, base;
         boolean measured;
+    }
 
-        void record(PreviewBackend.Mesh mesh) {
-            if (mesh.outline) {
-                base = Math.min(detail, mesh.faces.size());
-                measured = true;
-            } else {
-                detail = mesh.faces.size();
-                base = measured ? Math.min(base, detail) : mesh.outlineFaces;
-            }
+    void measure(PreviewSession session, PreviewPart.Key key, boolean outline, int faces, int estimate) {
+        Cost cost = costs.computeIfAbsent(key, ignored -> new Cost());
+        if (outline) {
+            cost.base = Math.min(cost.detail, faces);
+            cost.measured = true;
+        } else {
+            cost.detail = faces;
+            cost.base = cost.measured ? Math.min(cost.base, faces) : estimate;
         }
+        assignDetail(session);
     }
 
     boolean needs(PreviewSession session, PreviewPart.Key key) {
@@ -375,14 +377,8 @@ final class PreviewWorkset {
     }
 
     boolean accept(PreviewSession session, PreviewPart.Key key, PreviewBackend.Mesh mesh) {
-        if (!wants(key) || mesh.outline && !costs.containsKey(key)) {
-            mesh.close();
-            return false;
-        }
-        costs.computeIfAbsent(key, ignored -> new Cost()).record(mesh);
-        assignDetail(session);
-        // 首次测量或相机折返都可能改变目标精度。只在实测费用可接纳时交接。
-        if (!needs(session, key) || mesh.outline != outline(key)) {
+        // 从报价到交接可能跨帧，按当前需求和常驻余量再核一次。
+        if (!costs.containsKey(key) || !needs(session, key) || mesh.outline != outline(key)) {
             mesh.close();
             return false;
         }
@@ -395,6 +391,8 @@ final class PreviewWorkset {
         }
         session.meshes.put(key, mesh);
         account(mesh, 1);
+        // 降级交接后才有实际余量，重新考虑之前因余额不足而暂缓的候选。
+        cursor = 0;
         revision++;
         return true;
     }

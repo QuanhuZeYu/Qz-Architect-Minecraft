@@ -25,6 +25,7 @@ final class PreviewPreparation {
     private final Set<Ticket> tickets = new LinkedHashSet<>();
     private final List<Ticket> batch = new ArrayList<>();
     private final ArrayDeque<Ticket> ready = new ArrayDeque<>();
+    private boolean refillPending;
     private long completed, discarded, decodeNanos, buildNanos, maxBuildStepNanos;
 
     PreviewPreparation(Executor worker, Consumer<Runnable> post, PreviewPlanner planner, PreviewBackend backend,
@@ -39,6 +40,10 @@ final class PreviewPreparation {
 
     boolean hasRoom() {
         return tickets.size() < CAPACITY;
+    }
+
+    boolean hasFrameWork() {
+        return refillPending || !ready.isEmpty() || !batch.isEmpty();
     }
 
     boolean request(PreviewSession session, PreviewPart.Key key) {
@@ -65,6 +70,7 @@ final class PreviewPreparation {
     }
 
     void dispatch() {
+        refillPending = false;
         if (batch.isEmpty()) return;
         ArrayDeque<Ticket> submitted = new ArrayDeque<>(batch);
         try {
@@ -148,12 +154,12 @@ final class PreviewPreparation {
     }
 
     /** 在同一客户端预算内连续消费就绪局部。 */
-    void advance(long deadline, Runnable refill) {
+    void advance(long deadline, boolean guaranteeStep, Runnable refill) {
         discardObsolete();
         do {
-            // 入口已接收回执并补过槽。到期后只推进已就绪的首张票，不追加新一轮扫描。
+            // 仅客户端刻保底一步；帧末回执耗尽余量时，连首步上传也留给下次机会。
             if (System.nanoTime() < deadline) refill.run();
-            if (ready.isEmpty()) return;
+            if (ready.isEmpty() || !guaranteeStep && System.nanoTime() >= deadline) return;
             Ticket ticket = ready.removeFirst();
             if (!ticket.current()) {
                 retire(ticket);
@@ -161,14 +167,21 @@ final class PreviewPreparation {
             }
             long start = System.nanoTime();
             try {
+                PreviewSession session = ticket.session;
+                boolean wasLimited = session.workset.limited();
+                ticket.builder = ticket.builder.forCurrentDetail();
                 if (!ticket.builder.advance(deadline)) {
+                    if (session.workset.limited() != wasLimited) changed.run();
+                    if (!ticket.current()) {
+                        retire(ticket);
+                        continue;
+                    }
                     // 在途几何仍占用原槽，下一次机会先给其他已就绪局部。
                     ready.addLast(ticket);
-                    return;
+                    continue;
                 }
                 PreviewBackend.Mesh mesh = ticket.builder.finish();
                 changed.run();
-                PreviewSession session = ticket.session;
                 if (!session.workset.accept(session, ticket.key, mesh)) {
                     retire(ticket);
                     continue;
@@ -205,6 +218,7 @@ final class PreviewPreparation {
                 maxBuildStepNanos = Math.max(maxBuildStepNanos, elapsed);
             }
             tickets.remove(ticket);
+            refillPending = true;
         } while (System.nanoTime() < deadline);
     }
 
@@ -213,7 +227,10 @@ final class PreviewPreparation {
             ticket.read.close();
             ticket.read = null;
         }
-        if (tickets.remove(ticket)) discarded++;
+        if (tickets.remove(ticket)) {
+            refillPending = true;
+            discarded++;
+        }
     }
 
     String inspect() {
