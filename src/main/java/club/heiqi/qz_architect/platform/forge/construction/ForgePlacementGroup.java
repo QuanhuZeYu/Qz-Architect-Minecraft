@@ -96,6 +96,10 @@ final class ForgePlacementGroup {
     Outcome execute() throws IOException {
         Outcome problem = prepare();
         if (problem != null) return problem;
+        for (Member member : members) {
+            Interpretation target = member.plan.target.interpretation;
+            if (target != null && target.pairing != null) return installPair();
+        }
         boolean custom = content.customInstallation(action.identity, mode);
         problem = qualification();
         if (problem != null) return problem;
@@ -196,6 +200,27 @@ final class ForgePlacementGroup {
         if (plan.tileEntity && before.tileEntity) return true;
         int[] p = member.position;
         return content.internalTileEntity(plan.target.interpretation) && world.getTileEntity(p[0], p[1], p[2]) != null;
+    }
+
+    private Outcome installPair() throws IOException {
+        if (members.size() != 2) return unchanged("双格结构缺少完整安装组");
+        Member first = members.get(0);
+        Member second = members.get(1);
+        ForgePairInstallation pair;
+        try {
+            pair = new ForgePairInstallation(world, chunks, placement, content, actor, this::writable, false,
+                first.plan.target, first.position, second.plan.target, second.position);
+        } catch (IOException gap) {
+            return unchanged(gap.getMessage());
+        }
+        try {
+            pair.apply();
+        } catch (IOException failure) {
+            if (!pair.started()) return unchanged(failure.getMessage());
+            return new Outcome(Disposition.UNKNOWN, false, Collections.emptyList(), Collections.emptyList(),
+                "双格安装中断，保留现场与预扣材料：" + failure.getMessage(), failure);
+        }
+        return notifyInstalled();
     }
 
     private Outcome installCustom() throws IOException {

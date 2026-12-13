@@ -19,6 +19,8 @@ import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.nbt.NBTTagList;
 
 import club.heiqi.qz_architect.core.construction.ConstructionSliceSpool;
+import club.heiqi.qz_architect.core.construction.ConstructionData;
+import club.heiqi.qz_architect.core.construction.ConstructionData.Target;
 import club.heiqi.qz_architect.core.construction.ConstructionStatus.Diagnostic;
 import club.heiqi.qz_architect.core.construction.ConstructionStatus.Stage;
 import club.heiqi.qz_architect.core.construction.ConstructionUnits;
@@ -35,6 +37,7 @@ import club.heiqi.qz_architect.platform.forge.content.ForgeBlockContent;
 import club.heiqi.qz_architect.platform.forge.content.ForgeBlockContent.RestoreTarget;
 import club.heiqi.qz_architect.storage.binary.BodyReader;
 import club.heiqi.qz_architect.storage.binary.ValueCodec;
+import club.heiqi.qz_architect.storage.construction.ConstructionPreparation;
 import club.heiqi.qz_architect.storage.png.PngCardReader;
 
 /**
@@ -107,6 +110,9 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
     // 扩容只保留当前格报价，不把已释放的正文与解释树带入下一份额度。
     private long deferredMinimum;
     private CellRead reading;
+    private final ConstructionPreparation pairs = new ConstructionPreparation(false);
+    private Target pendingPair;
+    private long pairReserve;
     private UnitProjection projection;
     // prepared 由当前 preparing 槽持有；发布后 Work 转由对应批次的 Completion 持有。
 
@@ -314,6 +320,8 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
     }
 
     private void clearReading() {
+        pairs.clear();
+        pendingPair = null;
         if (reading != null) {
             reading.close();
             reading = null;
@@ -366,6 +374,7 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
 
     /** 正文、附件、正式目标树和编码工作区均在解释前准入，缺额度只保留引用与元数据游标。 */
     private Work cell(long[] point, long deadline, long workspaceLimit) throws IOException {
+        if (pendingPair != null) return pair(point, deadline, workspaceLimit);
         if (reading == null) reading = new CellRead(point);
         long annex = unit.memoryBytes(point, deadline);
         if (annex < 0) {
@@ -424,8 +433,16 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
         ForgeCreativeRestoreContent.Cell cell = ForgeCreativeRestoreContent
             .cell(reader, local[0], local[1], local[2], result.content, result.parts);
         // 正式内容及来源上下文随共同解释结果传递；宿主只验证最终安装身份。
-        cell = semantics
-            .transform(reader, local[0], local[1], local[2], result.content, cell, facts.transform, workspaceLimit);
+        ConstructionData.Interpretation target = semantics
+            .interpret(local[0], local[1], local[2], cell, facts.transform, workspaceLimit);
+        if (target.pairing != null) {
+            if (result.parts.problem() != null || cell.inventory != null)
+                throw new CreativeRestoreJob.CapabilityGap("双格结构携带额外附件或库存");
+            pendingPair = new Target(local[0], local[1], local[2], result.ref);
+            pairReserve = semanticMinimum;
+            return pair(point, deadline, workspaceLimit);
+        }
+        cell = semantics.encode(local[0], local[1], local[2], cell, facts.transform, target);
         Block block;
         try {
             block = ForgeCreativeRestoreWorld.block(cell.identity);
@@ -447,6 +464,29 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
             attachmentProblem + " 蓝图格位=" + local[0] + "," + local[1] + "," + local[2]
                 + " 世界格位=" + p[0] + "," + p[1] + "," + p[2]));
         return new Work(0, p[0], p[1], p[2], cell.identity, cell.metadata, cell.tag, cell.tag != null, cell.restoreTarget);
+    }
+
+    /** 复用生存施工的来源、配对和预算游标。两格只生成一次主体动作，不再拆成独立的最终 TE 条目。 */
+    private Work pair(long[] point, long deadline, long available) throws IOException {
+        long budget = Math.max(0, available - pairReserve);
+        ConstructionData.Prepared result = pairs.prepare(reader, pendingPair, budget, ConstructionPreparation.TARGET_BYTES,
+            content.semantics(), facts.transform, deadline);
+        if (result.targets.isEmpty()) {
+            if (result.minimum > budget) throw new NeedsBytes(Math.addExact(pairReserve, result.minimum));
+            return null;
+        }
+        pendingPair = null;
+        Target group = result.targets.get(0);
+        if (group.members.size() != 2 || group.interpretation == null || group.interpretation.pairing == null
+            || !group.interpretation.problem.isEmpty())
+            throw new CreativeRestoreJob.CapabilityGap("缺少相互指认的双格成员 @ " + group.x + "," + group.y + "," + group.z);
+        Target other = group.members.get(1);
+        long[] q = facts.transform.cell(other.x, other.y, other.z);
+        int[] p = position(point[0], point[1], point[2]);
+        Work work = new Work(0, p[0], p[1], p[2], group.interpretation.identity, 0, null, false);
+        work.group = group;
+        work.peer = position(q[0], q[1], q[2]);
+        return work;
     }
 
     private Work entity(ContentRecord record) throws IOException {
@@ -501,6 +541,8 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
         final NBTTagCompound tag;
         final boolean tile;
         final RestoreTarget restoreTarget;
+        Target group;
+        int[] peer;
         long targetRetained, targetTemporary;
         boolean applied;
 
@@ -551,10 +593,22 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
 
                 private boolean validated;
                 private ForgeCreativeRestoreWorld.PreparedRestore replacement;
+                private ForgePairInstallation paired;
 
                 @Override
                 public boolean prepare(long deadline) throws IOException {
                     replacement = null;
+                    if (group != null) {
+                        paired = null;
+                        if (!world.prepare(phase, x, y, z, deadline)) return false;
+                        try {
+                            paired = world.preparePair(group, new int[] { x, y, z }, peer);
+                        } catch (IOException gap) {
+                            throw new CreativeRestoreJob.CapabilityGap("双格写前检查失败 @ " + x + "," + y + "," + z
+                                + "：" + gap.getMessage(), gap);
+                        }
+                        return true;
+                    }
                     if (!validated) try {
                         // 该边界只验证工厂与来源，不执行正式写入。
                         if (phase == 0) {
@@ -586,7 +640,9 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
                 @Override
                 public void apply() throws IOException {
                     try {
-                        if (phase == 0 || phase == 1) {
+                        if (group != null) {
+                            paired.apply();
+                        } else if (phase == 0 || phase == 1) {
                             if (replacement == null) throw new IllegalStateException("恢复动作缺少本次宿主准备");
                             world.applyRestore(replacement);
                         } else world.apply(
@@ -607,6 +663,7 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
                     } finally {
                         // 主体与token只活在本次宿主prepare/apply，不交给后台确认或后续phase。
                         replacement = null;
+                        paired = null;
                     }
                 }
 
@@ -827,6 +884,10 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
                     byte[] location = new Work(4, item.x, item.y, item.z, item.identity, item.metadata, null, item.tile)
                         .encode();
                     append(4, location);
+                    if (item.group != null) {
+                        int[] q = item.peer;
+                        append(4, new Work(4, q[0], q[1], q[2], item.identity, item.metadata, null, false).encode());
+                    }
                 }
                 work.set(cursor++, null);
             }
@@ -1040,8 +1101,13 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
                     deferred = point;
                     break;
                 }
+                if (work.group != null && work.group.pairedSecondary()) {
+                    deferredMinimum = 0;
+                    continue;
+                }
                 byte[] payload = work.encode();
                 charged = restoreCharge(payload.length, work.targetRetained, work.targetTemporary);
+                if (work.group != null) charged = Math.addExact(charged, work.group.semanticBytes);
                 if (charged > available - preparedItemBytes) throw new NeedsBytes(charged, true);
             } catch (NeedsBytes needed) {
                 clearReading();

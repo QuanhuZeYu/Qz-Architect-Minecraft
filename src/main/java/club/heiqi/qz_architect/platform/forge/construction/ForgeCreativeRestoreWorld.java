@@ -112,6 +112,15 @@ final class ForgeCreativeRestoreWorld implements CreativeRestoreJob.WorldAccess 
         }
     }
 
+    ForgePairInstallation preparePair(club.heiqi.qz_architect.core.construction.ConstructionData.Target group,
+        int[] p, int[] q) throws IOException {
+        requireHost();
+        requireActor();
+        ensureLightWindow();
+        return new ForgePairInstallation(world, chunks, placement, content, actor, () -> !closed, true,
+            group.members.get(0), p, group.members.get(1), q);
+    }
+
     void apply(int stage, int x, int y, int z, String identity, int metadata, NBTTagCompound tag) throws IOException {
         requireHost();
         // 已受理动作的邻居通知继续收尾；新写入与类型预检核本轮施工作者。

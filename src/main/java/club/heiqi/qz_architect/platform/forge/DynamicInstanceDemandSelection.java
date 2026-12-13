@@ -127,6 +127,7 @@ public final class DynamicInstanceDemandSelection extends InstanceDemandSelectio
 
     @Override
     protected Resolution select(ConstructionData.Target target, Resolution full) {
+        if (target.pairedSecondary() && full.resolved) return Resolution.empty();
         if (club.heiqi.qz_architect.core.content.ContentRecord.ENTITY.equals(target.ref.partition)
             || club.heiqi.qz_architect.core.construction.InventoryConstruction.CONTRACT.equals(target.content.contract)
             || club.heiqi.qz_architect.core.construction.InventoryConstruction.inline(target) != null) inventories = true;

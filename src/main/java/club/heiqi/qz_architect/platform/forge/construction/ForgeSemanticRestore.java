@@ -10,7 +10,6 @@ import club.heiqi.qz_architect.core.content.ContentRecord;
 import club.heiqi.qz_architect.core.space.SpatialTransform;
 import club.heiqi.qz_architect.platform.forge.content.ForgeBlockContent;
 import club.heiqi.qz_architect.platform.forge.content.ForgeInventoryCodec;
-import club.heiqi.qz_architect.storage.binary.BodyReader;
 
 /** 创造复原消费共同核心的目标语义；来源只补充宿主未知字段，编码缺口独立反馈。 */
 final class ForgeSemanticRestore {
@@ -33,7 +32,7 @@ final class ForgeSemanticRestore {
         return Math.addExact(4096L, Math.addExact(Math.multiplyExact(2L, declaredBytes(semantic, sourceContext)), host.maximumRestoreWorkspaceBytes()));
     }
 
-    ForgeCreativeRestoreContent.Cell transform(BodyReader reader, long x, long y, long z, ContentRecord outer,
+    Interpretation interpret(long x, long y, long z,
         ForgeCreativeRestoreContent.Cell source, SpatialTransform transform, long workspaceLimit) throws IOException {
         if (source.semantic == null) throw new IllegalStateException("创造格位缺少正式内容上下文 @ " + x + "," + y + "," + z);
         long declared = declaredBytes(source.semantic, source.sourceContext);
@@ -43,6 +42,11 @@ final class ForgeSemanticRestore {
         if (target.memoryBytes() > declared) throw new IOException("内容解释超过其声明的恢复工作区");
         if (target.state == null || !target.semanticComplete)
             throw gap(source.semantic, x, y, z, target.problem == null ? "蓝图语义资料不完整" : target.problem);
+        return target;
+    }
+
+    ForgeCreativeRestoreContent.Cell encode(long x, long y, long z, ForgeCreativeRestoreContent.Cell source,
+        SpatialTransform transform, Interpretation target) throws IOException {
         String identity = host.installationIdentity(target);
         int metadata = host.encode(target);
         if (identity == null || metadata < 0) throw gap(source.semantic, x, y, z, "当前宿主不能编码目标语义姿态");

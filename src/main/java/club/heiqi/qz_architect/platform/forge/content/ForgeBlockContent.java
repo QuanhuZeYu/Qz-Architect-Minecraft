@@ -83,6 +83,13 @@ public final class ForgeBlockContent {
         TileEntity create(RestoreTarget target, Block block, int metadata, NBTTagCompound tag) throws IOException;
     }
 
+    /** 两格均由同一适配器负责。准备阶段只构造离线实体，挂载后才允许建立跨格引用。 */
+    public interface PairedInstallation {
+        TileEntity prepareMember(Interpretation target, int x, int y, int z) throws IOException;
+        boolean emptyCarrier(TileEntity tile) throws IOException;
+        void connect(TileEntity main, TileEntity member, java.util.function.BooleanSupplier live) throws IOException;
+    }
+
     public interface Adapter {
 
         /** 仅按传入的固定语义组合不可变宿主能力；null表示该组合缺少能力，不读取实时注册表或修改世界。 */
@@ -593,7 +600,8 @@ public final class ForgeBlockContent {
                 interpreted.localBasis(),
                 interpreted.components,
                 ContentSemantics.transformRelations(interpreted.relations, transform),
-                interpreted.semanticComplete);
+                interpreted.semanticComplete,
+                interpreted.pairing);
             NBTTagCompound nestedTag = encodeTag(interpreted, null, transform, localX, localY, localZ);
             if (nestedTag == null) tag.removeTag("copiedTileEntity");
             else {
