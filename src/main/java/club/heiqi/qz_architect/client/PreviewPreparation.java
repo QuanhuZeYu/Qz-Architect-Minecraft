@@ -186,7 +186,7 @@ final class PreviewPreparation {
                     retire(ticket);
                     continue;
                 }
-                session.status = "已准备 " + session.meshes.size() + " 个可见局部";
+                session.status = "已准备局部网格";
                 completed++;
                 // 外观能力说明留在所选实例的工作台与日志；后台准备多个实例不能向游玩视野逐条投放长报告。
                 for (java.util.Map.Entry<String, PreviewBackend.Problem> entry : mesh.reasons.entrySet()) {

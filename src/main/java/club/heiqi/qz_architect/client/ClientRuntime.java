@@ -397,7 +397,9 @@ public final class ClientRuntime {
         if (preview.workset.limited()) text.append("图形工作集已达容量，已保留近处结果");
         else if (preview.workset.hasOutlines()) text.append("远景已简化，优先显示近处细节");
         java.util.Set<String> seen = new java.util.LinkedHashSet<>();
-        for (PreviewBackend.Mesh mesh : preview.meshes.values())
+        for (PreviewPart.Key key : preview.workset.visibleParts()) {
+            PreviewBackend.Mesh mesh = preview.meshes.get(key);
+            if (mesh == null) continue;
             for (PreviewBackend.Problem issue : mesh.reasons.values()) {
                 String line = issue.identity + "：" + issue.reason;
                 if (!seen.add(line)) continue;
@@ -405,6 +407,7 @@ public final class ClientRuntime {
                 text.append(line);
                 if (seen.size() >= 3) return text.toString();
             }
+        }
         return text.toString();
     }
 

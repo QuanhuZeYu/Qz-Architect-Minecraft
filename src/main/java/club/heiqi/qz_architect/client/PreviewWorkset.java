@@ -5,6 +5,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.PriorityQueue;
@@ -19,6 +20,8 @@ import club.heiqi.qz_architect.core.space.SpatialTransform;
 final class PreviewWorkset {
 
     private final LinkedHashMap<PreviewPart.Key, Double> wanted = new LinkedHashMap<>();
+    private Set<PreviewPart.Key> retained = new LinkedHashSet<>();
+    private final Set<PreviewPart.Key> outsideView = new HashSet<>();
     private final Set<PreviewPart.Key> skipped = new HashSet<>();
     private final Map<PreviewPart.Key, Cost> costs = new HashMap<>();
     private final Set<PreviewPart.Key> outlines = new HashSet<>();
@@ -30,7 +33,8 @@ final class PreviewWorkset {
     private SpatialTransform transform;
     private long cx = Long.MIN_VALUE, cy, cz;
     private final PreviewFrustum.View camera = new PreviewFrustum.View();
-    private int capacity, faceBudget, cursor, explored, outsideView;
+    private int capacity, faceBudget, cursor, explored;
+    private long accepted, reused;
     private int residentFaces, residentOutlines, limitedMeshes;
     private double range;
     private long nx, ny, nz;
@@ -46,6 +50,7 @@ final class PreviewWorkset {
 
     String inspect() {
         return "候选分区=" + wanted.size() + "，跳过分区=" + skipped.size()
+            + "，暂存分区=" + retained.size() + "，累计复用=" + reused + "，累计装入=" + accepted
             + "，远景分区=" + residentOutlines
             + "，分区预算=" + capacity + "，面预算=" + faceBudget
             + "，几何降级=" + (limitedMeshes > 0) + "，探索中=" + exploring;
@@ -116,7 +121,7 @@ final class PreviewWorkset {
             visited.clear();
             preparing.clear();
             explored = 0;
-            outsideView = 0;
+            outsideView.clear();
             exploring = capacity > 0 && range(session);
             if (exploring) add(
                 Math.max(lower[0], Math.min(upper[0], px)),
@@ -140,8 +145,9 @@ final class PreviewWorkset {
             PreviewPart.Key key = next.key;
             if (camera.partVisible(transform, key, edge, session.sx, session.sy, session.sz)) {
                 preparing.put(key, next.distance);
-            } else if (session.mode == PreviewSession.Mode.TERRAIN && session.meshes.containsKey(key)) {
-                outsideView++;
+            } else if (session.meshes.containsKey(key) || outsideView.size() < capacity && costs.containsKey(key)) {
+                // 近处装不下的分区也保留实测费用，折返时直接判定额度，避免反复解码后丢弃。
+                outsideView.add(key);
             }
             if (key.x > 0) add(key.x - 1, key.y, key.z);
             if (key.x + 1 < nx) add(key.x + 1, key.y, key.z);
@@ -218,27 +224,34 @@ final class PreviewWorkset {
     }
 
     private void publish(PreviewSession session) {
-        revision++;
         exploring = false;
-        // 实际绘制仍按每帧视锥裁剪。单纯转头不卸载附近的地形，以免折返时重新读片。
-        if (!sameNeighborhood(session)) {
+        if (!sameNeighborhood()) {
+            revision++;
+            // 刚离开视野的近处分区优先于更早的缓存。只留成品，不为视锥外发起构建。
+            Set<PreviewPart.Key> recent = new LinkedHashSet<>();
+            for (PreviewPart.Key key : requests) {
+                if (outsideView.contains(key) && session.meshes.containsKey(key)) recent.add(key);
+            }
+            for (PreviewPart.Key key : retained) {
+                if (outsideView.contains(key)) recent.add(key);
+                else if (preparing.containsKey(key) && session.meshes.containsKey(key)) reused++;
+            }
+            retained = recent;
             wanted.clear();
             wanted.putAll(preparing);
-            costs.keySet().retainAll(wanted.keySet());
             requests.clear();
             requests.addAll(wanted.keySet());
-        }
+        } else retained.retainAll(outsideView);
+        costs.keySet().removeIf(key -> !wanted.containsKey(key) && !outsideView.contains(key));
+        outsideView.clear();
         preparing.clear();
         frontier.clear();
         visited.clear();
         assignDetail(session);
     }
 
-    private boolean sameNeighborhood(PreviewSession session) {
-        // 只复用当前半径和层内已经装齐的分区。遇到新需求或额度收缩立即按可见集重新分配。
-        if (wanted.size() != preparing.size() && (outsideView == 0 || wanted.size() > capacity
-            || wanted.size() != session.meshes.size()
-            || wanted.size() != preparing.size() + outsideView)) return false;
+    private boolean sameNeighborhood() {
+        if (wanted.size() != preparing.size()) return false;
         // 与上一次真实分配的距离比较，反复小幅跨界不换精度，持续位移仍会更新。
         for (Map.Entry<PreviewPart.Key, Double> entry : preparing.entrySet()) {
             Double previous = wanted.get(entry.getKey());
@@ -256,7 +269,7 @@ final class PreviewWorkset {
         return residentOutlines > 0;
     }
 
-    /** 只随需求和实测费用变化重排。优先近身细节，再给远景留面，余量从近到远恢复细节。 */
+    /** 先保证近身细节和可见范围，再保留已有精度和刚离开视野的成品，最后升级远景。 */
     private void assignDetail(PreviewSession session) {
         int remaining = faceBudget, sections = capacity;
         skipped.clear();
@@ -275,15 +288,7 @@ final class PreviewWorkset {
                 } else skipped.add(key);
             }
         }
-        for (PreviewPart.Key key : requests) {
-            if (!outlines.contains(key)) continue;
-            Cost cost = costs.get(key);
-            int extra = cost.detail - cost.base;
-            if (extra <= remaining) {
-                outlines.remove(key);
-                remaining -= extra;
-            }
-        }
+        remaining = allocateDetail(session, remaining, true);
         // 目标费用只决定接下来建什么。降级网格尚未交接时，不能把预计省下的面借给升级。
         residentFaces = residentOutlines = limitedMeshes = 0;
         Iterator<Map.Entry<PreviewPart.Key, PreviewBackend.Mesh>> iterator = session.meshes.entrySet().iterator();
@@ -291,12 +296,17 @@ final class PreviewWorkset {
             Map.Entry<PreviewPart.Key, PreviewBackend.Mesh> entry = iterator.next();
             PreviewPart.Key key = entry.getKey();
             PreviewBackend.Mesh mesh = entry.getValue();
+            if (retained.contains(key)) continue;
             if (!wants(key) || !costs.containsKey(key)) {
                 mesh.close();
                 iterator.remove();
                 revision++;
             } else account(mesh, 1);
         }
+        // 转头腾出的额度若立刻拿去升级远景，折返时会同时触发重读和降级。
+        int cachedFaces = retainMeshes(session, sections, Math.min(remaining, faceBudget - residentFaces));
+        residentFaces += cachedFaces;
+        allocateDetail(session, remaining - cachedFaces, false);
         // 新实例分走硬额度时必须立即收缩；只变更精度时常驻总量始终在原额度内。
         for (int i = requests.size() - 1; residentFaces > faceBudget && i >= 0; i--) {
             PreviewBackend.Mesh removed = session.meshes.remove(requests.get(i));
@@ -307,13 +317,52 @@ final class PreviewWorkset {
         }
     }
 
+    private int allocateDetail(PreviewSession session, int remaining, boolean existingOnly) {
+        if (outlines.isEmpty() || remaining == 0) return remaining;
+        for (PreviewPart.Key key : requests) {
+            if (!outlines.contains(key)) continue;
+            if (existingOnly) {
+                PreviewBackend.Mesh mesh = session.meshes.get(key);
+                if (mesh == null || mesh.outline) continue;
+            }
+            Cost cost = costs.get(key);
+            int extra = cost.detail - cost.base;
+            if (extra <= remaining) {
+                outlines.remove(key);
+                remaining -= extra;
+            }
+        }
+        return remaining;
+    }
+
+    private int retainMeshes(PreviewSession session, int sections, int spareFaces) {
+        int used = 0;
+        Iterator<PreviewPart.Key> cached = retained.iterator();
+        while (cached.hasNext()) {
+            PreviewPart.Key key = cached.next();
+            PreviewBackend.Mesh mesh = session.meshes.get(key);
+            if (mesh != null && sections > 0 && mesh.faces.size() <= spareFaces - used) {
+                sections--;
+                used += mesh.faces.size();
+                continue;
+            }
+            cached.remove();
+            if (mesh != null) {
+                session.meshes.remove(key);
+                mesh.close();
+                revision++;
+            }
+        }
+        return used;
+    }
+
     private void account(PreviewBackend.Mesh mesh, int delta) {
         residentFaces += delta * mesh.faces.size();
         if (mesh.outline) residentOutlines += delta;
         if (mesh.limited) limitedMeshes += delta;
     }
 
-    /** 费用只覆盖当前候选。精细与远景切换后沿用实测值，避免按估算值来回重建。 */
+    /** 候选与附近已测过的分区沿用实测费用，精细与远景切换时避免按估算值来回重建。 */
     private static final class Cost {
 
         int detail, base;
@@ -373,7 +422,7 @@ final class PreviewWorkset {
     }
 
     boolean missing(int resident) {
-        return resident < wanted.size() - skipped.size();
+        return resident - retained.size() < wanted.size() - skipped.size();
     }
 
     boolean accept(PreviewSession session, PreviewPart.Key key, PreviewBackend.Mesh mesh) {
@@ -390,6 +439,7 @@ final class PreviewWorkset {
             old.close();
         }
         session.meshes.put(key, mesh);
+        accepted++;
         account(mesh, 1);
         // 降级交接后才有实际余量，重新考虑之前因余额不足而暂缓的候选。
         cursor = 0;
@@ -401,6 +451,8 @@ final class PreviewWorkset {
         revision++;
         transform = null;
         wanted.clear();
+        retained.clear();
+        outsideView.clear();
         requests.clear();
         skipped.clear();
         outlines.clear();

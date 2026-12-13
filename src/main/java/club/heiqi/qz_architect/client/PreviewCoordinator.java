@@ -197,7 +197,7 @@ final class PreviewCoordinator {
             PreviewSession session = eligible.get(index);
             session.transformChanged();
             int slots = RESIDENT_SECTIONS / count + (index < RESIDENT_SECTIONS % count ? 1 : 0);
-            int previous = session.meshes.size();
+            long previous = session.workset.revision();
             boolean wasLimited = session.workset.limited();
             // 每个用途只用当前剩余预算的一份，首项不能持续占满整个工作集阶段。
             long now = System.nanoTime();
@@ -213,7 +213,7 @@ final class PreviewCoordinator {
                 removeVisible(session);
                 release(session, "预览容量已分配给其他用途");
             }
-            if (previous != session.meshes.size() || wasLimited != session.workset.limited()) runtime.previewChanged();
+            if (previous != session.workset.revision() || wasLimited != session.workset.limited()) runtime.previewChanged();
             if (allocationsRemaining > 0) allocationsRemaining--;
         }
     }
