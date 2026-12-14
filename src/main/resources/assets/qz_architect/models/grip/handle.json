@@ -12,6 +12,5 @@
     "rotation": [23, 0, 10],
     "scale": 1.54
   },
-  "inventory": { "rotation": [12, 20, 0], "scale": 0.85 },
   "ground": { "pivot": [0, -0.28, 0], "scale": 0.86 }
 }
