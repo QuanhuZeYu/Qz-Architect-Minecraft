@@ -12,12 +12,12 @@ import net.minecraft.world.World;
 
 import club.heiqi.qz_architect.client.ClientRuntime;
 import club.heiqi.qz_architect.client.InstanceView;
-import club.heiqi.qz_architect.client.item.ToolMotion;
 import club.heiqi.qz_architect.core.construction.ConstructionStatus;
 import club.heiqi.qz_architect.core.instance.InstanceFacts;
 import club.heiqi.qz_architect.core.library.BlueprintSummary;
 import club.heiqi.qz_architect.core.space.SpatialTransform;
 import club.heiqi.qz_architect.core.tool.ToolSession;
+import club.heiqi.qz_architect.platform.forge.ToolAction;
 import club.heiqi.uilib.host.client.image.MinecraftImageServices;
 import club.heiqi.uilib.ui.host.minecraft.MinecraftSceneScreen;
 import club.heiqi.uilib.ui.reactive.ReadableSignal;
@@ -65,7 +65,7 @@ final class LibraryPage {
             Screen screen = new Screen(client, point, direction, instances);
             mc.displayGuiScreen(screen);
             if (!instances && mc.currentScreen == screen && session != null && session.ready()) {
-                client.toolMotion().play(ToolMotion.Action.OPEN);
+                client.toolMotion().play(ToolAction.OPEN);
             }
         });
     }

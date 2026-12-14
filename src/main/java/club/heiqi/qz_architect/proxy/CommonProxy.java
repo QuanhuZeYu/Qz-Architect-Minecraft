@@ -1,7 +1,9 @@
 package club.heiqi.qz_architect.proxy;
 
 import java.io.IOException;
+import java.util.UUID;
 
+import net.minecraft.network.NetworkManager;
 import net.minecraft.server.MinecraftServer;
 
 import club.heiqi.qz_architect.core.construction.SiteInspection;
@@ -10,8 +12,10 @@ import club.heiqi.qz_architect.core.material.MaterialDemand;
 import club.heiqi.qz_architect.core.tool.ToolSession;
 import club.heiqi.qz_architect.platform.forge.DedicatedHost;
 import club.heiqi.qz_architect.platform.forge.ServerRuntime;
+import club.heiqi.qz_architect.platform.forge.ToolAction;
 import club.heiqi.qz_architect.platform.forge.remote.ClientPeer;
 import club.heiqi.qz_architect.platform.forge.remote.ForgeLink;
+import club.heiqi.qz_architect.platform.forge.remote.ToolMotionChannel;
 import club.heiqi.qz_architect.platform.forge.dev.CaptureDevCommand;
 import club.heiqi.qz_architect.platform.forge.dev.CardInspectCommand;
 import cpw.mods.fml.common.event.FMLInitializationEvent;
@@ -26,6 +30,9 @@ public class CommonProxy {
     public void useTool(club.heiqi.qz_architect.platform.forge.ArchitectTools.Kind kind,
         net.minecraft.entity.player.EntityPlayer player) {}
 
+    public void toolMotion(NetworkManager manager, int dimension, int entityId, UUID player, ToolAction action,
+        int turns, boolean settled) {}
+
     public void initialize(FMLInitializationEvent event) {
         try {
             club.heiqi.qz_architect.platform.forge.ArchitectDiagnostics
@@ -34,6 +41,7 @@ public class CommonProxy {
             throw new IllegalStateException("无法加载建筑师诊断配置", error);
         }
         ForgeLink.register();
+        ToolMotionChannel.register();
         club.heiqi.qz_architect.platform.forge.ArchitectTools.register();
     }
 

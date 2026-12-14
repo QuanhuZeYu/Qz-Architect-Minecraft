@@ -10,9 +10,9 @@ import net.minecraft.world.World;
 
 import club.heiqi.qz_architect.client.ClientRuntime;
 import club.heiqi.qz_architect.client.ToolController;
-import club.heiqi.qz_architect.client.item.ToolMotion;
 import club.heiqi.qz_architect.core.capture.CaptureJob;
 import club.heiqi.qz_architect.core.tool.ToolSession;
+import club.heiqi.qz_architect.platform.forge.ToolAction;
 import club.heiqi.uilib.ui.host.minecraft.MinecraftSceneScreen;
 import club.heiqi.uilib.ui.reactive.ReadableSignal;
 import club.heiqi.uilib.ui.reactive.Signal;
@@ -153,7 +153,7 @@ final class CapturePage {
             });
             button(actions, "restart", PanelStyle.ActionStyle.QUIET, this::canRestart, () -> {
                 controller.restart();
-                client.toolMotion().play(ToolMotion.Action.CLEAR);
+                client.toolMotion().play(ToolAction.CLEAR);
                 leave();
             });
             page.own(controller.observeCapture(() -> { if (current()) changed(); }));

@@ -1,8 +1,10 @@
 package club.heiqi.qz_architect.proxy;
 
 import java.io.IOException;
+import java.util.UUID;
 
 import net.minecraft.client.Minecraft;
+import net.minecraft.network.NetworkManager;
 import net.minecraftforge.client.ClientCommandHandler;
 
 import club.heiqi.qz_architect.client.ClientRuntime;
@@ -10,6 +12,7 @@ import club.heiqi.qz_architect.client.PreviewDevCommand;
 import club.heiqi.qz_architect.client.item.ToolItemRenderer;
 import club.heiqi.qz_architect.core.library.BlueprintIdentity;
 import club.heiqi.qz_architect.core.tool.ToolSession;
+import club.heiqi.qz_architect.platform.forge.ToolAction;
 import cpw.mods.fml.common.event.FMLInitializationEvent;
 
 /** 客户端装配输入与展示，公共侧的内置服务器会话负责世界操作。 */
@@ -32,6 +35,13 @@ public final class ClientProxy extends CommonProxy {
         net.minecraft.entity.player.EntityPlayer player) {
         if (client != null) client.toolController()
             .use(kind);
+    }
+
+    @Override
+    public void toolMotion(NetworkManager manager, int dimension, int entityId, UUID player, ToolAction action,
+        int turns, boolean settled) {
+        if (client == null) return;
+        client.post(() -> client.toolMotion().receive(manager, dimension, entityId, player, action, turns, settled));
     }
 
     @Override

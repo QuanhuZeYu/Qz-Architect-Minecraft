@@ -118,7 +118,8 @@ final class PanelStyle {
     }
 
     private SceneNode pane(SceneNode content) {
-        return PanelSurface.create(page, content, appearance.colors, SceneControlMetrics.Kind.CARD, 0xC0);
+        // 卡片和工作区可能嵌套，仅轻微着色，分区主要靠独立描边。
+        return PanelSurface.create(page, content, appearance.colors, SceneControlMetrics.Kind.CARD, 0x28);
     }
 
     SceneNode workspace(SceneNode content) {
@@ -147,7 +148,7 @@ final class PanelStyle {
                 (node, height) -> node.size(Size.fill(1), height)));
         SceneAppearance appearance = new SceneAppearance(page, page.theme());
         // 透明度由表面颜色表达，文字、图标和控件反馈沿用各自的绘制语义。
-        SceneNode surface = PanelSurface.create(page, content, appearance.colors, SceneControlMetrics.Kind.PANEL, 0xF8)
+        SceneNode surface = PanelSurface.create(page, content, appearance.colors, SceneControlMetrics.Kind.PANEL, 0x98)
             .padding(1)
             .own(appearance.scope);
         SceneNode viewport = SceneScrollArea.create(page, surface)
@@ -197,7 +198,8 @@ final class PanelStyle {
     }
 
     SceneNode text(SceneNode parent, ReadableSignal<String> text, boolean muted) {
-        return attach(parent, nonempty(appearance.label(text, muted ? .9f : 1, muted), text));
+        // 背后的世界明暗不定，次要文字只缩小字号，保留正文对比度。
+        return attach(parent, nonempty(appearance.label(text, muted ? .9f : 1, false), text));
     }
 
     SceneNode text(SceneNode parent, String text, boolean muted) {
@@ -206,7 +208,7 @@ final class PanelStyle {
 
     SceneNode ellipsis(SceneNode parent, ReadableSignal<String> text, boolean muted) {
         // 自然宽会把长标题铺到相邻的操作区；省略号以分配给正文的实际列宽为准。
-        return attach(parent, nonempty(appearance.ellipsis(text, muted ? .9f : 1, muted), text)
+        return attach(parent, nonempty(appearance.ellipsis(text, muted ? .9f : 1, false), text)
             .size(Size.fill(1), Size.natural()));
     }
 

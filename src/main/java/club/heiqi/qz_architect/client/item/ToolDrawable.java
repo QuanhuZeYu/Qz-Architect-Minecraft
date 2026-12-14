@@ -18,11 +18,13 @@ final class ToolDrawable {
     final ToolRig rig;
     final FloatBuffer materials;
     private final int opaque, translucent;
+    private final ToolWorldMesh world;
     private int atlas, vertices, indices;
 
     ToolDrawable(ToolRig rig, ToolMesh mesh) {
         this.rig = rig;
         materials = mesh.materials;
+        world = new ToolWorldMesh(mesh);
         opaque = mesh.opaque;
         translucent = mesh.indices.remaining() - opaque;
         int texture = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
@@ -51,6 +53,24 @@ final class ToolDrawable {
             GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, array);
             GL15.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, elements);
         }
+    }
+
+    void drawWorld(FloatBuffer pose) {
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, atlas);
+        GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, 0);
+        GL15.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, 0);
+        GL11.glEnable(GL11.GL_TEXTURE_2D);
+        GL11.glEnable(GL11.GL_DEPTH_TEST);
+        GL11.glEnable(GL11.GL_CULL_FACE);
+        GL11.glDisable(GL11.GL_ALPHA_TEST);
+        GL11.glDisable(GL11.GL_BLEND);
+        GL11.glDepthMask(true);
+        world.draw(pose, 0, opaque);
+        if (translucent == 0) return;
+        GL11.glEnable(GL11.GL_BLEND);
+        GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+        GL11.glDepthMask(false);
+        world.draw(pose, opaque, translucent);
     }
 
     void draw() {

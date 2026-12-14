@@ -17,7 +17,6 @@ import club.heiqi.qz_architect.client.ClientRuntime;
 import club.heiqi.qz_architect.client.InstanceSnap;
 import club.heiqi.qz_architect.client.MaterialExport;
 import club.heiqi.qz_architect.client.SiteProjection;
-import club.heiqi.qz_architect.client.item.ToolMotion;
 import club.heiqi.qz_architect.core.construction.ConstructionIssue;
 import club.heiqi.qz_architect.core.construction.ConstructionReport;
 import club.heiqi.qz_architect.core.construction.SiteInspection;
@@ -28,6 +27,7 @@ import club.heiqi.qz_architect.core.material.MaterialDemand;
 import club.heiqi.qz_architect.core.tool.ToolSession;
 import club.heiqi.qz_architect.platform.forge.instance.ForgeStoredItems;
 import club.heiqi.qz_architect.platform.forge.MaterialPresentation;
+import club.heiqi.qz_architect.platform.forge.ToolAction;
 import club.heiqi.uilib.ui.reactive.Signal;
 import club.heiqi.uilib.host.client.image.MinecraftImageServices;
 import club.heiqi.uilib.host.client.image.MinecraftItemSource;
@@ -63,7 +63,7 @@ final class InstancePage {
             if (picked && mc.currentScreen == screen) {
                 client.uiDomain().execute(() -> {
                     if (instance.equals(client.workspace().selected().get())) {
-                        client.toolMotion().play(ToolMotion.Action.PICK);
+                        client.toolMotion().play(ToolAction.PICK);
                     }
                 });
             }
@@ -202,7 +202,7 @@ final class InstancePage {
 
         @Override
         public void turned(int turns) {
-            client.toolMotion().play(turns > 0 ? ToolMotion.Action.TURN : ToolMotion.Action.REVERSE);
+            client.toolMotion().play(turns > 0 ? ToolAction.TURN : ToolAction.REVERSE);
         }
 
         @Override

@@ -745,6 +745,7 @@ public final class ClientRuntime {
         long now = System.nanoTime();
         reconcileWorldPreviews(mc, now + Math.max(0, deadline - now) / 4);
         toolController.tick();
+        toolMotion.prune();
         shortcuts.tick();
         placementAssist.tick();
         prepareCaptureSelection(mc);

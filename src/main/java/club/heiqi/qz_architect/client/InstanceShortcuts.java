@@ -7,7 +7,6 @@ import net.minecraft.client.settings.KeyBinding;
 import net.minecraft.item.ItemStack;
 
 import club.heiqi.qz_architect.client.ClientInstanceWorkspace.Pivot;
-import club.heiqi.qz_architect.client.item.ToolMotion;
 import club.heiqi.qz_architect.client.ui.InstanceMovementRules;
 import club.heiqi.qz_architect.client.ui.ToolPanels;
 import club.heiqi.qz_architect.client.ui.ToolText;
@@ -16,6 +15,7 @@ import club.heiqi.qz_architect.core.space.SpatialTransform;
 import club.heiqi.qz_architect.core.space.SpatialTransform.Axis;
 import club.heiqi.qz_architect.core.space.SpatialTransform.Frame;
 import club.heiqi.qz_architect.core.tool.ToolSession;
+import club.heiqi.qz_architect.platform.forge.ToolAction;
 import cpw.mods.fml.client.registry.ClientRegistry;
 
 /** 原生控制菜单拥有键位；仅消费本工具的注册实例，初始不占用整合包的键盘或鼠标。 */
@@ -88,7 +88,7 @@ final class InstanceShortcuts {
     }
 
     private void release() {
-        if (hidingTool != null) client.toolMotion().play(ToolMotion.Action.SHOW);
+        if (hidingTool != null) client.toolMotion().play(ToolAction.SHOW);
         hidingTool = null;
         client.workspace().hide(false);
     }
@@ -120,7 +120,7 @@ final class InstanceShortcuts {
                 workspace.clearPivot();
                 tell("position_no_pivot");
             } else if (client.pinTarget()) {
-                client.toolMotion().play(ToolMotion.Action.PICK);
+                client.toolMotion().play(ToolAction.PICK);
                 InstanceFacts picked = workspace.facts().get();
                 long[] position = workspace.pivot(picked).world(picked.transform);
                 tell("position_pivot", position[0], position[1], position[2]);
@@ -150,7 +150,7 @@ final class InstanceShortcuts {
                 hidingTool = mc.thePlayer.getHeldItem();
                 hidingSlot = mc.thePlayer.inventory.currentItem;
                 workspace.hide(true);
-                client.toolMotion().play(ToolMotion.Action.HIDE);
+                client.toolMotion().play(ToolAction.HIDE);
                 break;
             case DIFFERENCES:
                 SiteProjection projection = client.projection();
@@ -206,7 +206,7 @@ final class InstanceShortcuts {
                 if (client.session() != session || !item.id.equals(workspace.selected().get())) return;
                 if (result.success() && session.active()) {
                     client.toolMotion().play(
-                        action == Action.ROTATE ? ToolMotion.Action.TURN : ToolMotion.Action.REVERSE);
+                        action == Action.ROTATE ? ToolAction.TURN : ToolAction.REVERSE);
                 }
                 ClientRuntime.tell(result.success() ? ToolText.text("transform_saved") : result.error);
             }));

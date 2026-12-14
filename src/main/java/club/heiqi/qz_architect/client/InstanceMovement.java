@@ -8,7 +8,6 @@ import net.minecraft.item.ItemStack;
 import net.minecraft.util.Vec3;
 import net.minecraft.world.World;
 
-import club.heiqi.qz_architect.client.item.ToolMotion;
 import club.heiqi.qz_architect.client.ui.InstanceMovementRules;
 import club.heiqi.qz_architect.client.ui.ToolPanels;
 import club.heiqi.qz_architect.client.ui.ToolText;
@@ -17,6 +16,7 @@ import club.heiqi.qz_architect.core.space.SpatialTransform;
 import club.heiqi.qz_architect.core.space.SpatialTransform.Axis;
 import club.heiqi.qz_architect.core.tool.ToolSession;
 import club.heiqi.qz_architect.platform.forge.ArchitectTools;
+import club.heiqi.qz_architect.platform.forge.ToolAction;
 
 /** 抓取持有本地预览覆盖；右键冻结坐标并单次提交，实例事实由服务器裁决。 */
 final class InstanceMovement {
@@ -226,7 +226,7 @@ final class InstanceMovement {
                     cancel();
                     return;
                 }
-                if (value.snap != null && result.success()) runtime.toolMotion().play(ToolMotion.Action.SNAP);
+                if (value.snap != null && result.success()) runtime.toolMotion().play(ToolAction.SNAP);
                 finish(value, result.success() ? ToolText.text("position_saved") : result.error);
             }));
         } catch (IllegalArgumentException | IllegalStateException error) {
