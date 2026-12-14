@@ -10,14 +10,18 @@ import java.util.function.Function;
 
 import net.minecraft.world.WorldServer;
 
+import club.heiqi.qz_architect.core.construction.ConstructionConfig;
 import club.heiqi.qz_architect.core.construction.ConstructionData;
+import club.heiqi.qz_architect.core.construction.ConstructionOrder;
 import club.heiqi.qz_architect.core.construction.SiteInspection.Cell;
 import club.heiqi.qz_architect.core.construction.SiteInspection.Changes;
 import club.heiqi.qz_architect.core.construction.SiteInspection.Result;
 import club.heiqi.qz_architect.core.construction.SiteReview;
 import club.heiqi.qz_architect.core.instance.InstanceFacts;
+import club.heiqi.qz_architect.core.space.SpatialTransform;
 import club.heiqi.qz_architect.core.tool.ToolSession;
 import club.heiqi.qz_architect.core.tool.ToolSession.Outcome;
+import club.heiqi.qz_architect.platform.forge.construction.ForgeConstructionChunks;
 import club.heiqi.qz_architect.platform.forge.content.ForgeBlockContent;
 import club.heiqi.qz_architect.storage.binary.BodyReader;
 import club.heiqi.qz_architect.storage.construction.ConstructionPreparation;
@@ -96,13 +100,27 @@ final class SiteInspectionService {
         checkCapacity();
         long total = Math.multiplyExact(fixed.sizeX, Math.multiplyExact(fixed.sizeY, fixed.sizeZ));
         SiteReview.Scan scan = new SiteReview.Scan(total);
+        // 只借用施工的区块柱顺序，不改玩家配置。按世界 Y 分层时，有序行沿世界 X 延伸。
+        ConstructionConfig columns = new ConstructionConfig(SpatialTransform.Axis.Y, false, true, false, false);
+        ConstructionOrder order = new ConstructionOrder(fixed.construction(columns));
         ToolSession.Query ticket = start(new Request(fixed, world, file, total) {
+
+            private long x, y, z;
+            private long endX = -1;
 
             @Override
             Cell cell(long ordinal) {
-                long row = ordinal / fixed.sizeZ;
-                long[] worldCell = fixed.transform.cell(row / fixed.sizeY, row % fixed.sizeY, ordinal % fixed.sizeZ);
-                return new Cell(worldCell[0], worldCell[1], worldCell[2]);
+                if (x > endX) {
+                    ConstructionOrder.Box row = order.nextOrdered(16);
+                    if (row == null) throw new IllegalStateException("整图复核范围提前结束");
+                    long[] a = fixed.transform.cell(row.low[0], row.low[1], row.low[2]);
+                    long[] b = fixed.transform.cell(row.high[0], row.high[1], row.high[2]);
+                    x = Math.min(a[0], b[0]);
+                    endX = Math.max(a[0], b[0]);
+                    y = a[1];
+                    z = a[2];
+                }
+                return new Cell(x++, y, z);
             }
 
             @Override
@@ -136,6 +154,8 @@ final class SiteInspectionService {
     }
 
     private ToolSession.Query start(Request request, boolean interactive) {
+        // 仅主动整图复核申请区块，点查和可见投影仍只读已加载现场。
+        if (!interactive) request.window = new ForgeConstructionChunks(request.world);
         request.submit();
         // 点查和投影有自己的短批次，不被整实例扫描占满宿主时段。
         if (interactive) pending.add(0, request);
@@ -151,8 +171,15 @@ final class SiteInspectionService {
         // 给后续材料查询和作业留出时间。取消回收只做交接，不读取世界。
         long now = System.nanoTime();
         long until = now + Math.max(0, deadline - now) / 2;
-        for (Request request : new ArrayList<>(pending)) {
-            if (request.ready && (request.ticket.cancelled || System.nanoTime() < until)) request.observe(until);
+        List<Request> current = new ArrayList<>(pending);
+        int left = current.size();
+        for (Request request : current) {
+            if (request.ticket.cancelled) request.releaseWindow();
+            now = System.nanoTime();
+            if (request.ready && (request.ticket.cancelled || now < until)) {
+                request.observe(now + Math.max(0, until - now) / left);
+            }
+            left--;
         }
     }
 
@@ -162,6 +189,7 @@ final class SiteInspectionService {
         pending.clear();
         for (Request request : closing) {
             request.ticket.close();
+            request.releaseWindow();
         }
         // 等所有在途切片退出，再释放交给宿主但尚未消费完的批次所持的读取器。
         worker.finish(() -> closing.forEach(Request::release));
@@ -191,6 +219,7 @@ final class SiteInspectionService {
         private final List<ConstructionData.Interpretation> batch = new ArrayList<>();
         private final List<Cell> positions = new ArrayList<>();
         private final Ticket ticket = new Ticket();
+        private ForgeConstructionChunks window;
         // 后台发布后不再接触本批，直到宿主消费完并提交下一批。
         private volatile boolean ready;
         private BodyReader body;
@@ -289,6 +318,20 @@ final class SiteInspectionService {
             return new ConstructionData.Target(x, y, z, body.cellReference(x, y, z));
         }
 
+        // 后台可能还在读卡，甚至已经归还最后一批所用的读取器。Forge 票据始终由宿主单独回收。
+        private void releaseWindow() {
+            if (window == null) return;
+            try {
+                window.close();
+            } catch (RuntimeException error) {
+                // 一个用途的释放失败不能跳过同会话其他票据和后台读卡收尾。
+                if (ticket.cancelled) ServerRuntime.LOG.error("现场复核取消后区块释放失败：" + fixed.id, error);
+                else fail(error);
+            } finally {
+                window = null;
+            }
+        }
+
         private void observe(long deadline) {
             if (!ticket.cancelled && failure == null) {
                 try {
@@ -303,16 +346,26 @@ final class SiteInspectionService {
                             return;
                         }
                         Cell cell = positions.get(consumed);
-                        access.require(Math.toIntExact(cell.x), Math.toIntExact(cell.y), Math.toIntExact(cell.z));
+                        int x = Math.toIntExact(cell.x);
+                        int z = Math.toIntExact(cell.z);
+                        access.require(x, Math.toIntExact(cell.y), z);
+                        if (window != null && !window.holds(x, z)) {
+                            int[] chunk = { x >> 4, z >> 4, x >> 4, z >> 4 };
+                            if (!window.retainRegions(Collections.singletonList(chunk), deadline)) {
+                                if (consumed > start) progress();
+                                return;
+                            }
+                        }
                         accept(SiteObservation.read(world, content, cell, batch.get(consumed)));
                         batch.set(consumed, null);
                         consumed++;
                     }
                     if (!ticket.cancelled && prepared < total) progress();
-                } catch (RuntimeException error) {
+                } catch (IOException | RuntimeException error) {
                     fail(error);
                 }
             }
+            if (ticket.cancelled || failure != null || prepared == total) releaseWindow();
             batch.clear();
             positions.clear();
             consumed = 0;
@@ -337,9 +390,13 @@ final class SiteInspectionService {
                 failure = "现场检查失败：" + error.getMessage();
             }
             if (!(error instanceof IllegalArgumentException)) {
-                long index = ready ? prepared - batch.size() + consumed : prepared;
-                Cell cell = cell(Math.min(index, total - 1));
-                ServerRuntime.LOG.error("现场检查失败，实例：" + fixed.id + "，格位：" + cell.x + "," + cell.y + "," + cell.z, error);
+                int index = ready ? consumed : positions.size() - 1;
+                String where = "现场检查失败，实例：" + fixed.id;
+                if (index >= 0 && index < positions.size()) {
+                    Cell cell = positions.get(index);
+                    where += "，格位：" + cell.x + "," + cell.y + "," + cell.z;
+                }
+                ServerRuntime.LOG.error(where, error);
             }
         }
 

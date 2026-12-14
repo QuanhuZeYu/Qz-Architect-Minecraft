@@ -307,7 +307,8 @@ public final class DedicatedHost implements AutoCloseable {
                 }
             } else if ("status".equals(args[0])) {
                 sender.addChatMessage(new ChatComponentText("建筑师：在线=" + online.size() + "，施工="
-                    + building.size() + "，收尾=" + retiring.size() + "，" + driver.describe()));
+                    + building.size() + "，收尾=" + retiring.size() + "，区块票据=" + ForgeConstructionChunks.allocated()
+                    + "/" + rules.chunkTickets + "，" + driver.describe()));
             } else throw new WrongUsageException(getCommandUsage(sender));
         }
     }

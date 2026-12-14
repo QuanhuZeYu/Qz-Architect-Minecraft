@@ -6,6 +6,8 @@ import club.heiqi.qz_architect.core.construction.ConstructionFailure;
 
 import net.minecraft.world.ChunkCoordIntPair;
 import net.minecraft.world.WorldServer;
+import net.minecraft.world.chunk.Chunk;
+import net.minecraft.world.chunk.EmptyChunk;
 import net.minecraftforge.common.ForgeChunkManager;
 import net.minecraftforge.common.ForgeChunkManager.Ticket;
 
@@ -15,11 +17,19 @@ public final class ForgeConstructionChunks implements AutoCloseable {
     private static Object mod;
     private static int allocated;
     private static int capacity = Integer.MAX_VALUE;
+    // 每区块仅首个主动载入者承担退场责任，最多与当前持有的票据数相同。
+    private static final java.util.Set<Ticket> loadedHere = java.util.Collections.newSetFromMap(
+        new java.util.IdentityHashMap<Ticket, Boolean>());
 
     /** 专服线程在开服、重载和停服时更新全服限额；已发出的票据仍由原用途归还。 */
     public static void capacity(int count) {
         capacity = count;
     }
+
+    public static int allocated() {
+        return allocated;
+    }
+
     private final Thread host = Thread.currentThread();
     private final WorldServer world;
     private final java.util.Map<ChunkCoordIntPair, Ticket> tickets = new java.util.HashMap<>();
@@ -66,24 +76,33 @@ public final class ForgeConstructionChunks implements AutoCloseable {
     }
 
     public void acquire(int x, int z) throws IOException {
+        acquire(new ChunkCoordIntPair(x >> 4, z >> 4), false);
+    }
+
+    private void acquire(ChunkCoordIntPair chunk, boolean active) throws IOException {
         requireHost();
-        if (holds(x, z)) return;
+        if (tickets.containsKey(chunk)) return;
         if (tickets.size() >= 64) throw new CapacityGap("安装组区块占用超限");
         if (allocated >= capacity) throw new CapacityGap("建筑师全服区块票据额度已满");
         if (mod == null) throw new ConstructionFailure("建造区块加载回调尚未注册");
-        Ticket next = ForgeChunkManager.requestTicket(mod, world, ForgeChunkManager.Type.NORMAL);
-        if (next == null) throw new CapacityGap("Forge 未提供建造区块票据，请检查服务器区块加载配置");
-        Ticket ticket = next;
-        ChunkCoordIntPair chunk = new ChunkCoordIntPair(x >> 4, z >> 4);
+        Ticket ticket = ForgeChunkManager.requestTicket(mod, world, ForgeChunkManager.Type.NORMAL);
+        if (ticket == null) throw new CapacityGap("Forge 未提供建造区块票据，请检查服务器区块加载配置");
         tickets.put(chunk, ticket);
         allocated++;
         try {
             ForgeChunkManager.forceChunk(ticket, chunk);
             if (!ticket.getChunkList()
                 .contains(chunk)) throw new IOException("Forge 未保留动作所需区块占用");
-            world.getChunkFromChunkCoords(chunk.chunkXPos, chunk.chunkZPos);
-            if (!world.getChunkProvider()
-                .chunkExists(chunk.chunkXPos, chunk.chunkZPos)) throw new ChunkNotReadyException(chunk);
+            // Forge 票据只防卸载。GTNH 在普通世界查询时可能返回占位空气，主动窗口必须显式载入。
+            int x = chunk.chunkXPos;
+            int z = chunk.chunkZPos;
+            boolean load = active && !world.theChunkProviderServer.chunkExists(x, z);
+            Chunk loaded = load ? world.theChunkProviderServer.loadChunk(x, z) : world.getChunkFromChunkCoords(x, z);
+            if (loaded == null || loaded instanceof EmptyChunk || !loaded.isChunkLoaded
+                || !loaded.isAtLocation(x, z) || !world.getChunkProvider().chunkExists(x, z)) {
+                throw new ChunkNotReadyException(chunk);
+            }
+            if (load) loadedHere.add(ticket);
         } catch (IOException | RuntimeException failure) {
             try {
                 close();
@@ -92,6 +111,24 @@ public final class ForgeConstructionChunks implements AutoCloseable {
                 throw new ConstructionFailure("区块申请失败后无法释放占用", cleanup);
             }
             throw failure;
+        }
+    }
+
+    // 同世界的复核、施工或捕获可能借用同一块。仅最后一个本模组持有者负责通知宿主退场。
+    private void released(ChunkCoordIntPair chunk, Ticket ticket) {
+        allocated--;
+        if (!loadedHere.remove(ticket)) return;
+        java.util.Set<Ticket> remaining = world.getPersistentChunks().get(chunk);
+        for (Ticket other : remaining) {
+            if (ticket.getModId().equals(other.getModId())) {
+                loadedHere.add(other);
+                return;
+            }
+        }
+        int x = chunk.chunkXPos;
+        int z = chunk.chunkZPos;
+        if (remaining.isEmpty() && !world.getPlayerManager().func_152621_a(x, z)) {
+            world.theChunkProviderServer.unloadChunksIfNotNearSpawn(x, z);
         }
     }
 
@@ -129,15 +166,17 @@ public final class ForgeConstructionChunks implements AutoCloseable {
                 try { ForgeChunkManager.releaseTicket(ticket); }
                 catch (RuntimeException failure) { throw new ConstructionFailure("切换施工区域时无法释放区块占用", failure); }
                 tickets.remove(at);
-                allocated--;
+                released(at, ticket);
             }
             releasing.removeFirst();
         }
         while (!loading.isEmpty()) {
             if (System.nanoTime() >= deadline) return false;
             ChunkCoordIntPair at = loading.peekFirst();
-            acquire(Math.multiplyExact(at.chunkXPos, 16), Math.multiplyExact(at.chunkZPos, 16));
+            acquire(at, true);
             loading.removeFirst();
+            // 区块生成是不可切分的宿主调用。超时则保留已就绪的窗口，下轮重验权限后才消费动作。
+            if (System.nanoTime() >= deadline) return false;
         }
         return true;
     }
@@ -150,14 +189,15 @@ public final class ForgeConstructionChunks implements AutoCloseable {
     public void close() {
         requireHost();
         RuntimeException failed = null;
-        java.util.Iterator<Ticket> iterator = tickets.values()
-            .iterator();
+        java.util.Iterator<java.util.Map.Entry<ChunkCoordIntPair, Ticket>> iterator = tickets.entrySet().iterator();
         while (iterator.hasNext()) {
-            Ticket held = iterator.next();
+            java.util.Map.Entry<ChunkCoordIntPair, Ticket> entry = iterator.next();
+            ChunkCoordIntPair chunk = entry.getKey();
+            Ticket ticket = entry.getValue();
             try {
-                ForgeChunkManager.releaseTicket(held);
+                ForgeChunkManager.releaseTicket(ticket);
                 iterator.remove();
-                allocated--;
+                released(chunk, ticket);
             } catch (RuntimeException e) {
                 if (failed == null) failed = e;
                 else failed.addSuppressed(e);
