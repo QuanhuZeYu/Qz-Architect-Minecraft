@@ -16,7 +16,7 @@ public final class ToolItem extends Item {
         this.kind = kind;
         setMaxStackSize(1);
         setUnlocalizedName("qz_architect." + name);
-        setTextureName(QzArchitect.MOD_ID + ":" + name);
+        setTextureName(QzArchitect.MOD_ID + ":tools/" + name);
     }
 
     @Override
