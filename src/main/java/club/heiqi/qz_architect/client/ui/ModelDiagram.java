@@ -1,6 +1,6 @@
 package club.heiqi.qz_architect.client.ui;
 
-import club.heiqi.qz_architect.content.ModelShape;
+import club.heiqi.qz_architect.core.model.ModelShape;
 import club.heiqi.uilib.host.client.image.MinecraftImageServices;
 import club.heiqi.uilib.ui.reactive.ReadableSignal;
 import club.heiqi.uilib.ui.scene.control.SceneAppearance;

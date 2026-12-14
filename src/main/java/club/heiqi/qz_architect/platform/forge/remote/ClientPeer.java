@@ -26,7 +26,7 @@ import club.heiqi.qz_architect.core.tool.ToolSession;
 import club.heiqi.qz_architect.core.tool.ToolSession.CaptureStatus;
 import club.heiqi.qz_architect.core.tool.ToolSession.Outcome;
 import club.heiqi.qz_architect.platform.forge.LocalCards;
-import club.heiqi.qz_architect.platform.forge.ModelBlueprint;
+import club.heiqi.qz_architect.core.model.ModelBlueprint;
 import club.heiqi.qz_architect.platform.forge.ServerRuntime;
 
 /** 客户端只在独立服发来问候后打开本地目录。下载和界面通知随当前连接一起失效。 */

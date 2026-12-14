@@ -13,17 +13,20 @@ import net.minecraft.world.World;
 import club.heiqi.qz_architect.QzArchitect;
 import club.heiqi.qz_architect.client.ClientRuntime;
 import club.heiqi.qz_architect.client.ModelSurvey;
-import club.heiqi.qz_architect.content.ModelShape;
+import club.heiqi.qz_architect.core.model.Geometry;
+import club.heiqi.qz_architect.core.model.ModelCompiler;
+import club.heiqi.qz_architect.core.model.ModelShape;
 import club.heiqi.qz_architect.core.instance.InstanceFacts;
 import club.heiqi.qz_architect.core.library.BlueprintIdentity;
 import club.heiqi.qz_architect.core.tool.ToolSession;
-import club.heiqi.qz_architect.platform.forge.ModelBlueprint;
+import club.heiqi.qz_architect.core.model.ModelBlueprint;
 import club.heiqi.qz_architect.platform.forge.ToolAction;
 import club.heiqi.uilib.ui.host.minecraft.MinecraftSceneScreen;
 import club.heiqi.uilib.ui.reactive.ReadableSignal;
 import club.heiqi.uilib.ui.reactive.Signal;
 import club.heiqi.uilib.ui.scene.control.SceneCommand;
 import club.heiqi.uilib.ui.scene.host.ScenePageContext;
+import club.heiqi.uilib.ui.scene.layout.Size;
 import club.heiqi.uilib.ui.scene.node.SceneNode;
 import club.heiqi.uilib.ui.scene.runtime.NodeBinding;
 
@@ -37,6 +40,9 @@ final class ModelPage {
     private final int dimension;
     private final ModelParameters parameters;
     private final ModelSamples samples;
+    private GraphDraft draft;
+    private boolean nodes;
+    private int cornerX, cornerZ;
 
     private ModelPage(ClientRuntime client, Minecraft mc, MovingObjectPosition hit, long[] target) {
         this.client = client;
@@ -52,17 +58,26 @@ final class ModelPage {
         Minecraft mc = Minecraft.getMinecraft();
         long[] point = ModelSurvey.outside(hit);
         ModelPage model = new ModelPage(client, mc, hit, point == null ? client.toolController().placementTarget() : point);
-        if (point != null && mc.thePlayer.isSneaking()) model.pick();
+        if (point != null && mc.thePlayer.isSneaking()) model.pick(false);
         else model.show();
     }
 
-    private void pick() {
-        boolean road = parameters.form.get() == ModelParameters.Form.ROAD;
+    private void pick(boolean road) {
         List<long[]> points = road ? parameters.points.get() : Collections.singletonList(parameters.start);
         client.toolController().beginSurvey(road, points, result -> {
             if (!current()) return;
             if (road) parameters.points.set(result);
-            else if (result.size() == 2) parameters.opposite(result.get(1));
+            else if (result.size() == 2) {
+                long[] end = result.get(1);
+                parameters.opposite(end);
+                cornerX = Math.toIntExact(end[0] - parameters.start[0]);
+                cornerZ = Math.toIntExact(end[2] - parameters.start[2]);
+                if (draft != null) {
+                    draft.cornerX = cornerX;
+                    draft.cornerZ = cornerZ;
+                    draft.surface.set(null);
+                }
+            }
             show();
         });
     }
@@ -128,21 +143,24 @@ final class ModelPage {
             feedback = page.domain().signal("");
             progress = page.domain().signal(-1);
             PanelStyle ui = new PanelStyle(page, ToolText::trackedText);
+            placement = parameters.placement(page);
+            if (nodes) {
+                new GraphWorkspace(page, ui, client, draft, parameters, samples, busy, feedback, progress,
+                    world.getHeight(), this::publish, this::survey, () -> switchView(false), this::leave);
+                return;
+            }
             SceneNode panel = PanelStyle.full(PanelStyle.column());
             ui.surface(panel);
-            ui.header(panel, "model", "model_hint", this::leave);
+            SceneNode tools = PanelStyle.row(6).size(Size.natural(), Size.natural());
+            ui.button(tools, () -> ToolText.trackedText("graph_editor"), PanelStyle.ActionStyle.PRIMARY,
+                SceneCommand.of(() -> !busy.get(), () -> switchView(true)));
+            ui.titleBar(panel, () -> ToolText.trackedText("model"), tools, this::leave);
             SceneNode body = ui.scroll(panel);
             SceneNode layout = PanelStyle.row(body);
             layout.bind(NodeBinding.value(() -> PanelStyle.panelWidth(page) < PanelStyle.em(page) * 42
                 ? SceneNode.Axis.COLUMN : SceneNode.Axis.ROW, SceneNode::axis));
             SceneNode edit = ui.card(PanelStyle.cell(layout, 3));
-            placement = parameters.placement(page);
-            new ModelEditor(parameters, ui, edit, busy, () -> {
-                if (!closed && current()) {
-                    pick();
-                    leave();
-                }
-            });
+            new ModelEditor(parameters, ui, edit, busy, () -> survey(parameters.form.get() == ModelParameters.Form.ROAD));
             samples.picker(page, ui, edit, busy, parameters::needsTrim);
             SceneNode preview = ui.card(PanelStyle.cell(layout, 2));
             preview.add(ModelDiagram.create(page, this::shape));
@@ -195,14 +213,47 @@ final class ModelPage {
             return "";
         }
 
+        private void survey(boolean road) {
+            if (closed || !current() || busy.get()) return;
+            pick(road);
+            leave();
+        }
+
+        private void switchView(boolean graph) {
+            if (closed || !current() || busy.get()) return;
+            if (graph && draft == null) {
+                draft = new GraphDraft(client.uiDomain(), GraphPresets.from(parameters), parameters.name());
+                draft.cornerX = cornerX;
+                draft.cornerZ = cornerZ;
+            }
+            nodes = graph;
+            leave();
+            show();
+        }
+
         private void submit() {
             if (closed || !current()) return;
             ModelShape shape = shape();
-            target = placement.get().target();
             ModelSamples.Sample sample = samples.main.get();
             String name = ToolText.text("model_name", parameters.name(), shape.sizeX, shape.sizeY, shape.sizeZ, sample.name());
-            generating = new ModelBlueprint(player.getUniqueID(), name, shape, sample.material,
-                shape.accents == 0 ? null : samples.trim.get().material);
+            try {
+                Geometry geometry = new ModelCompiler().compile(GraphPresets.from(parameters),
+                    GraphDraft.relative(parameters), cornerX, cornerZ);
+                publish(geometry, name);
+            } catch (IllegalArgumentException | ArithmeticException error) {
+                failed(error.getMessage());
+            }
+        }
+
+        private void publish(Geometry geometry, String name) {
+            if (closed || !current() || busy.get()) return;
+            if (!GraphDraft.fits(geometry.bounds, parameters.start, world.getHeight())) {
+                feedback.set(ToolText.text("bounds"));
+                return;
+            }
+            target = GraphDraft.target(geometry.bounds, parameters.start);
+            generating = new ModelBlueprint(player.getUniqueID(), name, geometry, samples.palette(), session::cardFile,
+                nodes ? draft.dependencies() : Collections.emptyList(), GraphDraft.PRESERVE, GraphDraft::transparent);
             busy.set(true);
             feedback.set(ToolText.text("model_saving"));
             try {

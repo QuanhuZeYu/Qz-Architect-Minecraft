@@ -6,9 +6,9 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 
-import club.heiqi.qz_architect.content.ModelShape;
-import club.heiqi.qz_architect.content.PavingPattern;
-import club.heiqi.qz_architect.content.RoadFootprint;
+import club.heiqi.qz_architect.core.model.ModelShape;
+import club.heiqi.qz_architect.core.model.PavingPattern;
+import club.heiqi.qz_architect.core.model.RoadFootprint;
 import club.heiqi.uilib.ui.reactive.ReactiveDomain;
 import club.heiqi.uilib.ui.reactive.ReadableSignal;
 import club.heiqi.uilib.ui.reactive.Signal;
@@ -112,6 +112,7 @@ final class ModelParameters {
 
     void undoPoint() {
         List<long[]> route = points.get();
+        if (route.size() <= 1) return;
         points.set(Collections.unmodifiableList(new ArrayList<>(route.subList(0, route.size() - 1))));
     }
 

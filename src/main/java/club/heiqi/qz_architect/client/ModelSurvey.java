@@ -10,7 +10,7 @@ import net.minecraft.util.MovingObjectPosition;
 import net.minecraftforge.common.util.ForgeDirection;
 
 import club.heiqi.qz_architect.client.ui.ToolText;
-import club.heiqi.qz_architect.content.RoadFootprint;
+import club.heiqi.qz_architect.core.model.RoadFootprint;
 import club.heiqi.qz_architect.core.tool.ToolSession;
 import club.heiqi.qz_architect.platform.forge.ArchitectTools;
 

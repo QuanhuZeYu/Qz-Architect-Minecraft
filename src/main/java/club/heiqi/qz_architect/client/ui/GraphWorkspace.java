@@ -1,0 +1,307 @@
+package club.heiqi.qz_architect.client.ui;
+
+import java.util.Collections;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
+
+import club.heiqi.qz_architect.client.ClientRuntime;
+import club.heiqi.qz_architect.client.ui.PanelStyle.ActionStyle;
+import club.heiqi.qz_architect.core.model.Bounds;
+import club.heiqi.qz_architect.core.model.Geometry;
+import club.heiqi.qz_architect.core.model.ModelCompiler.Evaluation;
+import club.heiqi.qz_architect.core.model.ModelGraph;
+import club.heiqi.qz_architect.core.model.ModelGraph.Node;
+import club.heiqi.qz_architect.core.model.ModelGraph.Pin;
+import club.heiqi.qz_architect.core.model.ModelGroups;
+import club.heiqi.qz_architect.core.model.ModelOp;
+import club.heiqi.qz_architect.core.model.ModelOp.Socket;
+import club.heiqi.uilib.ui.reactive.ReadableSignal;
+import club.heiqi.uilib.ui.reactive.Signal;
+import club.heiqi.uilib.ui.scene.control.SceneCommand;
+import club.heiqi.uilib.ui.scene.host.ScenePageContext;
+import club.heiqi.uilib.ui.scene.layout.Size;
+import club.heiqi.uilib.ui.scene.node.SceneNode;
+import club.heiqi.uilib.ui.scene.runtime.NodeBinding;
+
+/** 节点视图与参数视图只切换呈现；两者共享图、编辑历史和同一次求值。 */
+final class GraphWorkspace implements GraphCanvas.Actions {
+    final ScenePageContext page;
+    final PanelStyle ui;
+    final ClientRuntime client;
+    final GraphDraft draft;
+    final GraphTasks tasks;
+    final ModelParameters site;
+    final ModelSamples samples;
+    final Signal<Boolean> busy;
+    final Signal<String> feedback;
+    final Consumer<Boolean> survey;
+    final Set<Integer> marked = new LinkedHashSet<>();
+    private final Signal<List<SceneNode>> detail;
+    private final Signal<Boolean> parameters;
+    private final int height;
+    private final GraphInspector inspector;
+
+    GraphWorkspace(ScenePageContext page, PanelStyle ui, ClientRuntime client, GraphDraft draft,
+        ModelParameters site, ModelSamples samples, Signal<Boolean> busy, Signal<String> feedback,
+        Signal<Integer> progress, int height, BiConsumer<Geometry, String> publish, Consumer<Boolean> survey,
+        Runnable quick, Runnable close) {
+        this.page = page;
+        this.ui = ui;
+        this.client = client;
+        this.draft = draft;
+        this.site = site;
+        this.samples = samples;
+        this.busy = busy;
+        this.feedback = feedback;
+        this.survey = survey;
+        this.height = height;
+        this.tasks = new GraphTasks(page, client, draft, site, busy, feedback);
+        inspector = new GraphInspector(this);
+        detail = page.domain().signal(Collections.emptyList());
+        parameters = page.domain().signal(draft.parameters);
+        SceneNode panel = PanelStyle.full(PanelStyle.column());
+        ui.surface(panel);
+        SceneNode tools = PanelStyle.row(4).size(Size.natural(), Size.natural());
+        button(tools, "graph_quick", quick);
+        button(tools, "graph_assets", inspector::assets);
+        ui.titleBar(panel, this::titleBar, tools, close);
+        controls(ui.actions(panel).padding(5));
+        SceneNode body = PanelStyle.full(PanelStyle.row(panel)).padding(5);
+        SceneNode canvas = GraphCanvas.create(page, draft, busy, this);
+        body.add(canvas.bind(NodeBinding.value(() -> !parameters.get(), SceneNode::visible))
+            .size(Size.fill(3), Size.fill(1)));
+        SceneNode right = PanelStyle.full(PanelStyle.column()).bind(NodeBinding.value(() -> {
+            int width = PanelStyle.panelWidth(page);
+            return parameters.get() ? Size.fill(1) : Size.fixed(Math.min(width / 2,
+                Math.max(width / 4, PanelStyle.em(page) * 21)));
+        }, (node, width) -> node.size(width, Size.fill(1))));
+        right.bind(NodeBinding.value(() -> parameters.get() ? SceneNode.Axis.ROW : SceneNode.Axis.COLUMN,
+            SceneNode::axis));
+        body.add(right);
+        SceneNode preview = GraphPreview.create(page, tasks.geometry, client.session(), draft::dependencies,
+            samples, tasks.previewError::set, client::post);
+        right.add(ui.workspace(preview).bind(NodeBinding.value(() -> {
+            if (parameters.get()) return Size.fill(1);
+            return Size.fixed(Math.max(60, Math.min(PanelStyle.em(page) * 15, page.viewportHeight().get() / 4)));
+        }, (node, size) -> node.size(Size.fill(1), size))));
+        right.add(ui.workspace(PanelStyle.full(PanelStyle.column()).bind(NodeBinding.ownedChildren(detail))));
+        SceneNode footer = ui.footer(panel);
+        ui.progress(footer, progress);
+        SceneNode actions = PanelStyle.row(footer);
+        ui.ellipsis(PanelStyle.cell(actions), this::status, false);
+        ui.button(actions, () -> text("graph_locate"), ActionStyle.STANDARD, command(() -> {
+            Integer id = tasks.failedNode.get();
+            if (id != null) {
+                draft.selected.set(id);
+                mode(false);
+            }
+        })).bind(NodeBinding.value(() -> tasks.failedNode.get() != null, SceneNode::visible));
+        ui.button(actions, () -> text("model_preview"), ActionStyle.PRIMARY,
+            SceneCommand.of(() -> !busy.get() && valid(), () -> {
+                String name = draft.name.text().get().trim();
+                publish.accept(tasks.geometry.get(), name.isEmpty() ? text("graph_editor") : name);
+            }));
+        showSelection();
+        page.mountOwned(PanelStyle.editorFrame(page, panel).onEscape(() -> {
+            close.run();
+            return true;
+        }));
+    }
+
+    private String titleBar() {
+        String name = draft.name.text().get().trim();
+        String title = text("graph_editor");
+        if (name.isEmpty() || PanelStyle.panelWidth(page) < PanelStyle.em(page) * 45) return title;
+        if (name.codePointCount(0, name.length()) > 20) name = name.substring(0, name.offsetByCodePoints(0, 20)) + "…";
+        return title + "   /   " + name;
+    }
+
+    private void controls(SceneNode bar) {
+        ui.choice(bar, () -> text("graph_nodes"), () -> !parameters.get(), command(() -> mode(false)));
+        ui.choice(bar, () -> text("graph_parameters"), parameters, command(() -> mode(true)));
+        button(bar, "graph_add", () -> {
+            mode(false);
+            inspector.palette();
+        });
+        button(bar, "graph_outline", inspector::outline);
+        button(bar, "graph_presets", inspector::presets);
+        button(bar, "model_material", inspector::materials);
+        button(bar, "graph_site", inspector::site);
+        commandButton(bar, "graph_undo", draft.undoable, () -> history(false));
+        commandButton(bar, "graph_redo", draft.redoable, () -> history(true));
+    }
+
+    private void history(boolean redo) {
+        marked.clear();
+        draft.history(redo);
+        showSelection();
+    }
+
+    void mode(boolean parameterView) {
+        draft.parameters = parameterView;
+        parameters.set(parameterView);
+        showSelection();
+    }
+
+    private boolean valid() {
+        Geometry geometry = tasks.geometry.get();
+        return !tasks.compiling.get() && geometry != null && GraphDraft.fits(geometry.bounds, site.start, height)
+            && tasks.previewError.get().isEmpty();
+    }
+
+    private String status() {
+        if (!tasks.problem.get().isEmpty()) return tasks.problem.get();
+        if (!feedback.get().isEmpty()) return feedback.get();
+        if (!tasks.previewError.get().isEmpty()) return tasks.previewError.get();
+        Geometry geometry = tasks.geometry.get();
+        if (geometry == null) return text("graph_preview_loading");
+        if (!GraphDraft.fits(geometry.bounds, site.start, height)) return text("bounds");
+        Bounds b = geometry.bounds;
+        String size = text("size", b.sizeX(), b.sizeY(), b.sizeZ());
+        Evaluation output = tasks.result.get();
+        if (output != null && output.candidates > 0) {
+            return size + "   ·   " + text("graph_instances", output.candidates, output.instances);
+        }
+        int path = site.points.get().size();
+        return path > 1 ? size + "   ·   " + text("model_points", path) : size;
+    }
+
+    static String text(String key, Object... args) {
+        return ToolText.trackedText(key, args);
+    }
+
+    static String operation(ModelOp op) {
+        return text("graph_op_" + op.name().toLowerCase(Locale.ROOT));
+    }
+
+    @Override
+    public String title(Node node) {
+        if (!node.name.isEmpty()) return node.name;
+        if (node.card != null) return node.card.name;
+        return operation(node.op);
+    }
+
+    @Override
+    public String port(Node node, Socket socket) {
+        if (socket.key.equals("b")) {
+            if (node.op == ModelOp.MODULO || node.op == ModelOp.DIVIDE) return text("graph_divisor");
+            if (node.op == ModelOp.EQUAL) return text("graph_target");
+        }
+        if (node.group != null) {
+            for (Pin pin : node.group.exposed) {
+                if (pin.key().equals(socket.key)) return pinLabel(node.group, pin);
+            }
+        }
+        return text("graph_port_" + socket.key);
+    }
+
+    String pinLabel(ModelGraph graph, Pin pin) {
+        if (!pin.name.isEmpty() && !pin.name.equals(pin.port)) return pin.name;
+        Node node = graph.node(pin.node);
+        return port(node, node.socket(pin.port));
+    }
+
+    SceneCommand command(Runnable action) {
+        return SceneCommand.of(() -> !busy.get(), () -> run(action));
+    }
+
+    private void run(Runnable action) {
+        if (busy.get()) return;
+        feedback.set("");
+        try {
+            action.run();
+        } catch (IllegalArgumentException | ArithmeticException error) {
+            feedback.set(error.getMessage());
+        }
+    }
+
+    private void commandButton(SceneNode parent, String key, ReadableSignal<Boolean> enabled, Runnable run) {
+        ui.button(parent, () -> text(key), ActionStyle.QUIET, SceneCommand.of(() -> !busy.get() && enabled.get(),
+            () -> run(run)));
+    }
+
+    void button(SceneNode parent, String key, Runnable action) {
+        ui.button(parent, () -> text(key), ActionStyle.STANDARD, command(action));
+    }
+
+    void show(SceneNode node) {
+        detail.set(Collections.singletonList(node));
+    }
+
+    void showSelection() {
+        if (parameters.get()) inspector.parameters();
+        else inspector.inspect(draft.current());
+    }
+
+    @Override
+    public void select(int id) {
+        if (busy.get() || id < 0) return;
+        feedback.set("");
+        draft.selected.set(id);
+        showSelection();
+    }
+
+    @Override
+    public void move(int id, int x, int y) {
+        run(() -> {
+            ModelGraph graph = draft.graph.get();
+            draft.change(graph.with(graph.node(id).at(x, y)), id);
+        });
+    }
+
+    @Override
+    public void connect(int source, int target, String input) {
+        run(() -> {
+            ModelGraph graph = draft.graph.get();
+            draft.change(graph.with(graph.node(target).link(input, source)), target);
+            showSelection();
+        });
+    }
+
+    @Override
+    public void disconnect(int target, String input) {
+        connect(-1, target, input);
+    }
+
+    void pack(int id) {
+        Set<Integer> ids = new LinkedHashSet<>(marked);
+        ids.add(id);
+        ModelGraph graph = draft.graph.get();
+        ModelGraph result = ModelGroups.pack(graph, ids, id, title(graph.node(id)) + " · " + operation(ModelOp.GROUP));
+        marked.clear();
+        draft.change(result, id);
+        showSelection();
+    }
+
+    void unpack(int id) {
+        ModelGraph result = ModelGroups.unpack(draft.graph.get(), id);
+        marked.clear();
+        draft.change(result, result.output);
+        showSelection();
+    }
+
+    void install(ModelGraph graph, String name) {
+        marked.clear();
+        draft.change(graph, GraphDraft.focus(graph));
+        draft.name.reset(name);
+        mode(false);
+    }
+
+    void add(ModelOp op, ModelGraph group, String name) {
+        ModelGraph graph = draft.graph.get();
+        Node anchor = draft.current();
+        int x = anchor.x;
+        int y = anchor.y + 120 + anchor.sockets().size() * 30;
+        int id = graph.nextId();
+        for (Node node : graph.nodes) {
+            if (Math.abs(node.x - x) < 200) y = Math.max(y, node.y + 120 + node.sockets().size() * 30);
+        }
+        Node node = group == null ? Node.create(id, op, x, y) : Node.group(id, group, x, y, name);
+        draft.change(graph.with(node), node.id);
+        mode(false);
+    }
+}

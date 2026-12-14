@@ -138,6 +138,16 @@ final class PanelStyle {
     }
 
     static SceneNode frame(ScenePageContext page, SceneNode content, ReadableSignal<Boolean> naturalHeight) {
+        return frame(page, content, naturalHeight, 0x98);
+    }
+
+    // 节点画布与属性需要连续的底色，不让手持模型透进输入框。
+    static SceneNode editorFrame(ScenePageContext page, SceneNode content) {
+        return frame(page, content, () -> false, 0xFA);
+    }
+
+    private static SceneNode frame(ScenePageContext page, SceneNode content, ReadableSignal<Boolean> naturalHeight,
+        int opacity) {
         content.bind(
             NodeBinding.value(
                 () -> {
@@ -148,7 +158,7 @@ final class PanelStyle {
                 (node, height) -> node.size(Size.fill(1), height)));
         SceneAppearance appearance = new SceneAppearance(page, page.theme());
         // 透明度由表面颜色表达，文字、图标和控件反馈沿用各自的绘制语义。
-        SceneNode surface = PanelSurface.create(page, content, appearance.colors, SceneControlMetrics.Kind.PANEL, 0x98)
+        SceneNode surface = PanelSurface.create(page, content, appearance.colors, SceneControlMetrics.Kind.PANEL, opacity)
             .padding(1)
             .own(appearance.scope);
         SceneNode viewport = SceneScrollArea.create(page, surface)

@@ -3,8 +3,10 @@ package club.heiqi.qz_architect.client.ui;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 import net.minecraft.block.Block;
+import net.minecraft.block.material.MapColor;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.entity.player.InventoryPlayer;
 import net.minecraft.init.Blocks;
@@ -116,6 +118,57 @@ final class ModelSamples {
             ui.entry(grid, sample::name, row, () -> (secondary.get() ? trim : main).get() == sample,
                 SceneCommand.of(() -> !busy.get(), () -> choose(sample, secondary.get())));
         }
+    }
+
+    Interpretation[] palette() {
+        List<Interpretation> palette = new ArrayList<>();
+        palette.add(main.get() == null ? null : main.get().material);
+        palette.add(trim.get() == null ? null : trim.get().material);
+        // 0/1 跟随主辅材，其余编号引用开页时的原始样本，主辅材切换不改变它们。
+        for (Sample sample : samples) {
+            palette.add(sample.material);
+        }
+        return palette.toArray(new Interpretation[0]);
+    }
+
+    /** 客户端按本次材料和蓝图内容取地图近似色。未知或非方块内容保留示意色。 */
+    void tint(int[] colors, Map<String, Integer> sources) {
+        tint(colors, 0, main.get());
+        tint(colors, 1, trim.get());
+        for (int i = 0; i < samples.size(); i++) tint(colors, i + 2, samples.get(i));
+        for (Map.Entry<String, Integer> item : sources.entrySet()) {
+            Block block = (Block) Block.blockRegistry.getObject(item.getKey());
+            tint(colors, item.getValue(), block, 0);
+        }
+    }
+
+    private static void tint(int[] colors, int index, Sample sample) {
+        if (sample == null) return;
+        Item item = sample.icon.getItem();
+        tint(colors, index, Block.getBlockFromItem(item), item.getMetadata(sample.icon.getItemDamage()));
+    }
+
+    private static void tint(int[] colors, int index, Block block, int metadata) {
+        if (block == null || block == Blocks.air) return;
+        try {
+            MapColor tint = block.getMapColor(metadata);
+            if (tint != null && tint.colorValue != 0) colors[index] = tint.colorValue;
+            if (block.getLightValue() > 0) colors[index] = 0xffca63;
+        } catch (RuntimeException unavailable) {
+            // 部分扩展仅在真实世界和特定元数据下可查询外观。
+        }
+    }
+
+    String slots() {
+        List<String> names = new ArrayList<>();
+        int index = 0;
+        for (Interpretation entry : palette()) {
+            for (Sample sample : samples) {
+                if (entry == sample.material) names.add(index + " · " + sample.name());
+            }
+            index++;
+        }
+        return String.join("   /   ", names);
     }
 
     private void choose(Sample sample, boolean secondary) {

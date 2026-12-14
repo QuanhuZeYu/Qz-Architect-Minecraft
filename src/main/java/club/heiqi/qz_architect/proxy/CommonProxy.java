@@ -11,7 +11,7 @@ import club.heiqi.qz_architect.core.library.BlueprintIdentity;
 import club.heiqi.qz_architect.core.material.MaterialDemand;
 import club.heiqi.qz_architect.core.tool.ToolSession;
 import club.heiqi.qz_architect.platform.forge.DedicatedHost;
-import club.heiqi.qz_architect.platform.forge.ModelBlueprint;
+import club.heiqi.qz_architect.core.model.ModelBlueprint;
 import club.heiqi.qz_architect.platform.forge.ServerRuntime;
 import club.heiqi.qz_architect.platform.forge.ToolAction;
 import club.heiqi.qz_architect.platform.forge.remote.ClientPeer;

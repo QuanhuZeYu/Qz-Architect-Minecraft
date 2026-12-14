@@ -24,6 +24,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import club.heiqi.qz_architect.core.capture.CaptureJob;
+import club.heiqi.qz_architect.core.model.ModelBlueprint;
 import club.heiqi.qz_architect.core.capture.CaptureRequest;
 import club.heiqi.qz_architect.core.capture.SnapshotBudget;
 import club.heiqi.qz_architect.core.construction.ConstructionStatus;

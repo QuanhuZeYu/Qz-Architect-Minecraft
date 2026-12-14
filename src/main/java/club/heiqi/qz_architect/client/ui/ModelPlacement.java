@@ -1,6 +1,6 @@
 package club.heiqi.qz_architect.client.ui;
 
-import club.heiqi.qz_architect.content.ModelShape;
+import club.heiqi.qz_architect.core.model.ModelShape;
 
 /** 落点与形体作为一次提交的整体快照；界面范围和放置协议均按同一包围盒换算。 */
 final class ModelPlacement {

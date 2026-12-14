@@ -1,0 +1,163 @@
+package club.heiqi.qz_architect.client.ui;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
+
+import club.heiqi.qz_architect.client.ClientRuntime;
+import club.heiqi.qz_architect.core.model.Geometry;
+import club.heiqi.qz_architect.core.model.ModelArchive;
+import club.heiqi.qz_architect.core.model.ModelCompiler;
+import club.heiqi.qz_architect.core.model.ModelCompiler.Evaluation;
+import club.heiqi.qz_architect.core.model.ModelFiles;
+import club.heiqi.qz_architect.core.model.ModelGraph;
+import club.heiqi.qz_architect.core.model.ModelSurface;
+import club.heiqi.qz_architect.core.tool.ToolSession;
+import club.heiqi.uilib.ui.reactive.ReadableSignal;
+import club.heiqi.uilib.ui.reactive.Signal;
+import club.heiqi.uilib.ui.scene.host.ScenePageContext;
+
+/** 编辑请求合并为最新一张图，文件操作和求值串行；回执只在原页面有效时生效。 */
+final class GraphTasks implements AutoCloseable {
+    private final ThreadPoolExecutor worker = new ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS,
+        new ArrayBlockingQueue<>(3), action -> {
+            Thread thread = new Thread(action, "Qz-ModelGraph");
+            thread.setDaemon(true);
+            return thread;
+        });
+    private final ModelCompiler compiler = new ModelCompiler();
+    private final ClientRuntime client;
+    private final ToolSession session;
+    private final Path directory;
+    private final GraphDraft draft;
+    private final Signal<Boolean> busy;
+    private final Signal<String> feedback;
+    final Signal<Evaluation> result;
+    final ReadableSignal<Geometry> geometry;
+    final Signal<Boolean> compiling;
+    final Signal<Integer> failedNode;
+    final Signal<String> problem, previewError;
+    private volatile long revision;
+    private volatile boolean closed;
+    private Runnable pending;
+
+    GraphTasks(ScenePageContext page, ClientRuntime client, GraphDraft draft, ModelParameters site,
+        Signal<Boolean> busy, Signal<String> feedback) {
+        this.client = client;
+        this.session = client.session();
+        this.directory = client.imports.resolveSibling("models");
+        this.draft = draft;
+        this.busy = busy;
+        this.feedback = feedback;
+        result = page.domain().signal(null);
+        geometry = page.domain().computed(page.scope(), () -> result.get() == null ? null : result.get().geometry);
+        compiling = page.domain().signal(true);
+        failedNode = page.domain().signal(null);
+        problem = page.domain().signal("");
+        previewError = page.domain().signal("");
+        page.own(this);
+        page.domain().effect(page.scope(), () -> refresh(draft.graph.get(), GraphDraft.relative(site)));
+    }
+
+    private void refresh(ModelGraph graph, List<long[]> path) {
+        long ticket = ++revision;
+        int dx = draft.cornerX;
+        int dz = draft.cornerZ;
+        ModelSurface surface = draft.surface.get();
+        if (pending != null) worker.remove(pending);
+        problem.set("");
+        failedNode.set(null);
+        // 只移动或改名时，编译器会复用上次几何；保留原图，避免重读蓝图和重绘。
+        compiling.set(true);
+        pending = () -> {
+            try {
+                Evaluation evaluation = compiler.evaluate(graph, path, dx, dz, surface);
+                client.post(() -> {
+                    if (ticket != revision) return;
+                    result.set(evaluation);
+                    compiling.set(false);
+                });
+            } catch (RuntimeException error) {
+                client.post(() -> {
+                    if (ticket != revision) return;
+                    result.set(null);
+                    compiling.set(false);
+                    if (error instanceof ModelCompiler.Problem) failedNode.set(((ModelCompiler.Problem) error).node);
+                    problem.set(message(error));
+                });
+            }
+        };
+        worker.execute(pending);
+    }
+
+    void save(boolean bundle, Consumer<Path> saved) {
+        String name = draft.name.text().get().trim();
+        ModelGraph graph = draft.graph.get();
+        List<Path> files = draft.dependencies();
+        background(() -> {
+            try (ModelFiles inputs = new ModelFiles(session::cardFile, files, this::active)) {
+                return inputs.save(directory, name, graph, bundle);
+            }
+        }, saved);
+    }
+
+    void list(Consumer<List<Path>> result) {
+        background(() -> ModelFiles.list(directory), result);
+    }
+
+    void open(Path file, Consumer<ModelGraph> result) {
+        background(() -> ModelArchive.load(file), graph -> {
+            if (!draft.archives.contains(file)) draft.archives.add(file);
+            result.accept(graph);
+        });
+    }
+
+    private interface Source<T> {
+        T read() throws IOException;
+    }
+
+    private boolean active() {
+        return !closed && session.ready() && !Thread.currentThread().isInterrupted();
+    }
+
+    private <T> void background(Source<T> operation, Consumer<T> done) {
+        if (closed || busy.get()) return;
+        busy.set(true);
+        feedback.set("");
+        worker.execute(() -> {
+            try {
+                T value = operation.read();
+                client.post(() -> {
+                    if (!active()) return;
+                    busy.set(false);
+                    try {
+                        done.accept(value);
+                    } catch (IllegalArgumentException error) {
+                        feedback.set(message(error));
+                    }
+                });
+            } catch (IOException | RuntimeException error) {
+                client.post(() -> {
+                    if (!active()) return;
+                    busy.set(false);
+                    feedback.set(message(error));
+                });
+            }
+        });
+    }
+
+    private static String message(Exception error) {
+        return error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage();
+    }
+
+    @Override
+    public void close() {
+        closed = true;
+        revision++;
+        worker.shutdownNow();
+    }
+}
