@@ -11,6 +11,8 @@ import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.world.World;
 
 import club.heiqi.qz_architect.client.ClientRuntime;
+import club.heiqi.qz_architect.client.InstanceView;
+import club.heiqi.qz_architect.core.construction.ConstructionStatus;
 import club.heiqi.qz_architect.core.instance.InstanceFacts;
 import club.heiqi.qz_architect.core.library.BlueprintSummary;
 import club.heiqi.qz_architect.core.space.SpatialTransform;
@@ -126,9 +128,8 @@ final class LibraryPage {
             page.own(this);
             SceneNode panel = PanelStyle.full(PanelStyle.column());
             ui.surface(panel);
-            ui.header(panel, "browser", "library_hint", this::leave);
-            SceneNode navigation = ui.actions(panel)
-                .padding(12);
+            SceneNode header = ui.titleBar(panel, () -> ToolText.trackedText("browser"), null, this::leave);
+            SceneNode navigation = ui.actions(header);
             SceneNode tabs = ui.tabs(navigation);
             tab(tabs, "library", false);
             tab(tabs, "instances", true);
@@ -138,6 +139,9 @@ final class LibraryPage {
                 PanelStyle.ActionStyle.QUIET,
                 () -> true,
                 () -> DiagnosticsPage.open(client));
+            ui.label(navigation, "target", true, model.target[0], model.target[1], model.target[2])
+                .size(Size.natural(), Size.natural())
+                .bind(NodeBinding.value(() -> !instanceTab.get(), SceneNode::visible));
             library(panel);
             instances(panel);
             SceneNode footer = ui.footer(panel);
@@ -184,8 +188,6 @@ final class LibraryPage {
                 SceneLayouts.overlay()
                     .add(browser)
                     .add(workspace));
-            page.domain()
-                .effect(page.scope(), () -> { if (model.placed.get() != null) instanceTab.set(true); });
             page.domain()
                 .effect(page.scope(), this::showCovers);
             model.poll();
@@ -238,11 +240,9 @@ final class LibraryPage {
         }
 
         private void split(SceneNode parent, SceneNode list, SceneNode detail, ReadableSignal<Boolean> selected) {
-            parent.add(SceneMasterDetail.create(page, list, detail, () -> {
-                boolean split = wide();
-                return new SceneMasterDetail.Policy(split, split || selected.get(), 2, 3, 0, 0);
-            })
-                .gap(6));
+            // 没有明确选择时让卡片铺满可用宽度，不为填充详情触发大型蓝图补绘。
+            parent.add(SceneMasterDetail.create(page, list, detail,
+                () -> new SceneMasterDetail.Policy(wide(), selected.get(), 2, 3, 0, 0)).gap(6));
         }
 
         private void library(SceneNode panel) {
@@ -298,17 +298,20 @@ final class LibraryPage {
                 if (!result.cards.isEmpty() || !result.unreadable.isEmpty()) return "";
                 return ToolText.trackedText(model.favoritesOnly.get() ? "library_favorites_empty" : "empty");
             }, true);
-            SceneNode rows = PanelStyle.column();
+            SceneNode rows = ui.grid(18);
             results.add(rows);
             // 本页条目按蓝图身份协调，选择、加载和状态更新复用既有内容树。
             rows.bind(NodeBinding.repeat(() -> model.results.get().cards, card -> card.identity.id, card -> {
                 SceneNode content = PanelStyle.row(8);
                 content.add(thumbnail(card));
-                SceneNode summary = PanelStyle.cell(content);
-                ui.ellipsis(summary, () -> card.get().name, false);
+                SceneNode summary = PanelStyle.column();
+                content.add(SceneLayouts.center(summary));
+                SceneNode title = ui.ellipsis(summary, () -> card.get().name, false);
+                SceneTooltip.attach(page, title, () -> SceneTooltip.Content.text(card.get().name));
                 SceneNode metadata = ui.ellipsis(summary, () -> cardInfo(card.get()), true);
                 SceneTooltip.attach(page, metadata, () -> SceneTooltip.Content.text(cardInfo(card.get())));
-                SceneNode owner = PanelStyle.column();
+                SceneNode tile = PanelStyle.column();
+                SceneNode owner = ui.card(tile).gap(6).axis(SceneNode.Axis.ROW);
                 ui.entry(
                     owner,
                     () -> card.get().name,
@@ -316,7 +319,9 @@ final class LibraryPage {
                     () -> model.selected.get() != null && model.selected.get().identity.equals(card.get().identity),
                     SceneCommand.of(() -> interactive() && !model.loading.get(), () -> model.select(card.get())))
                     .size(Size.fill(1), Size.natural());
-                return owner;
+                ui.rowAction(owner, "library_place_now", () -> ToolText.trackedText("library_place_card", card.get().name),
+                    SceneCommand.of(() -> interactive() && !model.loading.get(), () -> place(card.get())));
+                return tile;
             }));
             SceneNode problems = PanelStyle.column();
             results.add(problems);
@@ -335,22 +340,19 @@ final class LibraryPage {
                         .of(() -> interactive() && !model.loading.get() && model.cardPage.get() > 0, model::firstPage),
                     () -> ToolText.trackedText("next_page"),
                     SceneCommand.of(() -> interactive() && !model.loading.get() && model.results.get().next != null,
-                        model::nextPage)));
-            button(detail, "back_list", PanelStyle.ActionStyle.STANDARD, () -> true, () -> model.select(null))
-                .bind(NodeBinding.value(() -> !wide(), SceneNode::visible));
+                        model::nextPage))
+                    .bind(NodeBinding.value(() -> model.cardPage.get() > 0 || model.results.get().next != null,
+                        SceneNode::visible)));
             SceneNode identity = PanelStyle.column();
             detail.add(identity);
             SceneNode top = PanelStyle.row(identity);
             ui.heading(PanelStyle.cell(top), "blueprint_detail");
+            button(top, "back_list", PanelStyle.ActionStyle.QUIET, () -> true, () -> model.select(null));
             ui.button(top, () -> ToolText.trackedText(model.selected.get() != null && model.selected.get().marks.favorite
                 ? "library_unfavorite" : "library_favorite"), PanelStyle.ActionStyle.STANDARD,
                 SceneCommand.of(() -> interactive() && model.canMark(), model::toggleFavorite))
                 .bind(NodeBinding.value(() -> model.selected.get() != null, SceneNode::visible));
-            ui.ellipsis(
-                identity,
-                () -> model.selected.get() == null ? ToolText.trackedText("select_blueprint")
-                    : model.selected.get().name,
-                false);
+            ui.ellipsis(identity, () -> model.selected.get() == null ? "" : model.selected.get().name, false);
             ui.ellipsis(identity, () -> model.selected.get() == null ? "" : cardInfo(model.selected.get()), true);
             detail.add(
                 ui.pages(
@@ -370,7 +372,11 @@ final class LibraryPage {
                 "place",
                 PanelStyle.ActionStyle.PRIMARY,
                 () -> !model.loading.get() && model.selected.get() != null,
-                model::place);
+                () -> place(model.selected.get()));
+        }
+
+        private void place(BlueprintSummary card) {
+            model.place(card, () -> openInstance(InstancePanel.Section.BUILD));
         }
 
         private ImageSource selectedCover() {
@@ -380,7 +386,7 @@ final class LibraryPage {
 
         private SceneNode thumbnail(ReadableSignal<BlueprintSummary> card) {
             SceneNode slot = imageSlot(() -> client.covers().image(card.get().identity));
-            slot.bind(NodeBinding.value(() -> PanelStyle.em(page) * 3,
+            slot.bind(NodeBinding.value(() -> PanelStyle.em(page) * (model.selected.get() == null ? 5 : 3),
                 (node, edge) -> node.size(Size.fixed(edge), Size.fixed(edge))));
             return slot;
         }
@@ -430,7 +436,7 @@ final class LibraryPage {
             }, true);
             SceneNode image = imageSlot(this::selectedCover);
             image.bind(NodeBinding.value(
-                () -> Math.min(PanelStyle.em(page) * 12, Math.max(1, page.viewportHeight().get() / 5)),
+                () -> Math.min(PanelStyle.em(page) * 24, Math.max(1, page.viewportHeight().get() / 3)),
                 (node, edge) -> node.size(Size.fill(1), Size.fixed(edge))));
             ui.entry(body, () -> ToolText.trackedText("library_cover_view"), image, () -> false,
                 SceneCommand.of(() -> interactive() && selectedCover() != null, () -> enlarged.set(true)))
@@ -440,10 +446,7 @@ final class LibraryPage {
         private SceneNode placement() {
             SceneNode container = PanelStyle.full(PanelStyle.column()), body = ui.scroll(container);
             coverDetail(body);
-            SceneNode placement = ui.card(body);
-            ui.heading(placement, "placement_target");
-            ui.label(placement, "target", false, model.target[0], model.target[1], model.target[2]);
-            ui.label(placement, "placement_hint", true);
+            ui.label(body, "placement_hint", true);
             return container;
         }
 
@@ -489,47 +492,54 @@ final class LibraryPage {
                         () -> model.instances.get()
                             .isEmpty(),
                         SceneNode::visible));
-            SceneNode entries = PanelStyle.column();
+            SceneNode entries = ui.grid(18);
             rows.add(entries);
             entries.bind(NodeBinding.repeat(model::visibleInstances, facts -> facts.id, facts -> {
-                SceneNode content = PanelStyle.column();
-                ui.text(content, () -> instanceTitle(facts.get()), false);
-                ui.text(content, () -> anchor(facts.get()), true);
-                SceneNode owner = PanelStyle.column();
-                ui.entry(
-                    owner,
-                    () -> instanceTitle(facts.get()),
-                    content,
+                SceneNode content = PanelStyle.column().gap(3);
+                ui.ellipsis(content, () -> model.blueprintName(facts.get()), false);
+                ui.ellipsis(content, () -> instanceTitle(facts.get()), false);
+                ui.ellipsis(content, () -> anchor(facts.get()), true);
+                ui.text(content, () -> instanceStatus(facts.get()), true);
+                SceneNode tile = PanelStyle.column();
+                SceneNode owner = ui.card(tile).gap(6).axis(SceneNode.Axis.ROW);
+                ui.entry(owner, () -> instanceTitle(facts.get()), content,
                     () -> facts.get().id.equals(model.selectedInstance.get()),
                     SceneCommand.of(this::interactive, () -> model.selectInstance(facts.get().id)))
                     .size(Size.fill(1), Size.natural());
-                return owner;
+                ui.rowAction(owner, "instance_open_now",
+                    () -> ToolText.trackedText("instance_open_named", instanceTitle(facts.get())),
+                    SceneCommand.of(() -> interactive() && model.local(facts.get()), () -> {
+                        model.selectInstance(facts.get().id);
+                        openInstance(InstancePanel.Section.BUILD);
+                    }));
+                return tile;
             }));
-            list.add(
-                ScenePagination.create(
-                    page,
-                    page.theme(),
-                    () -> ToolText.trackedText("page", model.instancePage.get() + 1),
-                    () -> ToolText.trackedText("previous_page"),
-                    SceneCommand.of(() -> interactive() && model.instancePage.get() > 0, () -> model.turnInstances(-1)),
-                    () -> ToolText.trackedText("next_page"),
-                    SceneCommand.of(
-                        () -> interactive() && (model.instancePage.get() + 1) * 32 < model.instances.get()
-                            .size(),
-                        () -> model.turnInstances(1))));
-            button(detail, "back_list", PanelStyle.ActionStyle.STANDARD, () -> true, () -> {
+            list.add(ScenePagination.create(page, page.theme(),
+                () -> ToolText.trackedText("instance_pages", model.instancePage.get() + 1, model.lastInstancePage() + 1),
+                () -> ToolText.trackedText("previous_page"),
+                SceneCommand.of(() -> interactive() && model.instancePage.get() > 0, () -> model.turnInstances(-1)),
+                () -> ToolText.trackedText("next_page"),
+                SceneCommand.of(() -> interactive() && model.instancePage.get() < model.lastInstancePage(),
+                    () -> model.turnInstances(1)))
+                .bind(NodeBinding.value(() -> model.lastInstancePage() > 0, SceneNode::visible)));
+            SceneNode body = ui.scroll(detail);
+            SceneNode heading = PanelStyle.row(body);
+            ui.heading(PanelStyle.cell(heading), "instance_detail");
+            button(heading, "back_list", PanelStyle.ActionStyle.QUIET, () -> true, () -> {
                 model.selectedInstance.set(null);
                 model.removeConfirm.set(null);
-            }).bind(NodeBinding.value(() -> !wide(), SceneNode::visible));
-            SceneNode body = ui.scroll(detail);
-            ui.heading(body, "instance_detail");
-            ui.text(
-                body,
-                () -> model.instance() == null ? ToolText.trackedText("select_instance")
-                    : instanceTitle(model.instance()),
-                false);
+            });
+            heading.add(ui.projectionSwitch(() -> {
+                InstanceView view = model.projection(model.instance());
+                return view != null && view.enabled;
+            }, () -> interactive() && model.projection(model.instance()) != null, model::showProjection)
+                .bind(NodeBinding.value(model::currentDimension, SceneNode::visible)));
+            ui.ellipsis(body, () -> model.blueprintName(model.instance()), false);
+            ui.text(body, () -> model.instance() == null ? "" : instanceTitle(model.instance()), false);
             ui.text(body, () -> model.instance() == null ? "" : anchor(model.instance()), true);
             ui.text(body, () -> model.instance() == null ? "" : size(model.instance()), true);
+            ui.text(body, () -> InstanceExtent.range(ToolText::trackedText, model.instance()), true);
+            ConstructionOverview.add(body, ui, ToolText::trackedText, () -> model.construction(model.instance()));
             ui.text(
                 body,
                 () -> model.instance() == null || model.instance().contentProblem == null ? ""
@@ -572,7 +582,23 @@ final class LibraryPage {
                 "open_instance",
                 PanelStyle.ActionStyle.PRIMARY,
                 model::currentDimension,
-                this::openInstance);
+                () -> openInstance(InstancePanel.Section.BUILD));
+            button(actions, "tab_materials", PanelStyle.ActionStyle.STANDARD, model::currentDimension,
+                () -> openInstance(InstancePanel.Section.MATERIALS));
+            button(actions, "tab_position", PanelStyle.ActionStyle.STANDARD, model::currentDimension,
+                () -> openInstance(InstancePanel.Section.POSITION));
+        }
+
+        private String instanceStatus(InstanceFacts facts) {
+            InstanceView view = model.projection(facts);
+            ConstructionStatus status = model.construction(facts);
+            String state = ConstructionText.state(ToolText::trackedText, status);
+            if (status != null && status.busy()) {
+                state += " · " + ConstructionText.progress(ToolText::trackedText, status);
+            }
+            if (view == null) return state;
+            String projection = ToolText.trackedText(view.enabled ? "workspace_projection_visible" : "workspace_projection_hidden");
+            return state.isEmpty() ? projection : projection + " · " + state;
         }
 
         private SceneNode removeConfirmation() {
@@ -621,12 +647,12 @@ final class LibraryPage {
                     () -> { if (!model.operating.get()) model.removeConfirm.set(null); }));
         }
 
-        private void openInstance() {
-            if (!interactive() || !model.currentDimension()) return;
+        private void openInstance(InstancePanel.Section initial) {
+            if (interaction != null || !interactive() || !model.currentDimension()) return;
             interaction = InstancePage.panel(page, client, model.selectedInstance.get(), () -> {
                 interaction = null;
                 activeInstance.set(Collections.emptyList());
-            });
+            }, this::leave, initial);
             activeInstance.set(Collections.singletonList(interaction.node()));
             interaction.poll();
         }

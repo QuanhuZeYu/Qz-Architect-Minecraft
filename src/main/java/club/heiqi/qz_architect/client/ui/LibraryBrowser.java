@@ -10,6 +10,7 @@ import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.world.World;
 
 import club.heiqi.qz_architect.client.ClientRuntime;
+import club.heiqi.qz_architect.client.InstanceView;
 import club.heiqi.qz_architect.client.ToolController;
 import club.heiqi.qz_architect.core.construction.ConstructionStatus;
 import club.heiqi.qz_architect.core.instance.InstanceFacts;
@@ -25,6 +26,7 @@ import club.heiqi.uilib.ui.scene.host.ScenePageContext;
 /** 页面会话持有异步查询与动作；回执按页面、世界和查询代核验，失效后丢弃。 */
 final class LibraryBrowser implements AutoCloseable {
 
+    private static final int INSTANCE_PAGE_SIZE = 32;
     private static final ToolSession.LibraryPage EMPTY = new ToolSession.LibraryPage(
         Collections.emptyList(), Collections.emptyList(), null);
     final Signal<ToolSession.LibraryPage> results;
@@ -36,7 +38,7 @@ final class LibraryBrowser implements AutoCloseable {
     final Signal<String> queryProblem, actionProblem, notice;
     final Signal<Integer> cardPage, instancePage;
     private final Signal<Integer> upload;
-    final Signal<UUID> deleteConfirm, placed;
+    final Signal<UUID> deleteConfirm;
     final SceneEditState name, tags;
     final Signal<Boolean> favoritesOnly;
     final long[] target;
@@ -53,6 +55,7 @@ final class LibraryBrowser implements AutoCloseable {
     private int requestedPage;
     private boolean pending = true, synchronizeName, closed;
     private long queryVersion;
+    private BlueprintSummary placing;
     private UUID placedId;
     private BlueprintSummary editing;
 
@@ -96,8 +99,6 @@ final class LibraryBrowser implements AutoCloseable {
             .signal(0);
         deleteConfirm = page.domain()
             .signal(null);
-        placed = page.domain()
-            .signal(null);
         name = new SceneEditState(page.domain(), "");
         tags = new SceneEditState(page.domain(), "");
         favoritesOnly = page.domain().signal(false);
@@ -127,8 +128,8 @@ final class LibraryBrowser implements AutoCloseable {
     void poll() {
         if (!current()) return;
         if (session != null) constructions.set(session.constructions());
-        if (client.remote() != null && selected.get() != null && notice.get().equals("placing")) {
-            upload.set(client.remote().uploadProgress(selected.get().identity));
+        if (client.remote() != null && placing != null) {
+            upload.set(client.remote().uploadProgress(placing.identity));
         }
         boolean wasReady = ready.get();
         ready.set(session != null && session.ready());
@@ -136,8 +137,11 @@ final class LibraryBrowser implements AutoCloseable {
         InstanceSnapshot snapshot = session == null ? InstanceSnapshot.empty() : session.instances();
         if (snapshot != instances.get()) {
             instances.set(snapshot);
-            if (instancePage.get() * 32 >= snapshot.size()) instancePage.set(0);
-            if (instance() == null) {
+            InstanceFacts current = instance();
+            if (current != null) {
+                reveal(current);
+            } else {
+                if (instancePage.get() > lastInstancePage()) instancePage.set(lastInstancePage());
                 selectedInstance.set(null);
                 removeConfirm.set(null);
             }
@@ -434,26 +438,34 @@ final class LibraryBrowser implements AutoCloseable {
         return id == null ? null : instances.get().find(id);
     }
 
+    private void reveal(InstanceFacts facts) {
+        instancePage.set(instances.get().indexOf(facts) / INSTANCE_PAGE_SIZE);
+    }
+
     List<InstanceFacts> visibleInstances() {
         List<InstanceFacts> values = instances.get();
-        int start = Math.min(instancePage.get() * 32, values.size());
-        return values.subList(start, Math.min(start + 32, values.size()));
+        int start = Math.min(instancePage.get() * INSTANCE_PAGE_SIZE, values.size());
+        return values.subList(start, start + Math.min(INSTANCE_PAGE_SIZE, values.size() - start));
+    }
+
+    int lastInstancePage() {
+        return Math.max(0, instances.get().size() - 1) / INSTANCE_PAGE_SIZE;
     }
 
     void turnInstances(int direction) {
         if (!actionable()) return;
         int page = instancePage.get() + direction;
-        if (page >= 0 && (page == 0 || page * 32 < instances.get()
-            .size())) {
+        if (page >= 0 && page <= lastInstancePage()) {
             instancePage.set(page);
             selectedInstance.set(null);
             removeConfirm.set(null);
         }
     }
 
-    void place() {
-        BlueprintSummary card = selected.get();
-        if (!actionable() || loading.get() || card == null) return;
+    void place(BlueprintSummary card, Runnable onPlaced) {
+        if (!actionable() || loading.get() || card == null || !results.get().cards.contains(card)) return;
+        // 行尾放置不切换详情，上传进度也只追踪这次提交的卡，不覆盖另一张卡的编辑草稿。
+        placing = card;
         operating.set(true);
         actionProblem.set("");
         upload.set(-1);
@@ -461,35 +473,65 @@ final class LibraryBrowser implements AutoCloseable {
         try {
             session.place(card.identity, dimension, target, look, result -> client.post(() -> {
                 if (!current()) return;
+                placing = null;
                 operating.set(false);
                 if (result.success()) {
                     placedId = result.value.id;
                     notice.set("placed");
-                    selectedInstance.set(placedId);
-                    client.workspace().select(placedId);
-                    placed.set(placedId);
+                    // 本地与专服都先发布实例快照再交付成功回执，先同步列表再进入新实例。
+                    poll();
+                    selectInstance(placedId);
+                    if (currentDimension()) {
+                        reveal(instance());
+                        onPlaced.run();
+                    }
                 } else {
                     notice.set("");
                     actionProblem.set(result.error);
                 }
             }));
         } catch (IllegalStateException error) {
+            placing = null;
             operating.set(false);
             notice.set("");
             actionProblem.set(error.getMessage());
         }
     }
 
-    boolean currentDimension() {
-        InstanceFacts facts = instance();
+    /** 仅用本次图库查询已核验的身份；远端独有或本页未命中时仍按实例编号辨认。 */
+    String blueprintName(InstanceFacts facts) {
+        if (facts == null) return "";
+        for (BlueprintSummary card : results.get().cards) {
+            if (card.identity.equals(facts.content)) return card.name;
+        }
+        return "";
+    }
+
+    ConstructionStatus construction(InstanceFacts facts) {
+        return facts == null ? null : constructions.get().get(facts.id);
+    }
+
+    boolean local(InstanceFacts facts) {
         return facts != null && facts.dimension == dimension;
     }
 
-    boolean canRemove() {
+    boolean currentDimension() {
+        return local(instance());
+    }
+
+    InstanceView projection(InstanceFacts facts) {
+        return local(facts) ? client.workspace().view(facts.id) : null;
+    }
+
+    void showProjection(boolean enabled) {
         InstanceFacts facts = instance();
+        InstanceView view = projection(facts);
+        if (actionable() && view != null) client.workspace().configure(facts.id, view.enabled(enabled));
+    }
+
+    boolean canRemove() {
         if (!actionable() || !currentDimension()) return false;
-        ConstructionStatus status = constructions.get()
-            .get(facts.id);
+        ConstructionStatus status = construction(instance());
         return status == null || !status.busy();
     }
 

@@ -300,6 +300,11 @@ final class InstanceInteraction implements AutoCloseable {
         orient(transform -> transform.rotate(axis, turns, transformFrame.get()));
     }
 
+    void turnHorizontal(int turns) {
+        // 快捷转向始终绕世界竖轴，不改动精细编辑器的局部坐标系偏好。
+        orient(transform -> transform.rotate(Axis.Y, turns, Frame.WORLD));
+    }
+
     void mirror(Axis axis) {
         orient(transform -> transform.mirror(axis, transformFrame.get()));
     }

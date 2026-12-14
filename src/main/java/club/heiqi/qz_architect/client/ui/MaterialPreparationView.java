@@ -1,7 +1,5 @@
 package club.heiqi.qz_architect.client.ui;
 
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Locale;
 import java.util.function.Consumer;
 
@@ -11,7 +9,6 @@ import club.heiqi.uilib.ui.reactive.ReadableSignal;
 import club.heiqi.uilib.ui.scene.control.SceneCommand;
 import club.heiqi.uilib.ui.scene.control.ScenePagination;
 import club.heiqi.uilib.ui.scene.control.SceneSearchField;
-import club.heiqi.uilib.ui.scene.control.SceneSelect;
 import club.heiqi.uilib.ui.scene.control.SceneTextField;
 import club.heiqi.uilib.ui.scene.host.ScenePageContext;
 import club.heiqi.uilib.ui.scene.layout.SceneLayouts;
@@ -49,28 +46,15 @@ final class MaterialPreparationView {
                     .build()));
         search.node.size(Size.fill(1), Size.natural())
             .bind(NodeBinding.value(model::available, SceneNode::enabled));
-        List<SceneSelect.Option<MaterialPreparation.Filter>> filters = new ArrayList<>();
-        for (MaterialPreparation.Filter value : MaterialPreparation.Filter.values()) filters.add(
-            new SceneSelect.Option<>(
-                value,
-                () -> text.text(
-                    "preparation_filter_" + value.name()
-                        .toLowerCase(Locale.ROOT))));
-        SceneNode filter = SceneSelect
-            .create(
-                page,
-                () -> filters,
-                model.filter,
-                model::filter,
-                () -> text.text("materials_filter"),
-                page.theme())
-            .bind(NodeBinding.value(() -> model.available() && !model.reference.get(), SceneNode::enabled))
-            .bind(
-                NodeBinding.value(
-                    () -> PanelStyle.em(page) * 14,
-                    (self, width) -> self.size(Size.natural().bounds(0, width), Size.natural())));
         SceneNode controls = SceneLayouts.wrap(4).size(Size.natural(), Size.natural());
-        controls.add(filter);
+        SceneNode filters = ui.tabs(controls)
+            .bind(NodeBinding.semantics(() -> SceneSemantics.builder().name(text.text("materials_filter")).build()))
+            .bind(NodeBinding.value(() -> !model.reference.get(), SceneNode::visible));
+        for (MaterialPreparation.Filter value : MaterialPreparation.Filter.values()) {
+            String key = "preparation_filter_" + value.name().toLowerCase(Locale.ROOT);
+            ui.choice(filters, () -> text.text(key), () -> model.filter.get() == value,
+                SceneCommand.of(() -> model.available() && !model.reference.get(), () -> model.filter(value)));
+        }
         if (port.supportsHeldMaterial()) {
             ui.button(controls, () -> text.text(model.held.get() == null ? "materials_held" : "materials_held_clear"),
                 PanelStyle.ActionStyle.STANDARD, SceneCommand.of(model::available, model::toggleHeld));
@@ -151,7 +135,8 @@ final class MaterialPreparationView {
                 () -> text.text("first_page"),
                 SceneCommand.of(() -> model.canRead() && model.index.get() > 0, model::first),
                 () -> text.text("next_page"),
-                SceneCommand.of(() -> model.canRead() && model.next.get() != null, model::next)));
+                SceneCommand.of(() -> model.canRead() && model.next.get() != null, model::next))
+                .bind(NodeBinding.value(() -> model.index.get() > 0 || model.next.get() != null, SceneNode::visible)));
     }
 
     SceneNode node() {

@@ -56,12 +56,13 @@ final class InstanceConstructionView {
         InstancePort port, Runnable showMaterials, Consumer<ConstructionReport> showMissing) {
         SceneNode container = PanelStyle.full(PanelStyle.column()), body = ui.scroll(container);
         body.padding(0);
+        ConstructionOverview.add(body, ui, text, model.construction);
+        ui.text(body, () -> ConstructionText.detail(text, model.construction.get()), true);
         ConstructionReportView.add(page, body, ui, text, model, showMissing);
-        SceneNode columns = PanelStyle.row(12);
-        columns.bind(NodeBinding.value(
-            () -> PanelStyle.panelWidth(page) >= PanelStyle.em(page) * 66 ? SceneNode.Axis.ROW : SceneNode.Axis.COLUMN,
-            SceneNode::axis));
+        SceneNode columns = ui.grid(25);
         body.add(columns);
+        SceneNode preparation = PanelStyle.cell(columns);
+        preparation(ui, text, model, port, preparation, showMaterials);
         SceneNode settings = ui.card(PanelStyle.cell(columns));
         ConstructionModeView.add(page, settings, ui, text, model);
         SceneNode order = ui.section(settings, "order_title", "order_world_hint");
@@ -71,61 +72,63 @@ final class InstanceConstructionView {
             next -> model.configure(next.axis, next.reverse), () -> text.text("order_title"), page.theme())
             .size(Size.fill(1), Size.natural())
             .bind(NodeBinding.value(model::canConfigure, SceneNode::enabled)));
-        SceneNode contents = ui.section(settings, "contents_title", "contents_hint");
-        SceneNode inventory = ui.actions(contents);
-        inventory.add(SceneSwitch.create(page, model::fillInventory, () -> text.text("contents_inventory"), page.theme(),
-            model::fillInventory, false).bind(NodeBinding.value(model::canConfigure, SceneNode::enabled)));
-        ui.label(inventory, "contents_inventory", false);
-        SceneNode fluids = ui.actions(contents);
-        fluids.add(SceneSwitch.create(page, model::fillFluids, () -> text.text("contents_fluids"), page.theme(),
-            model::fillFluids, false).bind(NodeBinding.value(model::canConfigure, SceneNode::enabled)));
-        ui.label(fluids, "contents_fluids", false);
-        SceneNode energy = ui.actions(contents);
-        energy.add(SceneSwitch.create(page, model::fillEnergy, () -> text.text("contents_energy"), page.theme(),
-            model::fillEnergy, false).bind(NodeBinding.value(model::canConfigure, SceneNode::enabled)));
-        ui.label(energy, "contents_energy", false);
-        SceneNode links = ui.section(settings, "connections_title", "connections_hint");
-        SceneNode channels = ui.actions(links);
-        channels.add(SceneSwitch.create(page, model::projectChannels, () -> text.text("project_channels"), page.theme(),
-            model::projectChannels, false).bind(NodeBinding.value(model::canConfigure, SceneNode::enabled)));
-        ui.label(channels, "project_channels", false);
+        SceneNode options = ui.card(PanelStyle.cell(columns));
+        SceneNode contents = ui.section(options, "contents_title", "contents_hint");
+        option(page, ui, text, model, contents, "contents_inventory", model::fillInventory, model::fillInventory);
+        option(page, ui, text, model, contents, "contents_fluids", model::fillFluids, model::fillFluids);
+        option(page, ui, text, model, contents, "contents_energy", model::fillEnergy, model::fillEnergy);
+        SceneNode links = ui.section(options, "connections_title", "connections_hint");
+        option(page, ui, text, model, links, "project_channels", model::projectChannels, model::projectChannels);
         ui.text(settings, () -> model.constructionBusy() ? text.text("order_locked") : "", true);
 
-        SceneNode preparation = ui.card(PanelStyle.cell(columns));
-        ui.text(preparation, () -> text.text(model.creative.get() ? "restore_title" : "survival_title"), false);
-        ui.text(preparation, () -> text.text(!model.creative.get() ? "survival_summary"
-            : model.originalOrientation() ? "restore_summary" : "restore_semantic_summary"), true);
-        ui.text(preparation, () -> text.text(model.creative.get() ? "workspace_restore_steps" : "workspace_build_steps"), true);
-        ui.button(ui.actions(preparation), () -> text.text(model.creative.get() ? "workspace_view_materials" : "workspace_prepare_materials"), PanelStyle.ActionStyle.STANDARD,
-            SceneCommand.of(model::current, showMaterials));
-        ui.label(preparation, "restore_close_hint", true);
-        ui.button(ui.actions(preparation), () -> text.text("transform_reset"), PanelStyle.ActionStyle.STANDARD,
+        SceneNode usage = PanelStyle.column();
+        usage.bind(NodeBinding.value(() -> {
+            ConstructionStatus status = model.construction.get();
+            return status != null && status.mode == ConstructionStatus.Mode.SURVIVAL;
+        }, SceneNode::visible));
+        body.add(usage);
+        materialUsage(page, ui.card(usage), ui, text, model, port);
+        return container;
+    }
+
+    private static void option(ScenePageContext page, PanelStyle ui, PanelText text, InstanceInteraction model,
+        SceneNode parent, String key, ReadableSignal<Boolean> value, Consumer<Boolean> change) {
+        SceneNode row = ui.actions(parent);
+        row.add(SceneSwitch.create(page, value, () -> text.text(key), page.theme(), change, false)
+            .bind(NodeBinding.value(model::canConfigure, SceneNode::enabled)));
+        ui.label(row, key, false);
+    }
+
+    private static void preparation(PanelStyle ui, PanelText text, InstanceInteraction model, InstancePort port,
+        SceneNode parent, Runnable showMaterials) {
+        SceneNode card = ui.card(parent);
+        ui.text(card, () -> text.text(model.creative.get() ? "restore_title" : "survival_title"), false);
+        ui.text(card, () -> InstanceExtent.range(text, model.facts.get()), false);
+        ui.text(card, () -> model.hasPivot() ? model.pivotLabel() : "", true);
+        SceneNode actions = ui.actions(card);
+        ui.button(actions, () -> text.text("workspace_turn_left"), PanelStyle.ActionStyle.STANDARD,
+            SceneCommand.of(model::canMove, () -> model.turnHorizontal(1)));
+        ui.button(actions, () -> text.text("workspace_turn_right"), PanelStyle.ActionStyle.STANDARD,
+            SceneCommand.of(model::canMove, () -> model.turnHorizontal(-1)));
+        ui.button(actions, () -> text.text("transform_reset"), PanelStyle.ActionStyle.QUIET,
             SceneCommand.of(() -> model.canMove() && !model.originalOrientation(), model::resetOrientation))
             .bind(NodeBinding.value(() -> !model.originalOrientation(), SceneNode::visible));
-
-        SceneNode result = ui.card(body);
-        result.bind(NodeBinding.value(() -> model.construction.get() != null, SceneNode::visible));
-        ui.heading(result, "workspace_job_detail");
-        ui.text(result, () -> {
-            ConstructionStatus status = model.construction.get();
-            return status == null ? "" : text.text("state_" + status.state.name().toLowerCase(Locale.ROOT));
-        }, false);
-        ui.text(result, () -> {
-            ConstructionStatus status = model.construction.get();
-            return status == null ? "" : text.text("restore_progress", status.completed, status.total);
-        }, true);
-        ui.text(result, () -> model.constructionBusy() ? text.text("workspace_progress_hint") : "", true);
-        ui.text(result, () -> ConstructionText.detail(text, model.construction.get()), true);
-        materialUsage(page, result, ui, text, model, port);
-
-        SceneNode preview = ui.card(body);
+        ui.button(actions, () -> text.text("position_grab"), PanelStyle.ActionStyle.STANDARD,
+            SceneCommand.of(model::canGrab, model::grab))
+            .bind(NodeBinding.value(port::canGrab, SceneNode::visible));
+        ui.text(card, () -> text.text(!model.creative.get() ? "survival_summary"
+            : model.originalOrientation() ? "restore_summary" : "restore_semantic_summary"), true);
+        ui.button(ui.actions(card), () -> text.text(model.creative.get()
+            ? "workspace_view_materials" : "workspace_prepare_materials"), PanelStyle.ActionStyle.STANDARD,
+            SceneCommand.of(model::current, showMaterials));
+        ui.label(card, "restore_close_hint", true);
+        SceneNode preview = ui.card(parent);
         preview.bind(NodeBinding.value(() -> !port.previewProblem(model.id).isEmpty(), SceneNode::visible));
         ui.heading(preview, "preview_status");
         ui.text(preview, () -> port.previewProblem(model.id), true);
         ui.button(ui.actions(preview), () -> text.text("retry_preview"), PanelStyle.ActionStyle.STANDARD,
             SceneCommand.of(() -> model.current() && port.previewFailed(model.id), () -> port.retryPreview(model.id)))
             .bind(NodeBinding.value(() -> port.previewFailed(model.id), SceneNode::visible));
-        return container;
     }
 
     private static MaterialUsage.Snapshot usage(InstanceInteraction model) {
@@ -144,10 +147,6 @@ final class InstanceConstructionView {
         // 建造Tab卸载即关闭computed和当前页缓存，不让整页持有历次Tab的统计快照。
         SceneNode detail = PanelStyle.column().own(owner);
         parent.add(detail);
-        detail.bind(NodeBinding.value(() -> {
-            ConstructionStatus status = model.construction.get();
-            return status != null && status.mode == ConstructionStatus.Mode.SURVIVAL;
-        }, SceneNode::visible));
         ui.heading(detail, "construction_material_usage");
         ui.text(detail, () -> usage(model).rows == 0 ? text.text("construction_material_empty") : "", true);
         ui.text(detail, () -> usage(model).limited ? text.text("construction_material_limited") : "", true);

@@ -4,7 +4,6 @@ import java.util.Collections;
 import java.util.List;
 import java.util.function.Consumer;
 
-import club.heiqi.qz_architect.core.construction.ConstructionData;
 import club.heiqi.qz_architect.core.construction.ConstructionIssue;
 import club.heiqi.qz_architect.core.construction.ConstructionReport;
 import club.heiqi.qz_architect.core.construction.ConstructionStatus;
@@ -43,7 +42,15 @@ final class ConstructionReportView {
     private static SceneNode content(ScenePageContext page, PanelStyle ui, PanelText text, InstanceInteraction model,
         ConstructionReport report, Consumer<ConstructionReport> showMissing) {
         SceneNode body = PanelStyle.column().gap(2);
-        ui.heading(body, "construction_issues");
+        SceneNode heading = PanelStyle.row(body);
+        ui.heading(PanelStyle.cell(heading), "construction_issues");
+        // 缺料入口查询的是整个实例的当前缺口，不属于某一个问题行。
+        ui.button(heading, () -> text.text("issue_missing"), PanelStyle.ActionStyle.STANDARD,
+            SceneCommand.of(() -> model.currentReport(report), () -> showMissing.accept(report)))
+            .bind(NodeBinding.value(() -> {
+                ConstructionStatus status = model.construction.get();
+                return status != null && status.statistics.missing > 0;
+            }, SceneNode::visible));
         if (report.unlocated > 0) {
             ui.label(body, "construction_issues_unlocated", true, report.unlocated);
         }
@@ -64,17 +71,17 @@ final class ConstructionReportView {
                 SceneCommand.of(() -> model.current() && (index.get() + 1) * PAGE_SIZE < issues.size(),
                     () -> index.set(index.get() + 1))));
         }
-        SceneNode rows = PanelStyle.column();
+        SceneNode rows = ui.grid(32);
         body.add(rows);
         rows.bind(NodeBinding.repeat(() -> {
             int start = index.get() * PAGE_SIZE;
             return issues.subList(start, Math.min(start + PAGE_SIZE, issues.size()));
-        }, issue -> issue, issue -> row(ui, text, model, report, issue.get(), showMissing)));
+        }, issue -> issue, issue -> row(ui, text, model, report, issue.get())));
         return body;
     }
 
     private static SceneNode row(PanelStyle ui, PanelText text, InstanceInteraction model, ConstructionReport report,
-        ConstructionIssue issue, Consumer<ConstructionReport> showMissing) {
+        ConstructionIssue issue) {
         SceneNode row = PanelStyle.column().gap(1);
         ui.text(row, () -> ConstructionText.issue(text, issue), false);
         ui.text(row, issue.reason, true);
@@ -87,10 +94,6 @@ final class ConstructionReportView {
                 SceneCommand.of(() -> model.canLocate(report), () -> model.locate(report, issue)));
         } else {
             ui.label(actions, "construction_issue_no_position", true).size(Size.natural(), Size.natural());
-        }
-        if (issue.status == ConstructionData.Status.NEEDED) {
-            ui.button(actions, () -> text.text("issue_missing"), PanelStyle.ActionStyle.STANDARD,
-                SceneCommand.of(() -> model.currentReport(report), () -> showMissing.accept(report)));
         }
         return row;
     }

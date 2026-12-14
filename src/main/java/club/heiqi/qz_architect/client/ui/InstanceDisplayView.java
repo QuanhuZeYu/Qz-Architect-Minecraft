@@ -36,21 +36,15 @@ final class InstanceDisplayView {
                 colors.muted, colors.source.tooltip, colors.source.tooltipText)
                 .withTextStyle(colors.textStyle.withColor(colors.onPrimary));
         });
-        projection(page, ui, text, model, appearance, toggles, ui.card(body));
+        projection(page, ui, text, model, appearance, ui.card(body));
         layers(page, ui, text, model, appearance, ui.card(body));
         assist(page, ui, text, model, toggles, ui.card(body));
         return container;
     }
 
     private static void projection(ScenePageContext page, PanelStyle ui, PanelText text, InstanceDisplayModel model,
-        SceneAppearance appearance, ReadableSignal<SceneTheme> toggles, SceneNode card) {
+        SceneAppearance appearance, SceneNode card) {
         SceneNode visibility = ui.section(card, "view_title", "view_hint");
-        SceneNode visible = ui.actions(visibility);
-        visible.add(SceneSwitch.create(page, () -> model.view() != null && model.view().enabled,
-            () -> text.text("view_enabled"), toggles, enabled -> {
-                if (model.available()) model.configure(model.view().enabled(enabled));
-            }, false).bind(NodeBinding.value(model::available, SceneNode::enabled)));
-        ui.label(visible, "view_enabled", false);
         ui.label(visibility, "world_keys", true);
         List<SceneRadioGroup.Option<InstanceFacts.Display>> modes = Arrays.asList(
             new SceneRadioGroup.Option<>(InstanceFacts.Display.TERRAIN, () -> text.text("view_terrain"), model::available),

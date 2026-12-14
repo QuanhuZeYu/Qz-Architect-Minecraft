@@ -71,9 +71,10 @@ final class InstancePage {
         });
     }
 
-    static InstancePanel panel(ScenePageContext page, ClientRuntime client, UUID instance, Runnable leave) {
+    static InstancePanel panel(ScenePageContext page, ClientRuntime client, UUID instance, Runnable back,
+        Runnable close, InstancePanel.Section initial) {
         client.workspace().select(instance);
-        return new InstancePanel(page, new GamePort(client), instance, ToolText::trackedText, leave);
+        return new InstancePanel(page, new GamePort(client), instance, ToolText::trackedText, back, close, initial);
     }
 
     private static final class Screen extends MinecraftSceneScreen {
@@ -116,7 +117,7 @@ final class InstancePage {
 
         Surface(ScenePageContext page, ClientRuntime client, UUID instance, String feedback) {
             this.client = client;
-            panel = InstancePage.panel(page, client, instance, this::leave);
+            panel = InstancePage.panel(page, client, instance, this::leave, this::leave, InstancePanel.Section.BUILD);
             // 关屏由 scene scope 在状态域内释放；GuiScreen 回调中直接清理会在 Signal 写入时中断关屏。
             page.own(this);
             page.mountOwned(panel.node());

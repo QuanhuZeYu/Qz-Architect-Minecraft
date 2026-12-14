@@ -6,7 +6,6 @@ import java.util.UUID;
 
 import club.heiqi.qz_architect.client.InstanceSnap;
 import club.heiqi.qz_architect.core.construction.ConstructionReport;
-import club.heiqi.qz_architect.core.construction.ConstructionStatus;
 import club.heiqi.qz_architect.core.instance.InstanceFacts;
 import club.heiqi.qz_architect.core.space.SpatialTransform.Axis;
 import club.heiqi.uilib.ui.reactive.ReadableSignal;
@@ -49,12 +48,13 @@ final class InstancePanel implements AutoCloseable {
     private final InstancePort port;
     private boolean closed, closing;
 
-    InstancePanel(ScenePageContext page, InstancePort port, UUID instance, PanelText text, Runnable onLeave) {
-        this(page, port, instance, text, onLeave, Section.BUILD);
+    InstancePanel(ScenePageContext page, InstancePort port, UUID instance, PanelText text, Runnable onLeave,
+        Section initial) {
+        this(page, port, instance, text, onLeave, onLeave, initial);
     }
 
     InstancePanel(ScenePageContext page, InstancePort port, UUID instance, PanelText text, Runnable onLeave,
-        Section initial) {
+        Runnable close, Section initial) {
         this.page = page;
         this.text = text;
         this.onLeave = onLeave;
@@ -71,8 +71,7 @@ final class InstancePanel implements AutoCloseable {
         ui.surface(panel);
         // 页签内容会卸载重建；模型由整个实例根持有，退出意图后到真正卸载前保持可读。
         panel.own(display);
-        ui.header(panel, "interaction", "interaction_hint", this::leave);
-        overview(panel);
+        overview(panel, close);
         panel.add(
             ui.pages(
                 () -> Arrays.asList(
@@ -126,18 +125,17 @@ final class InstancePanel implements AutoCloseable {
         });
     }
 
-    private void overview(SceneNode panel) {
-        SceneNode context = PanelStyle.column().gap(4)
-            .bind(NodeBinding.value(() -> PanelStyle.shortViewport(page) ? 4 : 10, SceneNode::padding));
-        panel.add(context);
-        SceneNode identity = ui.actions(context);
-        ui.text(identity, () -> text.text("workspace_current", PanelStyle.shortId(model.id)), false)
-            .size(Size.natural(), Size.natural());
-        ui.text(identity, () -> {
+    private void overview(SceneNode panel, Runnable close) {
+        SceneNode toggle = ui.projectionSwitch(() -> display.view() != null && display.view().enabled,
+            display::available, enabled -> {
+                if (display.available()) display.configure(display.view().enabled(enabled));
+            });
+        SceneNode header = ui.titleBar(panel, () -> text.text("interaction"), toggle, () -> leave(close));
+        SceneNode metadata = ui.actions(header);
+        ui.text(metadata, () -> {
             InstanceFacts facts = model.facts.get();
-            return facts == null ? "" : text.text("workspace_dimension", facts.dimension);
-        }, true).size(Size.natural(), Size.natural());
-        SceneNode metadata = ui.actions(context);
+            return facts == null ? "" : text.text("instance", PanelStyle.shortId(model.id), facts.dimension);
+        }, false).size(Size.natural(), Size.natural());
         ui.text(metadata, () -> {
             InstanceFacts facts = model.facts.get();
             return facts == null ? "" : text.text("anchor", facts.transform.anchor(Axis.X),
@@ -152,10 +150,6 @@ final class InstancePanel implements AutoCloseable {
             return facts == null ? "" : text.text("workspace_tracking", text.text("tracking_"
                 + facts.construction.tracking.name().toLowerCase(Locale.ROOT) + "_short"));
         }, true).size(Size.natural(), Size.natural())
-            .bind(NodeBinding.value(() -> !PanelStyle.shortViewport(page), SceneNode::visible));
-        ui.text(metadata, () -> display.view() == null ? ""
-            : text.text(display.view().enabled ? "workspace_projection_visible" : "workspace_projection_hidden"), true)
-            .size(Size.natural(), Size.natural())
             .bind(NodeBinding.value(() -> !PanelStyle.shortViewport(page), SceneNode::visible));
     }
 
@@ -248,28 +242,14 @@ final class InstancePanel implements AutoCloseable {
 
     private void footer(SceneNode panel) {
         SceneNode footer = ui.footer(panel), status = ui.actions(footer);
-        status.bind(
-            NodeBinding.value(
-                () -> !PanelStyle.shortViewport(page) || selected.get() != Section.MATERIALS
-                    || model.construction.get() != null,
-                SceneNode::visible));
-        ui.text(status, () -> {
-            ConstructionStatus restore = model.construction.get();
-            return restore == null ? text.text("restore_idle")
-                : text.text(
-                    "state_" + restore.state.name()
-                        .toLowerCase(Locale.ROOT));
-        }, false)
+        status.bind(NodeBinding.value(() -> model.construction.get() != null
+            && (selected.get() != Section.BUILD || model.constructionBusy()), SceneNode::visible));
+        ui.text(status, () -> ConstructionText.state(text, model.construction.get()), false)
             .size(Size.natural(), Size.natural());
-        ui.text(status, () -> {
-            ConstructionStatus restore = model.construction.get();
-            return restore == null ? "" : text.text("restore_progress", restore.completed, restore.total);
-        }, true)
+        ui.text(status, () -> ConstructionText.progress(text, model.construction.get()), true)
             .size(Size.natural(), Size.natural());
-        ui.text(status, () -> {
-            ConstructionStatus restore = model.construction.get();
-            return restore == null ? "" : text.text("construction_stage_" + restore.stage.name().toLowerCase(Locale.ROOT));
-        }, true).size(Size.natural(), Size.natural());
+        ui.text(status, () -> ConstructionText.stage(text, model.construction.get()), true)
+            .size(Size.natural(), Size.natural());
         button(status, "workspace_job_detail", PanelStyle.ActionStyle.QUIET, () -> true, () -> select(Section.BUILD))
             .bind(NodeBinding.value(() -> model.construction.get() != null && selected.get() != Section.BUILD, SceneNode::visible));
         SceneNode feedback = PanelStyle.column();
@@ -335,6 +315,7 @@ final class InstancePanel implements AutoCloseable {
             return facts == null ? "" : text.text("anchor", facts.transform.anchor(Axis.X),
                 facts.transform.anchor(Axis.Y), facts.transform.anchor(Axis.Z));
         }, false);
+        if (!remove) ui.text(body, () -> InstanceExtent.range(text, model.facts.get()), false);
         if (!remove) ui.text(
             body,
             () -> text.text(
@@ -406,13 +387,17 @@ final class InstancePanel implements AutoCloseable {
     }
 
     private void leave() {
+        leave(onLeave);
+    }
+
+    private void leave(Runnable destination) {
         if (closed || closing) return;
         closing = true;
         inspection.clear();
         supply.close();
         materials.close();
         model.close();
-        onLeave.run();
+        destination.run();
     }
 
     @Override

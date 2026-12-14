@@ -10,11 +10,14 @@ import club.heiqi.uilib.ui.scene.control.SceneCommand;
 import club.heiqi.uilib.ui.scene.control.SceneControlMetrics;
 import club.heiqi.uilib.ui.scene.control.SceneDensity;
 import club.heiqi.uilib.ui.scene.control.SceneField;
+import club.heiqi.uilib.ui.scene.control.SceneGrid;
 import club.heiqi.uilib.ui.scene.control.SceneIconButton;
 import club.heiqi.uilib.ui.scene.control.SceneLabel;
 import club.heiqi.uilib.ui.scene.control.SceneScrollArea;
+import club.heiqi.uilib.ui.scene.control.SceneSwitch;
 import club.heiqi.uilib.ui.scene.control.SceneTabs;
 import club.heiqi.uilib.ui.scene.control.SceneTextField;
+import club.heiqi.uilib.ui.scene.control.SceneTooltip;
 import club.heiqi.uilib.ui.scene.edit.SceneEditState;
 import club.heiqi.uilib.ui.scene.host.ScenePageContext;
 import club.heiqi.uilib.ui.scene.layout.SceneLayouts;
@@ -202,7 +205,9 @@ final class PanelStyle {
     }
 
     SceneNode ellipsis(SceneNode parent, ReadableSignal<String> text, boolean muted) {
-        return attach(parent, nonempty(appearance.ellipsis(text, muted ? .9f : 1, muted), text));
+        // 自然宽会把长标题铺到相邻的操作区；省略号以分配给正文的实际列宽为准。
+        return attach(parent, nonempty(appearance.ellipsis(text, muted ? .9f : 1, muted), text)
+            .size(Size.fill(1), Size.natural()));
     }
 
     SceneNode label(SceneNode parent, String key, boolean muted, Object... args) {
@@ -237,6 +242,54 @@ final class PanelStyle {
             style == ActionStyle.PRIMARY ? SceneAppearance.Role.PRIMARY
                 : style == ActionStyle.QUIET ? SceneAppearance.Role.GHOST : SceneAppearance.Role.OUTLINE);
         return attach(parent, node);
+    }
+
+    /** 行尾显示短动词，键盘与悬停提示包含本行目标。 */
+    void rowAction(SceneNode parent, String key, ReadableSignal<String> name, SceneCommand command) {
+        SceneNode label = appearance.label(() -> text.text(key), .9f, false);
+        SceneNode action = appearance.action(name, label, command, SceneAppearance.Role.OUTLINE, () -> false);
+        SceneTooltip.attach(page, action, () -> SceneTooltip.Content.text(name.get()));
+        parent.add(SceneLayouts.center(action).size(Size.natural(), Size.fill(1)));
+    }
+
+    SceneNode projectionSwitch(ReadableSignal<Boolean> visible, ReadableSignal<Boolean> enabled, Consumer<Boolean> change) {
+        SceneNode row = row(6).size(Size.natural(), Size.natural());
+        row.add(SceneSwitch.create(page, visible, () -> text.text("view_enabled"), page.theme(), change, false)
+            .bind(NodeBinding.value(enabled, SceneNode::enabled)));
+        label(row, "view_enabled", false).size(Size.natural(), Size.natural());
+        return row;
+    }
+
+    SceneNode grid(int minColumnEm) {
+        return SceneGrid.create(page, () -> new SceneGrid.Policy(em(page) * minColumnEm, em(page), em(page) / 2));
+    }
+
+    void metric(SceneNode parent, String key, ReadableSignal<Long> value, boolean problem) {
+        SceneNode cell = column().gap(2);
+        label(cell, key, true);
+        cell.add(SceneLabel.create(page, () -> ConstructionText.count(value.get()), () -> {
+            SceneAppearance.Palette colors = appearance.colors.get();
+            return colors.theme(1.2f, problem && value.get() > 0 ? colors.error : colors.text, 0);
+        }).size(Size.fill(1), Size.natural()));
+        parent.add(cell);
+    }
+
+    void progress(SceneNode parent, ReadableSignal<Integer> percent) {
+        SceneNode track = row(0)
+            .bind(NodeBinding.value(() -> Math.max(3, em(page) / 3),
+                (node, height) -> node.size(Size.fill(1), Size.fixed(height))))
+            .bind(SceneMotion.background(() -> appearance.colors.get().border, () -> page.theme().get().feedbackMotion));
+        // 由布局按权重分配可用宽度，端点使用零宽而不是伪造最小进度。
+        track.add(new SceneNode()
+            .bind(SceneMotion.background(() -> appearance.colors.get().primary, () -> page.theme().get().feedbackMotion))
+            .bind(NodeBinding.value(percent, (node, value) -> node.size(share(value), Size.fill(1)))));
+        track.add(new SceneNode()
+            .bind(NodeBinding.value(percent, (node, value) -> node.size(share(100 - value), Size.fill(1)))));
+        parent.add(track.bind(NodeBinding.value(() -> percent.get() >= 0, SceneNode::visible)));
+    }
+
+    private static Size share(int value) {
+        return value > 0 ? Size.fill(value) : Size.fixed(0);
     }
 
     SceneNode retainedButton(SceneNode parent, ReadableSignal<String> label, ActionStyle style,
@@ -298,11 +351,18 @@ final class PanelStyle {
     }
 
     void header(SceneNode panel, String titleKey, String hintKey, Runnable close) {
+        SceneNode header = titleBar(panel, () -> text.text(titleKey), null, close);
+        text(header, () -> text.text(hintKey), true)
+            .bind(NodeBinding.value(() -> !shortViewport(page), SceneNode::visible));
+    }
+
+    SceneNode titleBar(SceneNode panel, ReadableSignal<String> title, SceneNode tools, Runnable close) {
         SceneNode header = column().gap(4)
             .bind(NodeBinding.value(() -> shortViewport(page) ? 6 : Math.max(6, em(page) * 3 / 4), SceneNode::padding));
         panel.add(header);
         SceneNode top = row(header), titles = cell(top);
-        attach(titles, appearance.label(() -> text.text(titleKey), 1.35f, false));
+        attach(titles, appearance.label(title, 1.35f, false));
+        if (tools != null) top.add(tools);
         SceneNode closeButton = appearance.action(
             () -> text.text("close"),
             appearance.icon(SceneIconButton.Symbol.CLOSE),
@@ -312,9 +372,8 @@ final class PanelStyle {
         closeButton
             .bind(NodeBinding.value(() -> em(page) * 2, (node, size) -> node.size(Size.fixed(size), Size.fixed(size))));
         top.add(closeButton);
-        text(header, () -> text.text(hintKey), true)
-            .bind(NodeBinding.value(() -> !shortViewport(page), SceneNode::visible));
         panel.add(appearance.line());
+        return header;
     }
 
     SceneNode scroll(SceneNode parent) {

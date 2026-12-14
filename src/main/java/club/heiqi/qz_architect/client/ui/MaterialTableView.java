@@ -44,8 +44,8 @@ final class MaterialTableView {
             // 名称列接收剩余宽度。长名称沿用省略与提示，数量列仍按完整数值保留宽度。
             appearance.column("material", () -> Size.fill(1).bounds(PanelStyle.em(page) * 9, Integer.MAX_VALUE),
                 () -> text.text("materials_column_material"), this::material),
-            appearance.number("unit", () -> text.text("construction_material_unit"),
-                item -> MaterialItemView.unit(text, port, item.material)),
+            appearance.column("unit", () -> Size.fixed(PanelStyle.em(page) * 4),
+                () -> text.text("construction_material_unit"), this::unit),
             appearance.number("demand", () -> text.text(model.reference.get() ? "materials_column_total" : "materials_column_demand"),
                 item -> model.prefix(item) + item.material.count),
             appearance.number("stored", () -> text.text("preparation_stored"),
@@ -85,6 +85,14 @@ final class MaterialTableView {
             + row.get().material.identity + "\n" + MaterialBackpackView.details(text, row.get().material.damage,
                 row.get().material.dataBytes() > 0, row.get().key)));
         return holder;
+    }
+
+    private SceneNode unit(ReadableSignal<MaterialPreparation.Item> row) {
+        SceneNode content = PanelStyle.column().gap(0);
+        ReadableSignal<String> unit = () -> MaterialItemView.unit(text, port, row.get().material);
+        SceneNode label = ui.ellipsis(content, unit, true).size(Size.fill(1), Size.natural());
+        SceneTooltip.attach(page, label, () -> SceneTooltip.Content.text(unit.get()));
+        return content;
     }
 
     private SceneNode status(ReadableSignal<MaterialPreparation.Item> row) {
