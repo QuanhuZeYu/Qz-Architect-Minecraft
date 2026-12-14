@@ -8,13 +8,18 @@ import net.minecraftforge.client.ClientCommandHandler;
 import club.heiqi.qz_architect.client.ClientRuntime;
 import club.heiqi.qz_architect.client.PreviewDevCommand;
 import club.heiqi.qz_architect.core.library.BlueprintIdentity;
-import club.heiqi.qz_architect.core.tool.SingleplayerSession;
+import club.heiqi.qz_architect.core.tool.ToolSession;
 import cpw.mods.fml.common.event.FMLInitializationEvent;
 
 /** 客户端装配输入与展示，公共侧的内置服务器会话负责世界操作。 */
 public final class ClientProxy extends CommonProxy {
 
     private ClientRuntime client;
+
+    @Override
+    protected club.heiqi.qz_architect.platform.forge.remote.ClientPeer remote() {
+        return client == null ? null : client.remote();
+    }
 
     public ClientRuntime clientRuntime() {
         if (client == null) throw new IllegalStateException("客户端尚未初始化");
@@ -29,7 +34,7 @@ public final class ClientProxy extends CommonProxy {
     }
 
     @Override
-    public void blueprintCaptured(SingleplayerSession session, BlueprintIdentity content) {
+    public void blueprintCaptured(ToolSession session, BlueprintIdentity content) {
         client.post(() -> client.covers().captured(session, content));
     }
 
@@ -53,7 +58,7 @@ public final class ClientProxy extends CommonProxy {
         try {
             client = new ClientRuntime(gameRoot());
         } catch (IOException error) {
-            throw new IllegalStateException("无法打开单人蓝图库", error);
+            throw new IllegalStateException("无法打开本地蓝图库", error);
         }
         ClientCommandHandler.instance.registerCommand(new PreviewDevCommand(client));
     }

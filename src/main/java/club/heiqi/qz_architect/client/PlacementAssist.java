@@ -183,7 +183,7 @@ final class PlacementAssist {
 
     private boolean eligible(Minecraft mc) {
         InstanceFacts facts = runtime.workspace().facts().get();
-        return mc.isSingleplayer() && mc.theWorld != null && mc.thePlayer != null && mc.playerController != null
+        return mc.theWorld != null && mc.thePlayer != null && mc.playerController != null
             && mc.currentScreen == null && !mc.thePlayer.isUsingItem() && facts != null
             && facts.dimension == mc.thePlayer.dimension && runtime.session() != null
             && runtime.session().ready() && !runtime.toolController().moving(facts.id)

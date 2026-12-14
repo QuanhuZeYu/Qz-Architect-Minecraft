@@ -18,6 +18,7 @@ import club.heiqi.qz_architect.core.construction.ConstructionData.Interpretation
 import club.heiqi.qz_architect.core.construction.ConstructionData.Target;
 import club.heiqi.qz_architect.core.construction.ConstructionStatus.Mode;
 import club.heiqi.qz_architect.core.instance.InstanceFacts;
+import club.heiqi.qz_architect.platform.forge.DedicatedAccess;
 import club.heiqi.qz_architect.platform.forge.content.ForgeBlockContent;
 
 /** 宿主端口执行已声明动作；完整安装组在一次有界宿主机会执行，结果未知时保留现场与已扣材料。 */
@@ -41,6 +42,7 @@ public final class ForgeConstructionWorld implements ConstructionCapability.Sour
     private final InstanceFacts fixed;
     private final Mode mode;
     private final WorldServer world;
+    private final DedicatedAccess access;
     // 已由Service授权的当前施工玩家；仅新车受理写owner，动态观察构造不提供此上下文。
     private final PlayerContext player;
     private final ForgeConstructionChunks chunks;
@@ -74,6 +76,10 @@ public final class ForgeConstructionWorld implements ConstructionCapability.Sour
         this.fixed = fixed;
         this.mode = java.util.Objects.requireNonNull(mode);
         this.world = world;
+        access = player == null
+            ? new DedicatedAccess(world, fixed.owner, DedicatedAccess.Use.INSPECT)
+            : new DedicatedAccess(world, player.profile.getId(), DedicatedAccess.Use.BUILD, player.valid);
+        vehicle = new ForgeVehicleConstruction.Binding(access);
         this.connections = new ForgeConnectionChecks(world, fixed, content);
         this.chunks = new ForgeConstructionChunks(world);
         this.placement = new ForgeBlockPlacement(world, chunks, error -> {
@@ -109,7 +115,7 @@ public final class ForgeConstructionWorld implements ConstructionCapability.Sour
         return new int[] { Math.toIntExact(p[0]), Math.toIntExact(p[1]), Math.toIntExact(p[2]) };
     }
 
-    private final ForgeVehicleConstruction.Binding vehicle = new ForgeVehicleConstruction.Binding();
+    private final ForgeVehicleConstruction.Binding vehicle;
     private Target preparing;
     private boolean preparingWindow;
     private String preparationProblem = "";
@@ -129,7 +135,7 @@ public final class ForgeConstructionWorld implements ConstructionCapability.Sour
             if (!placement.flush(deadline)) return false;
             preparationProblem = "";
             try {
-                boolean ready = ForgeEntityConstruction.prepare(world, target, chunks, deadline, content);
+                boolean ready = ForgeEntityConstruction.prepare(world, target, chunks, deadline, content, access);
                 preparingWindow = !ready;
                 return ready;
             } catch (club.heiqi.qz_architect.platform.forge.content.ForgeBlockContent.HostEncodingGap | ForgeConstructionChunks.CapacityGap gap) {
@@ -139,9 +145,11 @@ public final class ForgeConstructionWorld implements ConstructionCapability.Sour
             }
         }
         int[] anchor = position(target);
+        access.require(anchor[0], anchor[1], anchor[2]);
         boolean append = placement.accepts(anchor[0], anchor[2]);
         for (Target member : target.members) {
             int[] point = position(member);
+            access.require(point[0], point[1], point[2]);
             append &= placement.accepts(point[0], point[2]);
         }
         if (!append && !placement.flush(deadline)) return false;
@@ -179,6 +187,7 @@ public final class ForgeConstructionWorld implements ConstructionCapability.Sour
     }
 
     Actual at(Target target, int[] p) throws IOException {
+        access.require(p[0], p[1], p[2]);
         if (target.content != null && club.heiqi.qz_architect.core.construction.InventoryConstruction.CONTRACT.equals(target.content.contract))
             return ForgeInventoryConstruction.read(world, p, target, content, player == null ? fixed.owner : player.profile.getId());
         Block block = world.getBlock(p[0], p[1], p[2]);
@@ -235,7 +244,7 @@ public final class ForgeConstructionWorld implements ConstructionCapability.Sour
             if (!preparationProblem.isEmpty()) return new Actual(target, "qz:unknown_entity",
                 club.heiqi.qz_architect.core.content.SemanticValue.properties(), 0, false, false, Collections.emptyList(), false, preparationProblem);
             return ForgeVehicleConstruction.accepts(target, content.vehicleHosts()) ? ForgeVehicleConstruction.observe(world, target, chunks, false, vehicle, content.vehicleHosts())
-                : ForgeEntityConstruction.observe(world, target, chunks, false, content);
+                : ForgeEntityConstruction.observe(world, target, chunks, false, content, access);
         }
         if (preparing == target && !preparationProblem.isEmpty())
             return new Actual(target, "", null, 0, false, false, Collections.emptyList(), false, preparationProblem);
@@ -262,12 +271,13 @@ public final class ForgeConstructionWorld implements ConstructionCapability.Sour
         requireHost();
         if (club.heiqi.qz_architect.core.content.ContentRecord.ENTITY.equals(target.ref.partition))
             return ForgeVehicleConstruction.accepts(target, content.vehicleHosts()) ? ForgeVehicleConstruction.observe(world, target, chunks, true, vehicle, content.vehicleHosts())
-                : ForgeEntityConstruction.observe(world, target, chunks, true, content);
+                : ForgeEntityConstruction.observe(world, target, chunks, true, content, access);
         List<Target> members = new ArrayList<>();
         members.add(target);
         members.addAll(target.members);
         for (Target member : members) {
             int[] p = position(member);
+            access.require(p[0], p[1], p[2]);
             for (int x = (p[0] - 1) >> 4; x <= (p[0] + 1) >> 4; x++)
                 for (int z = (p[2] - 1) >> 4; z <= (p[2] + 1) >> 4; z++)
                     if (!world.getChunkProvider().chunkExists(x, z)) return null;
@@ -281,8 +291,11 @@ public final class ForgeConstructionWorld implements ConstructionCapability.Sour
     }
 
     private boolean live() {
-        return !closed && (player == null || player.valid.getAsBoolean()
-            && ForgeBlockInstallation.findActor(world, player.profile.getId()) != null);
+        if (closed) return false;
+        if (player == null) return true;
+        access.requireActive();
+        return (world.func_73046_m().isDedicatedServer() || player.valid.getAsBoolean())
+            && ForgeBlockInstallation.findActor(world, player.profile.getId()) != null;
     }
 
     private static Outcome unchanged(String reason) {
@@ -292,6 +305,7 @@ public final class ForgeConstructionWorld implements ConstructionCapability.Sour
     @Override
     public Outcome execute(Action action) throws IOException {
         requireHost();
+        access.requireWriter();
         if (!live()) return unchanged("当前施工玩家授权已失效，未发起写入");
         for (club.heiqi.qz_architect.core.construction.ConstructionData.Material material : action.materials) {
             String problem = supplies.problem(material);
@@ -300,14 +314,19 @@ public final class ForgeConstructionWorld implements ConstructionCapability.Sour
         if (world.captureBlockSnapshots) return unchanged("世界正在捕获其他动作，未发起写入");
         if (action.operation == ConstructionCapability.Operation.ENTITY)
             return ForgeVehicleConstruction.accepts(action.target, content.vehicleHosts()) ? ForgeVehicleConstruction.execute(world, action, chunks, this::live, vehicle, player == null ? null : player.profile, content.vehicleHosts())
-                : ForgeEntityConstruction.execute(world, action, chunks, this::live, content);
+                : ForgeEntityConstruction.execute(world, action, chunks, this::live, content, access);
         if (action.operation == ConstructionCapability.Operation.INVENTORY
             && club.heiqi.qz_architect.core.content.ContentRecord.ENTITY.equals(action.target.ref.partition))
             return ForgeVehicleConstruction.execute(world, action, chunks, this::live, vehicle, player == null ? null : player.profile, content.vehicleHosts());
         if (action.operation == ConstructionCapability.Operation.INVENTORY) {
             int[] p = position(action.target);
+            access.require(p[0], p[1], p[2]);
             if (!chunks.holds(p[0], p[2])) throw new IOException("库存动作必需区块未持有占用");
-            return ForgeInventoryConstruction.execute(world, p, action, content, player == null ? null : player.profile.getId(), this::live);
+            return ForgeInventoryConstruction.execute(world, p, action, content,
+                player == null ? null : player.profile.getId(), () -> {
+                    access.require(p[0], p[1], p[2]);
+                    return live();
+                });
         }
         return new ForgePlacementGroup(this, world, chunks, placement, metadataStorage, content, mode,
             player == null ? null : player.profile.getId(), this::live, action).execute();

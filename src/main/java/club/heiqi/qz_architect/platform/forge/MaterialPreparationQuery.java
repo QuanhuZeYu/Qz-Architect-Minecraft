@@ -15,7 +15,7 @@ import club.heiqi.qz_architect.core.instance.InstanceFacts;
 import club.heiqi.qz_architect.core.instance.MaterialContainer;
 import club.heiqi.qz_architect.core.material.MaterialDemand;
 import club.heiqi.qz_architect.core.material.MaterialPreparation;
-import club.heiqi.qz_architect.core.tool.SingleplayerSession.Outcome;
+import club.heiqi.qz_architect.core.tool.ToolSession.Outcome;
 import club.heiqi.qz_architect.platform.forge.instance.ForgeStoredItems;
 import club.heiqi.qz_architect.storage.construction.CompletionPages;
 

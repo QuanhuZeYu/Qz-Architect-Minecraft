@@ -3,7 +3,9 @@ package club.heiqi.qz_architect.platform.forge;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -20,7 +22,7 @@ import club.heiqi.qz_architect.core.job.JobScheduler;
 import club.heiqi.qz_architect.core.job.JobStep;
 import club.heiqi.qz_architect.core.material.MaterialDemand;
 import club.heiqi.qz_architect.core.material.MaterialPreparation;
-import club.heiqi.qz_architect.core.tool.SingleplayerSession.Outcome;
+import club.heiqi.qz_architect.core.tool.ToolSession.Outcome;
 import club.heiqi.qz_architect.platform.forge.instance.ForgeMaterialSupplies;
 import club.heiqi.qz_architect.platform.forge.instance.ForgeStoredItems;
 import club.heiqi.qz_architect.platform.forge.instance.MergedMaterialItem;
@@ -32,9 +34,65 @@ final class InstanceMaterialService {
     private static final int ITEM_KEY_LENGTH = 64;
     private static final int MAX_CONVERSIONS = 128;
     private final InstanceMaterialData data;
+    private final Set<SupplyJob> pending = new HashSet<>();
 
     InstanceMaterialService(InstanceMaterialData data) {
         this.data = data;
+    }
+
+    // 需求服务关闭时会取消查询，不再回调。先结束本会话的补料，避免共享调度器一直保留 WAIT 作业。
+    void closeSupplies() {
+        for (SupplyJob job : new ArrayList<>(pending)) {
+            try {
+                job.cancel();
+            } catch (RuntimeException failure) {
+                ServerRuntime.LOG.error("关闭补料作业失败", failure);
+            }
+        }
+    }
+
+    abstract static class SupplyJob implements JobScheduler.Job {
+        private final InstanceMaterialService owner;
+        final InstanceMaterialData data;
+        final JobScheduler scheduler;
+        final InstanceDemandSelection selection;
+        MaterialDemandService.PreparedPage page;
+        MaterialDemandService.Subscription reading;
+        boolean finished;
+
+        SupplyJob(InstanceMaterialService owner, JobScheduler scheduler, InstanceDemandSelection selection) {
+            this.owner = owner;
+            this.data = owner.data;
+            this.scheduler = scheduler;
+            this.selection = selection;
+        }
+
+        final void start() {
+            scheduler.add(this);
+            owner.pending.add(this);
+        }
+
+        private void cancel() {
+            try {
+                end(false);
+            } finally {
+                scheduler.wake(this);
+            }
+        }
+
+        void end(boolean retire) {
+            if (finished) return;
+            finished = true;
+            owner.pending.remove(this);
+            page = null;
+            try {
+                if (reading != null) reading.close();
+            } finally {
+                reading = null;
+                if (retire) selection.retireHost();
+                else selection.invalidateHost();
+            }
+        }
     }
 
     Materials.Page page(InstanceFacts facts, EntityPlayerMP player, String cursor, boolean locked) throws IOException {
@@ -239,44 +297,39 @@ final class InstanceMaterialService {
         Supplier<EntityPlayerMP> player, Path card, InstanceDemandSelection selection, String selected, long maximum,
         long revision, Consumer<Outcome<Materials.Result>> reply) {
         try {
-            scheduler.add(new Replenishment(demands, scheduler, current, player, card, selection, selected, maximum,
-                revision, reply));
+            new Replenishment(demands, scheduler, current, player, card, selection, selected, maximum,
+                revision, reply).start();
         } catch (RuntimeException | Error failure) {
             selection.invalidateHost();
             throw failure;
         }
     }
 
-    private final class Replenishment implements JobScheduler.Job {
+    private final class Replenishment extends SupplyJob {
         private final MaterialDemandService demands;
-        private final JobScheduler scheduler;
         private final Supplier<InstanceFacts> current;
         private final Supplier<EntityPlayerMP> player;
         private final Path card;
-        private final InstanceDemandSelection selection;
         private final ForgeMaterialSupplies.Snapshot supplies;
         private final InstanceFacts fixed;
         private final String selected;
         private final long maximum;
         private final Consumer<Outcome<Materials.Result>> reply;
-        private MaterialDemandService.PreparedPage page;
-        private MaterialDemandService.Subscription reading;
         private SurvivalSupplyPlan plan;
         private long revision, unresolved;
         private Materials.TransferTotal total = new Materials.TransferTotal(0, 0);
         private String cursor, problem = "", diagnostic = "";
-        private boolean waiting, finished, found, partial, unavailable;
+        private boolean waiting, found, partial, unavailable;
 
         Replenishment(MaterialDemandService demands, JobScheduler scheduler, Supplier<InstanceFacts> current,
             Supplier<EntityPlayerMP> player, Path card, InstanceDemandSelection selection, String selected, long maximum,
             long revision, Consumer<Outcome<Materials.Result>> reply) {
+            super(InstanceMaterialService.this, scheduler, selection);
             if (maximum <= 0) throw new IllegalArgumentException("补充数量须为正整数");
             this.demands = demands;
-            this.scheduler = scheduler;
             this.current = current;
             this.player = player;
             this.card = card;
-            this.selection = selection;
             supplies = selection.supplies;
             this.selected = selected;
             this.maximum = maximum;
@@ -368,15 +421,14 @@ final class InstanceMaterialService {
             else reading = subscription;
         }
 
-        private JobStep finish(Materials.Code code, String message) {
-            finished = true;
-            page = null;
+        @Override
+        void end(boolean retire) {
             plan = null;
-            if (reading != null) {
-                reading.close();
-                reading = null;
-            }
-            selection.invalidateHost();
+            super.end(retire);
+        }
+
+        private JobStep finish(Materials.Code code, String message) {
+            end(false);
             if (selected != null && !found && code == Materials.Code.OK) code = Materials.Code.INVALID;
             reply.accept(Outcome.ok(new Materials.Result(fixed.id, code, total, data.container(fixed.id).revision(),
                 unresolved, unavailable, message)));
@@ -413,7 +465,7 @@ final class InstanceMaterialService {
         @Override
         public JobStep advance(long deadline) {
             if (finished) return JobStep.DONE;
-            if (!active.getAsBoolean()) return finish("单人会话已关闭，余料沿世界保存");
+            if (!active.getAsBoolean()) return finish("玩家会话已关闭，余料随世界保存");
             try {
                 while (System.nanoTime() < deadline) {
                     EntityPlayerMP player = current.get();
@@ -427,11 +479,14 @@ final class InstanceMaterialService {
                     long amount = merged ? entry.count : 1;
                     // 扣减版本先验证，避免实体已生成后才发现库存版本不能继续递增。
                     Math.incrementExact(container.revision());
+                    // 玩家站立时脚底紧贴支撑面。物品中心若在脚底，半个碰撞箱会陷入地面并被原版横向挤出。
+                    boolean dedicated = player.mcServer.isDedicatedServer();
+                    double dropY = dedicated ? player.boundingBox.minY + 0.5D : player.posY;
                     Entity dropped;
-                    if (merged) dropped = new MergedMaterialItem(player.worldObj, player.posX, player.posY,
+                    if (merged) dropped = new MergedMaterialItem(player.worldObj, player.posX, dropY,
                         player.posZ, entry.item, prototype, amount);
                     else {
-                        EntityItem ordinary = new EntityItem(player.worldObj, player.posX, player.posY,
+                        EntityItem ordinary = new EntityItem(player.worldObj, player.posX, dropY,
                             player.posZ, prototype);
                         dropped = ordinary;
                         // Forge 的默认替换会先成功生成自定义实体再返回 false；在本边界直接取得实际生成对象。
@@ -440,7 +495,16 @@ final class InstanceMaterialService {
                             if (custom != null) dropped = custom;
                         }
                     }
-                    if (dropped instanceof EntityItem) ((EntityItem) dropped).delayBeforeCanPickup = 10;
+                    if (dropped instanceof EntityItem) {
+                        EntityItem item = (EntityItem) dropped;
+                        item.delayBeforeCanPickup = 10;
+                        if (dedicated) {
+                            // 按原版所有者规则优先交还本人，避免随机横向初速把余料抛向邻近玩家或坡外。
+                            item.func_145797_a(player.getCommandSenderName());
+                            item.motionX = 0;
+                            item.motionZ = 0;
+                        }
+                    }
                     final boolean spawned;
                     try {
                         spawned = player.worldObj.spawnEntityInWorld(dropped);

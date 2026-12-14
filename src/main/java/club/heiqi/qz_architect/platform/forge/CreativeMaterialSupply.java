@@ -11,7 +11,7 @@ import club.heiqi.qz_architect.core.instance.Materials;
 import club.heiqi.qz_architect.core.job.JobScheduler;
 import club.heiqi.qz_architect.core.job.JobStep;
 import club.heiqi.qz_architect.core.material.MaterialDemand;
-import club.heiqi.qz_architect.core.tool.SingleplayerSession.Outcome;
+import club.heiqi.qz_architect.core.tool.ToolSession.Outcome;
 import club.heiqi.qz_architect.platform.forge.instance.ForgeMaterialSupplies;
 
 /**
@@ -19,35 +19,28 @@ import club.heiqi.qz_architect.platform.forge.instance.ForgeMaterialSupplies;
  * 后台只持有一页需求；宿主复用共享截止时间逐项入库，每次恢复都复核权限、内容与库存版本。
  * 终止保留已经生成的库存并报告实际数量，后续补齐由新的用户操作触发。
  */
-final class CreativeMaterialSupply implements JobScheduler.Job {
+final class CreativeMaterialSupply extends InstanceMaterialService.SupplyJob {
 
     private final ForgeMaterialSupplies.Snapshot supplies;
     private final MaterialDemandService demands;
-    private final InstanceMaterialData data;
-    private final JobScheduler scheduler;
     private final Supplier<InstanceFacts> current;
     private final InstanceFacts fixed;
     private final Path card;
-    private final InstanceDemandSelection selection;
     private final String selected;
     private final long maximum, resolverRevision, contentRevision;
     private final Consumer<Outcome<Materials.Result>> reply;
-    private MaterialDemandService.PreparedPage page;
-    private MaterialDemandService.Subscription reading;
     private String cursor, problem = "";
     private long revision, moved, requested, unresolved;
     private int index;
-    private boolean waiting, finished, found, unavailable, quantitative, changed;
+    private boolean waiting, found, unavailable, quantitative, changed;
 
-    CreativeMaterialSupply(MaterialDemandService demands, InstanceMaterialData data, JobScheduler scheduler,
+    CreativeMaterialSupply(InstanceMaterialService owner, MaterialDemandService demands, JobScheduler scheduler,
         Supplier<InstanceFacts> current, Path card, InstanceDemandSelection selection, String selected, long maximum, long revision,
         Consumer<Outcome<Materials.Result>> reply) {
+        super(owner, scheduler, selection);
         this.demands = demands;
-        this.data = data;
-        this.scheduler = scheduler;
         this.current = current;
         this.card = card;
-        this.selection = selection;
         this.supplies = selection.supplies;
         this.selected = selected;
         this.maximum = maximum;
@@ -58,10 +51,6 @@ final class CreativeMaterialSupply implements JobScheduler.Job {
             .revision();
         contentRevision = demands.contentRevision();
         validate();
-    }
-
-    void start() {
-        scheduler.add(this);
     }
 
     private MaterialContainer validate() {
@@ -156,13 +145,7 @@ final class CreativeMaterialSupply implements JobScheduler.Job {
     }
 
     private JobStep finish(String failure) {
-        finished = true;
-        if (failure.isEmpty()) selection.retireHost(); else selection.invalidateHost();
-        page = null;
-        if (reading != null) {
-            reading.close();
-            reading = null;
-        }
+        end(failure.isEmpty());
         boolean successful = failure.isEmpty() && !unavailable && unresolved == 0;
         if (quantitative) failure = failure.isEmpty() ? "数量按各材料单位入账，本次不合计件数"
             : failure + "；数量按各材料单位入账，本次不合计件数";

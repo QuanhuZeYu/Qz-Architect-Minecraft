@@ -18,7 +18,7 @@ import club.heiqi.qz_architect.QzArchitect;
 import club.heiqi.qz_architect.core.library.BlueprintIdentity;
 import club.heiqi.qz_architect.core.library.BlueprintSummary;
 import club.heiqi.qz_architect.core.library.SharedContentAccess;
-import club.heiqi.qz_architect.core.tool.SingleplayerSession;
+import club.heiqi.qz_architect.core.tool.ToolSession;
 import club.heiqi.uilib.ui.reactive.Signal;
 import club.heiqi.uilib.ui.scene.image.ImageContent;
 import club.heiqi.uilib.ui.scene.image.ImageSource;
@@ -36,7 +36,7 @@ public final class BlueprintCovers {
     private final Signal<Void> revision;
     private final Map<BlueprintIdentity, Entry> page = new LinkedHashMap<>();
     private final Set<BlueprintIdentity> saves = new LinkedHashSet<>();
-    private SingleplayerSession session;
+    private ToolSession session;
     private BlueprintIdentity selected, publishing;
     private BlueprintCoverRender view, save;
     private boolean reading, invalidated, idle;
@@ -51,7 +51,7 @@ public final class BlueprintCovers {
         revision = client.uiDomain().signal(null);
     }
 
-    void session(SingleplayerSession next) {
+    void session(ToolSession next) {
         if (session == next) return;
         closeRender(view);
         closeRender(save);
@@ -120,7 +120,7 @@ public final class BlueprintCovers {
         return saves.contains(id) || entry != null && !entry.empty && entry.image == null && entry.problem.isEmpty();
     }
 
-    public void captured(SingleplayerSession owner, BlueprintIdentity id) {
+    public void captured(ToolSession owner, BlueprintIdentity id) {
         if (owner == QzArchitect.proxy.session() && owner.ready()) {
             session(owner);
             enqueue(id);
@@ -221,7 +221,7 @@ public final class BlueprintCovers {
     }
 
     private void publish(BlueprintIdentity id, byte[] pixels) {
-        SingleplayerSession owner = session;
+        ToolSession owner = session;
         QzArchitect.proxy.publishCover(owner, id, BlueprintPortrait.SIZE, pixels, result -> client.post(() -> {
             if (session != owner) return;
             publishing = null;
@@ -276,7 +276,7 @@ public final class BlueprintCovers {
         }
         if (batch == null) return false;
         List<Entry> work = batch;
-        SingleplayerSession owner = session;
+        ToolSession owner = session;
         try {
             worker.execute(() -> {
                 try {
@@ -299,7 +299,7 @@ public final class BlueprintCovers {
         return entry != null && !entry.checked && !saves.contains(entry.card.identity);
     }
 
-    private void read(SingleplayerSession owner, Entry entry) {
+    private void read(ToolSession owner, Entry entry) {
         BlueprintIdentity id = entry.card.identity;
         try {
             ImageSource image = BlueprintCoverImage.load(entry.file, id, () -> owner.ready() && !entry.retired);

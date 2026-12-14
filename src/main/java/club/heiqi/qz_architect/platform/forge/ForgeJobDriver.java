@@ -8,6 +8,7 @@ public final class ForgeJobDriver {
 
     private final JobScheduler scheduler;
     private final java.util.function.LongConsumer receive;
+    private final java.util.function.LongSupplier timeBudget;
     private final java.util.function.Consumer<net.minecraft.world.WorldServer> save;
     private long maxHostNanos, hostNanos, ticks;
 
@@ -17,6 +18,12 @@ public final class ForgeJobDriver {
 
     public ForgeJobDriver(JobScheduler scheduler, java.util.function.LongConsumer receive,
         java.util.function.Consumer<net.minecraft.world.WorldServer> save) {
+        this(scheduler, receive, save, ForgeJobDriver::budgetNanos);
+    }
+
+    ForgeJobDriver(JobScheduler scheduler, java.util.function.LongConsumer receive,
+        java.util.function.Consumer<net.minecraft.world.WorldServer> save, java.util.function.LongSupplier timeBudget) {
+        this.timeBudget = timeBudget;
         this.save = save;
         this.scheduler = scheduler;
         this.receive = receive;
@@ -32,7 +39,7 @@ public final class ForgeJobDriver {
         if (event.phase == TickEvent.Phase.END) {
             // 回执处理与作业推进共用从此处起算的本轮预算。
             long start = System.nanoTime();
-            long deadline = start + budgetNanos();
+            long deadline = start + timeBudget.getAsLong();
             try {
                 receive.accept(deadline);
                 scheduler.advance(deadline);

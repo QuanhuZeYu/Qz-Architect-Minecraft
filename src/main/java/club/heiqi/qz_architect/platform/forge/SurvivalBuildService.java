@@ -21,7 +21,7 @@ import club.heiqi.qz_architect.core.construction.RoundProgress;
 import club.heiqi.qz_architect.core.instance.InstanceFacts;
 import club.heiqi.qz_architect.core.job.JobScheduler;
 import club.heiqi.qz_architect.core.library.BlueprintLibrary;
-import club.heiqi.qz_architect.core.tool.SingleplayerSession;
+import club.heiqi.qz_architect.core.tool.ToolSession;
 import club.heiqi.qz_architect.platform.forge.construction.ForgeConstructionFactory;
 import club.heiqi.qz_architect.platform.forge.instance.ForgeMaterialSupplies;
 
@@ -29,7 +29,7 @@ import club.heiqi.qz_architect.platform.forge.instance.ForgeMaterialSupplies;
 final class SurvivalBuildService {
 
     private final MinecraftServer server;
-    private final SingleplayerSession session;
+    private final ToolSession session;
     private final Supplier<EntityPlayerMP> owner;
     private final ExecutorService worker;
     private final JobScheduler scheduler;
@@ -53,7 +53,7 @@ final class SurvivalBuildService {
     private UUID active;
     private final Set<UUID> dirty = new LinkedHashSet<>();
 
-    SurvivalBuildService(MinecraftServer server, SingleplayerSession session, Supplier<EntityPlayerMP> owner,
+    SurvivalBuildService(MinecraftServer server, ToolSession session, Supplier<EntityPlayerMP> owner,
         ExecutorService worker, JobScheduler scheduler, SnapshotBudget budget, InstanceMaterialData data,
         java.nio.file.Path progressRoot) {
         this.server = server;

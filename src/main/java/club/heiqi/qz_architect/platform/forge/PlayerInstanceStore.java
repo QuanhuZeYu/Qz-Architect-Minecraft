@@ -22,11 +22,11 @@ import club.heiqi.qz_architect.core.library.BlueprintIdentity;
 import club.heiqi.qz_architect.core.space.SpatialTransform;
 
 /** 元信息沿原格式有界续读与续写；一个不可变实例版本贯穿宿主发布及后台保存。 */
-final class SingleplayerBlueprintStore {
+final class PlayerInstanceStore {
 
     private static final int MAGIC = 0x515A5350, CONFIG = 0x515a4346, TRACKING = 0x515a5452,
         CONTENTS = 0x515a434e, ROWS_PER_STEP = 32;
-    private static final Map<Path, SingleplayerBlueprintStore> OWNERS = new HashMap<>();
+    private static final Map<Path, PlayerInstanceStore> OWNERS = new HashMap<>();
     private final Path file;
     private volatile boolean closed, replaced, uncertain;
     private Map<UUID, StoredState> storedStates = Collections.emptyMap();
@@ -71,12 +71,15 @@ final class SingleplayerBlueprintStore {
         }
     }
 
-    SingleplayerBlueprintStore(Path root) {
+    private final UUID expectedOwner;
+
+    PlayerInstanceStore(Path root, UUID expectedOwner) {
+        this.expectedOwner = expectedOwner;
         file = root.toAbsolutePath()
             .normalize()
-            .resolve("singleplayer-instances.dat");
+            .resolve(expectedOwner == null ? "singleplayer-instances.dat" : "instances.dat");
         synchronized (OWNERS) {
-            SingleplayerBlueprintStore previous = OWNERS.put(file, this);
+            PlayerInstanceStore previous = OWNERS.put(file, this);
             if (previous != null) previous.replaced = true;
         }
     }
@@ -86,12 +89,12 @@ final class SingleplayerBlueprintStore {
         if (closed || replaced
             || Thread.currentThread()
                 .isInterrupted())
-            throw new IOException("单人实例会话已关闭或被替换");
+            throw new IOException("玩家实例会话已关闭或被替换");
     }
 
     private void requireOwner() throws IOException {
         checkActive();
-        if (OWNERS.get(file) != this) throw new IOException("单人实例发布权已失效");
+        if (OWNERS.get(file) != this) throw new IOException("玩家实例发布权已失效");
     }
 
     LoadSession beginLoad() throws IOException {
@@ -147,9 +150,9 @@ final class SingleplayerBlueprintStore {
                     if (phase == 0) {
                         if (!Files.exists(file)) return finish();
                         input = new DataInputStream(new BufferedInputStream(Files.newInputStream(file)));
-                        if (input.readInt() != MAGIC || input.readInt() != 1) throw new IOException("单人实例文件格式无效");
+                        if (input.readInt() != MAGIC || input.readInt() != 1) throw new IOException("玩家实例文件格式无效");
                         count = input.readInt();
-                        if (count < 0) throw new IOException("单人实例数量无效");
+                        if (count < 0) throw new IOException("玩家实例数量无效");
                         phase = 1;
                     } else if (phase == 1) {
                         if (read < count) {
@@ -161,7 +164,7 @@ final class SingleplayerBlueprintStore {
                             if (marker == -1) return finish();
                             if (marker != 0x51 || input.readUnsignedByte() != 0x5a
                                 || input.readUnsignedByte() != 0x43
-                                || input.readUnsignedByte() != 0x46) throw new IOException("单人实例配置尾段无效");
+                                || input.readUnsignedByte() != 0x46) throw new IOException("玩家实例配置尾段无效");
                             if (input.readInt() != count) throw new IOException("实例配置数量不一致");
                             configurations = values.iterator();
                             phase = 2;
@@ -234,13 +237,13 @@ final class SingleplayerBlueprintStore {
                         contents++;
                         rows++;
                     } else {
-                        if (input.read() != -1) throw new IOException("单人实例文件存在多余数据");
+                        if (input.read() != -1) throw new IOException("玩家实例文件存在多余数据");
                         return finish();
                     }
                 }
                 return null;
             } catch (IllegalArgumentException error) {
-                IOException failure = new IOException("单人实例事实损坏 row=" + read + " config=" + configured, error);
+                IOException failure = new IOException("玩家实例事实损坏 row=" + read + " config=" + configured, error);
                 discard(failure);
                 throw failure;
             } catch (IOException | RuntimeException | Error error) {
@@ -251,6 +254,7 @@ final class SingleplayerBlueprintStore {
 
         private void readFact() throws IOException {
             UUID id = uuid(input), owner = uuid(input), contentId = uuid(input);
+            if (expectedOwner != null && !expectedOwner.equals(owner)) throw new IOException("实例所有者与玩家目录不符");
             byte[] hash = new byte[32];
             input.readFully(hash);
             int dimension = input.readInt();

@@ -22,7 +22,7 @@ import club.heiqi.qz_architect.platform.forge.instance.ForgeMaterialSupplies;
 import club.heiqi.qz_architect.core.library.BlueprintIdentity;
 import club.heiqi.qz_architect.core.material.MaterialDemand;
 import club.heiqi.qz_architect.core.material.MaterialDemandResolver;
-import club.heiqi.qz_architect.core.tool.SingleplayerSession.Outcome;
+import club.heiqi.qz_architect.core.tool.ToolSession.Outcome;
 import club.heiqi.qz_architect.platform.forge.content.ForgeBlockMaterialDemand;
 import club.heiqi.qz_architect.storage.material.MaterialDemandCache;
 import club.heiqi.qz_architect.storage.material.MaterialUseScan;

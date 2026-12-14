@@ -19,14 +19,14 @@ import club.heiqi.qz_architect.core.construction.CreativeRestoreJob;
 import club.heiqi.qz_architect.core.instance.InstanceFacts;
 import club.heiqi.qz_architect.core.job.JobScheduler;
 import club.heiqi.qz_architect.core.library.BlueprintLibrary;
-import club.heiqi.qz_architect.core.tool.SingleplayerSession;
+import club.heiqi.qz_architect.core.tool.ToolSession;
 import club.heiqi.qz_architect.platform.forge.construction.ForgeCreativeRestoreFactory;
 
 /** 宿主裁决创造权限与作业归属，并发布复原状态；生存材料由实例 MaterialContainer 与内容扩展负责。 */
 final class CreativeRestoreService {
 
     private final MinecraftServer server;
-    private final SingleplayerSession session;
+    private final ToolSession session;
     private final Supplier<EntityPlayerMP> owner;
     private final ExecutorService worker;
     private final JobScheduler scheduler;
@@ -38,7 +38,7 @@ final class CreativeRestoreService {
     private java.util.concurrent.CompletableFuture<Void> closedCompletion;
     private final Set<UUID> dirty = new LinkedHashSet<>();
 
-    CreativeRestoreService(MinecraftServer server, SingleplayerSession session, Supplier<EntityPlayerMP> owner,
+    CreativeRestoreService(MinecraftServer server, ToolSession session, Supplier<EntityPlayerMP> owner,
         ExecutorService worker, JobScheduler scheduler, SnapshotBudget budget) {
         this.server = server;
         this.session = session;
@@ -81,7 +81,7 @@ final class CreativeRestoreService {
                 if (closing) return;
                 dirty.add(changed.instance);
                 if (changed.settled()) reportResult(facts.id, changed);
-            }, player.getUniqueID());
+            }, player.getUniqueID(), () -> owner.get() == player);
         // 同一世界串行运行覆盖作业，保护重叠实例；各实例保留最近一轮终态。
         jobs.put(facts.id, job);
         active = facts.id;

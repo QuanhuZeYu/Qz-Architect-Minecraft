@@ -1,6 +1,18 @@
 # Qz-Architect-Minecraft
 
-Minecraft 1.7.10 Forge／GTNH 单人蓝图工具，提供捕获、PNG 蓝图库、投影实例、材料管理、生存建造与创造复原。工具业务面向未开放局域网的本地单人世界。
+Minecraft 1.7.10 Forge／GTNH 蓝图工具，支持未开放局域网的单人世界和独立服务器。局域网房间不启用建筑师会话。
+
+## 独立服务器
+
+客户端和专服安装相同版本的主模组、Qz-UILib 及所用内容扩展。GTNH 环境的两端还要安装配套的 GTNH 与建筑内容模组。游戏连接建立后，两端核对建筑师协议和扩展版本。
+
+- 玩家各自管理蓝图、实例和材料。工作台只显示本人的实例，施工结果写入共同世界。两项施工的范围重叠时，后提交的一项需等前一项收尾。
+- 浏览和改名在本地进行。放置时按卡内身份复用服务器已有副本，缺少才上传。服务器副本独立于本地文件。
+- 捕获由服务端执行，客户端校验入库后才显示已完整保存。回传中断时，下次连接会重新取回已完成的捕获。
+- 显示投影时缺少的卡片按需补回，只进入 `qz-architect/projections/` 下按服务器、存档和玩家隔离的缓存，不加入个人图库。
+- 专服在 `<world>/qz-architect/players/<玩家 UUID>/` 保存个人卡片、实例和进度。玩家退出后停止其在途作业，已完成的世界改动保留。
+- 首次启动生成 `config/qz-architect-server.properties`。`capture`、`upload`、`survival`、`creative` 控制各项功能；创造施工和创造补料默认还要求管理员权限（`creativeOperatorsOnly`）。现场访问检查玩家、维度、原版保护和已安装的 ServerUtilities 领地权限。
+- `instancesPerPlayer`、`capturesPerPlayer`、`uploadMiB`、`storageMiB` 限制个人实例、并发捕获、单次上传和图库容量。`activeCaptures`、`activeBuilds`、`chunkTickets`、`tickMillis`、`snapshotMiB` 控制全服并发与资源预算。管理员用 `/qz_architect reload` 应用新配置，`/qz_architect status` 查看连接、施工、收尾与调度状态。
 
 ## 使用
 
@@ -22,9 +34,9 @@ Minecraft 1.7.10 Forge／GTNH 单人蓝图工具，提供捕获、PNG 蓝图库�
 
 ## 数据与配置
 
-蓝图库位于游戏根 `qz-architect/cards/`，PNG 卡片跨世界共享。实例保存在 `<save>/qz-architect/singleplayer-instances.dat`，材料保存在 `<save>/data/qz-architect-instance-materials.dat`，执行记录随世界保存。原地演进保持协议版本和已有资料；旧 `instances.dat` 及库存资料继续保留，读取失败保留原资料并报告原因。
+蓝图库位于游戏根 `qz-architect/cards/`，PNG 卡片跨世界共享。单人实例保存在 `<save>/qz-architect/singleplayer-instances.dat`，材料保存在 `<save>/data/qz-architect-instance-materials.dat`，执行记录随世界保存。原地演进保持协议版本和已有资料；旧 `instances.dat` 及库存资料继续保留，读取失败保留原资料并报告原因。
 
-新卡默认保存为 `蓝图名称.png`。重名时加短标识，Windows 不允许的字符会替换成下划线；管理页显示实际文件名。改名会同步修改文件名，旧卡可在 **管理 → 同步文件名** 单独整理。外部改名或复制后刷新蓝图库，按卡内身份识别。请分享原始 PNG，图片编辑器另存时可能丢失蓝图数据。
+单人捕获默认保存为 `蓝图名称.png`，重名时加短标识。专服传回的卡片按 `UUID.png` 存放，库中仍显示蓝图名称。改名会同步修改文件名，旧卡可在 **管理 → 同步文件名** 单独整理。外部改名或复制后刷新蓝图库，按卡内身份识别。请分享原始 PNG，图片编辑器另存时可能丢失蓝图数据。
 
 捕获完成后，客户端根据蓝图原始方向生成等距预览图，自动写入同一张 PNG。蓝图库中点击详情图片可查看大图；没有预览图的旧卡按需补绘，选中后点 **管理 → 更新预览图** 才会写入文件，也可用此操作按当前资源包重新生成。
 

@@ -14,8 +14,8 @@ import club.heiqi.qz_architect.core.construction.SiteInspection.Changes;
 import club.heiqi.qz_architect.core.construction.SiteInspection.Result;
 import club.heiqi.qz_architect.core.construction.SiteInspection.Status;
 import club.heiqi.qz_architect.core.instance.InstanceFacts;
-import club.heiqi.qz_architect.core.tool.SingleplayerSession;
-import club.heiqi.qz_architect.core.tool.SingleplayerSession.Outcome;
+import club.heiqi.qz_architect.core.tool.ToolSession;
+import club.heiqi.qz_architect.core.tool.ToolSession.Outcome;
 import club.heiqi.qz_architect.platform.forge.content.ForgeBlockContent;
 import club.heiqi.uilib.ui.reactive.Signal;
 
@@ -85,11 +85,11 @@ public final class SiteProjection {
     private PreviewSession preview;
     private InstanceFacts fixed;
     private long generation, capabilities;
-    private SingleplayerSession.Query watch = SingleplayerSession.Query.NONE;
+    private ToolSession.Query watch = ToolSession.Query.NONE;
     private Changes changes;
     private SiteOverlay overlay;
     private SiteWindow window;
-    private SingleplayerSession.Query query = SingleplayerSession.Query.NONE;
+    private ToolSession.Query query = ToolSession.Query.NONE;
     private List<Slot> requested;
     private String problem;
     private boolean dirty;
@@ -202,10 +202,10 @@ public final class SiteProjection {
 
     private void reset() {
         watch.close();
-        watch = SingleplayerSession.Query.NONE;
+        watch = ToolSession.Query.NONE;
         changes = null;
         query.close();
-        query = SingleplayerSession.Query.NONE;
+        query = ToolSession.Query.NONE;
         requested = null;
         window = new SiteWindow();
         problem = "";
@@ -254,7 +254,7 @@ public final class SiteProjection {
     private void accept(List<Slot> batch, Outcome<List<Result>> outcome) {
         if (requested != batch) return;
         query.close();
-        query = SingleplayerSession.Query.NONE;
+        query = ToolSession.Query.NONE;
         requested = null;
         if (outcome.success()) window.accept(batch, outcome.value);
         else problem = outcome.error;

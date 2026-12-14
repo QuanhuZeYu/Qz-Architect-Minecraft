@@ -13,6 +13,13 @@ import net.minecraftforge.common.ForgeChunkManager.Ticket;
 public final class ForgeConstructionChunks implements AutoCloseable {
 
     private static Object mod;
+    private static int allocated;
+    private static int capacity = Integer.MAX_VALUE;
+
+    /** 专服线程在开服、重载和停服时更新全服限额；已发出的票据仍由原用途归还。 */
+    public static void capacity(int count) {
+        capacity = count;
+    }
     private final Thread host = Thread.currentThread();
     private final WorldServer world;
     private final java.util.Map<ChunkCoordIntPair, Ticket> tickets = new java.util.HashMap<>();
@@ -62,12 +69,14 @@ public final class ForgeConstructionChunks implements AutoCloseable {
         requireHost();
         if (holds(x, z)) return;
         if (tickets.size() >= 64) throw new CapacityGap("安装组区块占用超限");
+        if (allocated >= capacity) throw new CapacityGap("建筑师全服区块票据额度已满");
         if (mod == null) throw new ConstructionFailure("建造区块加载回调尚未注册");
         Ticket next = ForgeChunkManager.requestTicket(mod, world, ForgeChunkManager.Type.NORMAL);
         if (next == null) throw new CapacityGap("Forge 未提供建造区块票据，请检查服务器区块加载配置");
         Ticket ticket = next;
         ChunkCoordIntPair chunk = new ChunkCoordIntPair(x >> 4, z >> 4);
         tickets.put(chunk, ticket);
+        allocated++;
         try {
             ForgeChunkManager.forceChunk(ticket, chunk);
             if (!ticket.getChunkList()
@@ -120,6 +129,7 @@ public final class ForgeConstructionChunks implements AutoCloseable {
                 try { ForgeChunkManager.releaseTicket(ticket); }
                 catch (RuntimeException failure) { throw new ConstructionFailure("切换施工区域时无法释放区块占用", failure); }
                 tickets.remove(at);
+                allocated--;
             }
             releasing.removeFirst();
         }
@@ -147,6 +157,7 @@ public final class ForgeConstructionChunks implements AutoCloseable {
             try {
                 ForgeChunkManager.releaseTicket(held);
                 iterator.remove();
+                allocated--;
             } catch (RuntimeException e) {
                 if (failed == null) failed = e;
                 else failed.addSuppressed(e);

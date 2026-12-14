@@ -19,11 +19,11 @@ import club.heiqi.qz_architect.core.library.BlueprintMarks;
 import club.heiqi.qz_architect.core.material.MaterialDemand;
 import club.heiqi.qz_architect.core.material.MaterialPreparation;
 import club.heiqi.qz_architect.core.space.SpatialTransform;
-import club.heiqi.qz_architect.core.tool.SingleplayerSession;
+import club.heiqi.qz_architect.core.tool.ToolSession;
 import club.heiqi.uilib.ui.scene.host.ScenePageContext;
 
 /** 提供桌面样例事实与命令结果，页面树、确认和可用性规则复用正式实例交互模型。 */
-final class DesktopInstanceExample implements InstancePort, SingleplayerSession.Backend, AutoCloseable {
+final class DesktopInstanceExample implements InstancePort, ToolSession.Backend, AutoCloseable {
 
     enum Scenario {
         CREATIVE,
@@ -33,7 +33,7 @@ final class DesktopInstanceExample implements InstancePort, SingleplayerSession.
     }
 
     final UUID id = UUID.fromString("42c82bca-606e-4f18-9213-e5ea18ea2201");
-    private final SingleplayerSession session;
+    private final ToolSession session;
     private final ScenePageContext page;
     private final club.heiqi.uilib.ui.scene.image.ImageService images;
     private static final club.heiqi.uilib.ui.scene.image.ImageSource SAMPLE_ICON = club.heiqi.uilib.ui.scene.image.ImageSource
@@ -59,7 +59,7 @@ final class DesktopInstanceExample implements InstancePort, SingleplayerSession.
         this.scenario = scenario;
         this.text = text;
         creative = scenario != Scenario.SURVIVAL;
-        session = new SingleplayerSession(directory, page.domain()::enqueue, page.domain()::enqueue, this);
+        session = new ToolSession(directory, page.domain()::enqueue, page.domain()::enqueue, this);
         BlueprintIdentity content = new BlueprintIdentity(
             UUID.fromString("25c4a152-4898-4ac8-817e-19795728ebcf"),
             new byte[32]);
@@ -87,7 +87,7 @@ final class DesktopInstanceExample implements InstancePort, SingleplayerSession.
     }
 
     @Override
-    public SingleplayerSession session() {
+    public ToolSession session() {
         return session;
     }
 
@@ -133,49 +133,49 @@ final class DesktopInstanceExample implements InstancePort, SingleplayerSession.
     }
 
     @Override
-    public SingleplayerSession.Query reviewSite(UUID instance, long revision,
-        Consumer<SingleplayerSession.Outcome<SiteReview>> reply) {
+    public ToolSession.Query reviewSite(UUID instance, long revision,
+        Consumer<ToolSession.Outcome<SiteReview>> reply) {
         require(instance);
-        reply.accept(SingleplayerSession.Outcome.failed("桌面工作台未连接世界"));
-        return SingleplayerSession.Query.NONE;
+        reply.accept(ToolSession.Outcome.failed("桌面工作台未连接世界"));
+        return ToolSession.Query.NONE;
     }
 
     @Override
-    public SingleplayerSession.Query watchSite(UUID instance, long revision,
-        Consumer<SingleplayerSession.Outcome<SiteInspection.Changes>> reply) {
+    public ToolSession.Query watchSite(UUID instance, long revision,
+        Consumer<ToolSession.Outcome<SiteInspection.Changes>> reply) {
         require(instance);
-        reply.accept(SingleplayerSession.Outcome.failed("桌面工作台未连接世界"));
-        return SingleplayerSession.Query.NONE;
+        reply.accept(ToolSession.Outcome.failed("桌面工作台未连接世界"));
+        return ToolSession.Query.NONE;
     }
 
     @Override
-    public SingleplayerSession.Query inspectSite(UUID instance, long revision, List<SiteInspection.Cell> cells,
-        Consumer<SingleplayerSession.Outcome<List<SiteInspection.Result>>> reply) {
+    public ToolSession.Query inspectSite(UUID instance, long revision, List<SiteInspection.Cell> cells,
+        Consumer<ToolSession.Outcome<List<SiteInspection.Result>>> reply) {
         require(instance);
-        reply.accept(SingleplayerSession.Outcome.failed("桌面工作台未连接世界"));
-        return SingleplayerSession.Query.NONE;
+        reply.accept(ToolSession.Outcome.failed("桌面工作台未连接世界"));
+        return ToolSession.Query.NONE;
     }
 
     @Override
-    public SingleplayerSession.Query materialDemand(UUID instance, String query, String cursor,
-        Consumer<SingleplayerSession.Outcome<MaterialDemand.Page>> reply) {
+    public ToolSession.Query materialDemand(UUID instance, String query, String cursor,
+        Consumer<ToolSession.Outcome<MaterialDemand.Page>> reply) {
         require(instance);
         if (!facts.contentAvailable()) {
-            reply.accept(SingleplayerSession.Outcome.failed(facts.contentProblem));
-            return SingleplayerSession.Query.NONE;
+            reply.accept(ToolSession.Outcome.failed(facts.contentProblem));
+            return ToolSession.Query.NONE;
         }
-        reply.accept(SingleplayerSession.Outcome.ok(materials.demand(query, cursor)));
-        return SingleplayerSession.Query.NONE;
+        reply.accept(ToolSession.Outcome.ok(materials.demand(query, cursor)));
+        return ToolSession.Query.NONE;
     }
 
     @Override
-    public SingleplayerSession.Query materialPreparation(UUID instance, String query,
+    public ToolSession.Query materialPreparation(UUID instance, String query,
         club.heiqi.qz_architect.core.material.MaterialPreparation.Filter filter, String cursor,
-        Consumer<SingleplayerSession.Outcome<club.heiqi.qz_architect.core.material.MaterialPreparation.Page>> reply) {
+        Consumer<ToolSession.Outcome<club.heiqi.qz_architect.core.material.MaterialPreparation.Page>> reply) {
         require(instance);
         if (!facts.contentAvailable()) {
-            reply.accept(SingleplayerSession.Outcome.failed(facts.contentProblem));
-            return SingleplayerSession.Query.NONE;
+            reply.accept(ToolSession.Outcome.failed(facts.contentProblem));
+            return ToolSession.Query.NONE;
         }
         PreparationQuery subscription = new PreparationQuery(query, filter, cursor, reply);
         preparationQueries.add(subscription);
@@ -184,17 +184,17 @@ final class DesktopInstanceExample implements InstancePort, SingleplayerSession.
     }
 
     /** 与游戏后端保持同一订阅合同；库存、背包和实例事实改变后重发当前有界页。 */
-    private final class PreparationQuery implements SingleplayerSession.Query {
+    private final class PreparationQuery implements ToolSession.Query {
 
         private final String query;
         private final MaterialPreparation.Filter filter;
-        private final Consumer<SingleplayerSession.Outcome<MaterialPreparation.Page>> reply;
+        private final Consumer<ToolSession.Outcome<MaterialPreparation.Page>> reply;
         private String cursor;
         private long revision;
         private boolean closed, resetPage;
 
         PreparationQuery(String query, MaterialPreparation.Filter filter, String cursor,
-            Consumer<SingleplayerSession.Outcome<MaterialPreparation.Page>> reply) {
+            Consumer<ToolSession.Outcome<MaterialPreparation.Page>> reply) {
             this.query = query;
             this.filter = filter;
             this.cursor = cursor;
@@ -205,7 +205,7 @@ final class DesktopInstanceExample implements InstancePort, SingleplayerSession.
             if (closed) return;
             if (facts == null || !facts.contentAvailable()) {
                 close();
-                reply.accept(SingleplayerSession.Outcome.failed(facts == null
+                reply.accept(ToolSession.Outcome.failed(facts == null
                     ? "桌面样例实例已移除" : facts.contentProblem));
                 return;
             }
@@ -217,7 +217,7 @@ final class DesktopInstanceExample implements InstancePort, SingleplayerSession.
             }
             // 发布序号归订阅，分页重置与仅事实变化同样递增；库存版本继续表达库存事实。
             revision = Math.incrementExact(revision);
-            reply.accept(SingleplayerSession.Outcome.ok(new MaterialPreparation.Page(source.rows, source.containerRevision,
+            reply.accept(ToolSession.Outcome.ok(new MaterialPreparation.Page(source.rows, source.containerRevision,
                 source.unresolved, source.locked, source.nextCursor, source.complete, revision, source.processedCells,
                 source.totalCells, source.processedExtras, source.totalExtras, source.processedMergeRows,
                 facts.construction.tracking, true, 0, 0, 0, 0, false, resetPage)));
@@ -240,35 +240,35 @@ final class DesktopInstanceExample implements InstancePort, SingleplayerSession.
     }
 
     @Override
-    public void materials(UUID instance, String cursor, Consumer<SingleplayerSession.Outcome<Materials.Page>> reply) {
+    public void materials(UUID instance, String cursor, Consumer<ToolSession.Outcome<Materials.Page>> reply) {
         require(instance);
-        reply.accept(SingleplayerSession.Outcome.ok(materials.page(cursor, facts.revision, materialLocked())));
+        reply.accept(ToolSession.Outcome.ok(materials.page(cursor, facts.revision, materialLocked())));
     }
 
     private void transfer(UUID instance, java.util.function.Supplier<Materials.Result> action,
-        Consumer<SingleplayerSession.Outcome<Materials.Result>> reply) {
+        Consumer<ToolSession.Outcome<Materials.Result>> reply) {
         require(instance);
         if (materialLocked()) throw new IllegalArgumentException("请先停止实例建造并等待收尾再存取材料");
         Materials.Result result = action.get();
         refreshPreparations();
-        reply.accept(SingleplayerSession.Outcome.ok(result));
+        reply.accept(ToolSession.Outcome.ok(result));
     }
 
     @Override
     public void fillMaterial(UUID instance, int slot, String key, long revision,
-        Consumer<SingleplayerSession.Outcome<Materials.Result>> reply) {
+        Consumer<ToolSession.Outcome<Materials.Result>> reply) {
         transfer(instance, () -> materials.fill(slot, key, revision), reply);
     }
 
     @Override
     public void replenishMaterials(UUID instance, long revision,
-        Consumer<SingleplayerSession.Outcome<Materials.Result>> reply) {
+        Consumer<ToolSession.Outcome<Materials.Result>> reply) {
         replenishMaterial(instance, null, Long.MAX_VALUE, revision, reply);
     }
 
     @Override
     public void replenishMaterial(UUID instance, String key, long amount, long revision,
-        Consumer<SingleplayerSession.Outcome<Materials.Result>> reply) {
+        Consumer<ToolSession.Outcome<Materials.Result>> reply) {
         require(instance);
         if (!facts.contentAvailable()) throw new IllegalArgumentException("实例内容不可用：" + facts.contentProblem);
         transfer(
@@ -279,18 +279,18 @@ final class DesktopInstanceExample implements InstancePort, SingleplayerSession.
 
     @Override
     public void withdrawMaterial(UUID instance, String key, long revision,
-        Consumer<SingleplayerSession.Outcome<Materials.Result>> reply) {
+        Consumer<ToolSession.Outcome<Materials.Result>> reply) {
         withdrawMaterial(instance, key, 64, revision, reply);
     }
 
     @Override
     public void withdrawMaterial(UUID instance, String key, long amount, long revision,
-        Consumer<SingleplayerSession.Outcome<Materials.Result>> reply) {
+        Consumer<ToolSession.Outcome<Materials.Result>> reply) {
         transfer(instance, () -> materials.withdraw(key, amount, revision), reply);
     }
 
     @Override
-    public void build(UUID instance, Consumer<SingleplayerSession.Outcome<UUID>> reply) {
+    public void build(UUID instance, Consumer<ToolSession.Outcome<UUID>> reply) {
         restore(instance, reply);
     }
 
@@ -329,44 +329,44 @@ final class DesktopInstanceExample implements InstancePort, SingleplayerSession.
 
     @Override
     public void configureConstruction(UUID instance, ConstructionConfig config,
-        Consumer<SingleplayerSession.Outcome<UUID>> reply) {
+        Consumer<ToolSession.Outcome<UUID>> reply) {
         require(instance);
         if (materialLocked()) throw new IllegalArgumentException(text.text("order_locked"));
         facts = facts.construction(config);
         publish();
-        reply.accept(SingleplayerSession.Outcome.ok(id));
+        reply.accept(ToolSession.Outcome.ok(id));
     }
 
     @Override
     public void transform(UUID instance, long expectedRevision, SpatialTransform transform,
-        Consumer<SingleplayerSession.Outcome<UUID>> reply) {
+        Consumer<ToolSession.Outcome<UUID>> reply) {
         require(instance);
         if (facts.revision != expectedRevision) {
-            reply.accept(SingleplayerSession.Outcome.failed(text.text("transform_changed")));
+            reply.accept(ToolSession.Outcome.failed(text.text("transform_changed")));
             return;
         }
         if (InstanceMovementRules.locked(facts, session)) {
-            reply.accept(SingleplayerSession.Outcome.failed(text.text("position_locked")));
+            reply.accept(ToolSession.Outcome.failed(text.text("position_locked")));
             return;
         }
         facts = facts.transform(transform);
         publish();
         session.removeConstruction(id, creative ? ConstructionStatus.Mode.CREATIVE : ConstructionStatus.Mode.SURVIVAL);
-        reply.accept(SingleplayerSession.Outcome.ok(id));
+        reply.accept(ToolSession.Outcome.ok(id));
     }
 
     @Override
-    public void remove(UUID instance, Consumer<SingleplayerSession.Outcome<UUID>> reply) {
+    public void remove(UUID instance, Consumer<ToolSession.Outcome<UUID>> reply) {
         require(instance);
         if (materialLocked()) throw new IllegalArgumentException(text.text("interaction_remove_stop_first"));
         facts = null;
         publish();
         session.removeConstruction(id, creative ? ConstructionStatus.Mode.CREATIVE : ConstructionStatus.Mode.SURVIVAL);
-        reply.accept(SingleplayerSession.Outcome.ok(id));
+        reply.accept(ToolSession.Outcome.ok(id));
     }
 
     @Override
-    public void restore(UUID instance, Consumer<SingleplayerSession.Outcome<UUID>> reply) {
+    public void restore(UUID instance, Consumer<ToolSession.Outcome<UUID>> reply) {
         require(instance);
         long total = Math.multiplyExact(Math.multiplyExact(facts.sizeX, facts.sizeY), facts.sizeZ);
         if (materialLocked()) throw new IllegalArgumentException(text.text("order_locked"));
@@ -381,11 +381,11 @@ final class DesktopInstanceExample implements InstancePort, SingleplayerSession.
                 ConstructionStatus.Statistics.EMPTY,
                 Collections.emptyList()));
         refreshPreparations();
-        reply.accept(SingleplayerSession.Outcome.ok(id));
+        reply.accept(ToolSession.Outcome.ok(id));
     }
 
     @Override
-    public void stopRestore(UUID instance, Consumer<SingleplayerSession.Outcome<UUID>> reply) {
+    public void stopRestore(UUID instance, Consumer<ToolSession.Outcome<UUID>> reply) {
         require(instance);
         ConstructionStatus status = session.constructions()
             .get(id);
@@ -416,7 +416,7 @@ final class DesktopInstanceExample implements InstancePort, SingleplayerSession.
                         status.diagnostics));
                 refreshPreparations();
             });
-        reply.accept(SingleplayerSession.Outcome.ok(id));
+        reply.accept(ToolSession.Outcome.ok(id));
     }
 
     // 游戏与磁盘蓝图操作归正式宿主；桌面样例对这些动作抛出 UnsupportedOperationException。
@@ -426,36 +426,36 @@ final class DesktopInstanceExample implements InstancePort, SingleplayerSession.
 
     @Override
     public void capture(int dimension, long[] first, long[] second, String name,
-        Consumer<SingleplayerSession.Outcome<UUID>> reply) {
+        Consumer<ToolSession.Outcome<UUID>> reply) {
         throw unavailable();
     }
 
     @Override
-    public SingleplayerSession.Query library(String query, boolean favoritesOnly, UUID cursor,
-        Consumer<SingleplayerSession.Outcome<SingleplayerSession.LibraryPage>> reply) {
+    public ToolSession.Query library(String query, boolean favoritesOnly, UUID cursor,
+        Consumer<ToolSession.Outcome<ToolSession.LibraryPage>> reply) {
         throw unavailable();
     }
 
     @Override
     public void markBlueprint(BlueprintIdentity content, BlueprintMarks expected, BlueprintMarks marks,
-        Consumer<SingleplayerSession.Outcome<BlueprintIdentity>> reply) {
+        Consumer<ToolSession.Outcome<BlueprintIdentity>> reply) {
         throw unavailable();
     }
 
     @Override
     public void renameBlueprint(BlueprintIdentity content, String name,
-        Consumer<SingleplayerSession.Outcome<BlueprintIdentity>> reply) {
+        Consumer<ToolSession.Outcome<BlueprintIdentity>> reply) {
         throw unavailable();
     }
 
     @Override
-    public void deleteBlueprint(BlueprintIdentity content, Consumer<SingleplayerSession.Outcome<UUID>> reply) {
+    public void deleteBlueprint(BlueprintIdentity content, Consumer<ToolSession.Outcome<UUID>> reply) {
         throw unavailable();
     }
 
     @Override
     public void place(BlueprintIdentity content, int dimension, long[] target, double[] look,
-        Consumer<SingleplayerSession.Outcome<InstanceFacts>> reply) {
+        Consumer<ToolSession.Outcome<InstanceFacts>> reply) {
         throw unavailable();
     }
 

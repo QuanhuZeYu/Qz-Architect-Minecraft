@@ -30,6 +30,7 @@ import club.heiqi.qz_architect.core.content.ContentRecord;
 import club.heiqi.qz_architect.core.content.SemanticFields;
 import club.heiqi.qz_architect.core.content.SemanticValue;
 import club.heiqi.qz_architect.core.space.EntityPose;
+import club.heiqi.qz_architect.platform.forge.DedicatedAccess;
 import club.heiqi.qz_architect.platform.forge.content.ForgeBlockContent;
 import club.heiqi.qz_architect.platform.forge.content.ForgeInventoryCodec;
 import club.heiqi.qz_architect.platform.forge.content.ForgePlaceableEntityInput;
@@ -152,10 +153,14 @@ public final class ForgeEntityConstruction implements ConstructionCapability {
         return area;
     }
 
-    static boolean prepare(WorldServer world, Target target, ForgeConstructionChunks chunks, long deadline, ForgeBlockContent content) throws IOException {
-        if (ForgeVehicleConstruction.accepts(target, content.vehicleHosts())) return ForgeVehicleConstruction.prepare(world, target, chunks, deadline, content.vehicleHosts());
+    static boolean prepare(WorldServer world, Target target, ForgeConstructionChunks chunks, long deadline,
+        ForgeBlockContent content, DedicatedAccess access) throws IOException {
+        if (ForgeVehicleConstruction.accepts(target, content.vehicleHosts()))
+            return ForgeVehicleConstruction.prepare(world, target, chunks, deadline, content.vehicleHosts(), access);
         if (target.interpretation == null || !target.interpretation.semanticComplete) return true;
-        return chunks.retainRegions(Collections.singletonList(region(candidate(world, target, content.entityAdapter(target.interpretation.identity), content.vehicleHosts()))), deadline);
+        Entity wanted = candidate(world, target, content.entityAdapter(target.interpretation.identity), content.vehicleHosts());
+        access.require(wanted);
+        return chunks.retainRegions(Collections.singletonList(region(wanted)), deadline);
     }
 
     private static final java.lang.reflect.Field DROP_CHANCE = field(EntityItemFrame.class, "itemDropChance", "field_82337_e"),
@@ -238,12 +243,13 @@ public final class ForgeEntityConstruction implements ConstructionCapability {
     }
 
     /** 观察只消费已存在区块；数量超过限额保持未知，不创建整世界实体列表。 */
-    static Actual observe(WorldServer world, Target target, ForgeConstructionChunks chunks, boolean loadedOnly, ForgeBlockContent content) throws IOException {
-        if (ForgeVehicleConstruction.accepts(target, content.vehicleHosts())) return ForgeVehicleConstruction.observe(world, target, chunks, loadedOnly, null, content.vehicleHosts());
+    static Actual observe(WorldServer world, Target target, ForgeConstructionChunks chunks, boolean loadedOnly,
+        ForgeBlockContent content, DedicatedAccess access) throws IOException {
         if (target.interpretation == null || !target.interpretation.semanticComplete) return new Actual(target, "qz:unknown_entity",
             SemanticValue.properties(), 0, false, false, Collections.emptyList(), false,
             target.interpretation == null ? "实体缺少正式解释" : target.interpretation.problem);
         EntityObservation observation = new EntityObservation(world, target, content);
+        access.require(observation.wanted);
         for (int x = observation.region[0]; x <= observation.region[2]; x++) for (int z = observation.region[1]; z <= observation.region[3]; z++) {
             if (loadedOnly && !world.getChunkProvider().chunkExists(x, z)) return null;
             if (!loadedOnly && !chunks.holds(x << 4, z << 4)) throw new IOException("实体占用查询区域未完整持有");
@@ -374,9 +380,8 @@ public final class ForgeEntityConstruction implements ConstructionCapability {
     }
 
     static Outcome execute(WorldServer world, Action action, ForgeConstructionChunks chunks,
-        java.util.function.BooleanSupplier live, ForgeBlockContent content) throws IOException {
-        if (ForgeVehicleConstruction.accepts(action.target, content.vehicleHosts())) return ForgeVehicleConstruction.execute(world, action, chunks, live, null, null, content.vehicleHosts());
-        Actual current = observe(world, action.target, chunks, false, content);
+        java.util.function.BooleanSupplier live, ForgeBlockContent content, DedicatedAccess access) throws IOException {
+        Actual current = observe(world, action.target, chunks, false, content, access);
         if (!current.problem.isEmpty() || !current.replaceable || !current.solidSupport
             || !Objects.equals(current.state, action.expected.state))
             return new Outcome(Disposition.UNCHANGED, false, Collections.emptyList(), Collections.emptyList(), "实体现场已变化，保留现场");
@@ -394,6 +399,7 @@ public final class ForgeEntityConstruction implements ConstructionCapability {
             if (!usable(entity, chunks, live)) return lostOwnership();
         }
         if (!usable(entity, chunks, live)) return lostOwnership();
+        access.require(entity);
         boolean accepted = world.spawnEntityInWorld(entity);
         if (!usable(entity, chunks, live)) return lostOwnership();
         if (!accepted) {

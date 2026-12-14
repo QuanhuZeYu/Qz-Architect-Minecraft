@@ -13,6 +13,7 @@ import net.minecraft.world.WorldServer;
 import club.heiqi.qz_architect.core.construction.ConstructionCapability;
 import club.heiqi.qz_architect.core.construction.ConstructionConfig.Tracking;
 import club.heiqi.qz_architect.core.construction.ConstructionData;
+import club.heiqi.qz_architect.core.construction.ConstructionFailure;
 import club.heiqi.qz_architect.core.construction.ConstructionStatus;
 import club.heiqi.qz_architect.core.construction.InventoryConstruction;
 import club.heiqi.qz_architect.core.content.ContentRecord;
@@ -42,6 +43,7 @@ public final class DynamicInstanceDemandSelection extends InstanceDemandSelectio
     private int outstanding;
     private volatile long unloaded, conflicts, observed;
     private volatile boolean blocked;
+    private volatile ConstructionFailure denial;
     private boolean hostClosed;
     private final MaterialDemandProbe.Scan timing;
     private volatile boolean inventories;
@@ -113,7 +115,7 @@ public final class DynamicInstanceDemandSelection extends InstanceDemandSelectio
     @Override
     public long conflicts() { return conflicts; }
     @Override
-    public boolean waiting() { return blocked && !readingPreparation; }
+    public boolean waiting() { return denial == null && blocked && !readingPreparation; }
 
     @Override
     protected boolean accepts() {
@@ -168,6 +170,7 @@ public final class DynamicInstanceDemandSelection extends InstanceDemandSelectio
 
     @Override
     public Resolution poll() {
+        if (denial != null) throw denial;
         synchronized (pending) {
             Pending value = ready.pollFirst();
             if (value == null) return null;
@@ -208,6 +211,11 @@ public final class DynamicInstanceDemandSelection extends InstanceDemandSelectio
                     // 冲突与区块未加载也会使估量待核，只有资料或规划能力确实缺失才另计缺口。
                     if (!value.result.resolved && (!value.full.resolved || value.capabilityGap)) unsupported++;
                 }
+            } catch (ConstructionFailure denied) {
+                // 当前项已出队，不会再有回执；唤醒后台在下一次 poll 终止查询。
+                denial = denied;
+                invalidateHost();
+                return;
             } catch (IOException | IllegalArgumentException failure) {
                 unsupported++;
                 value.result = value.full.uncertain();

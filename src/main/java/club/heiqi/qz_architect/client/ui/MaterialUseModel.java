@@ -2,7 +2,7 @@ package club.heiqi.qz_architect.client.ui;
 
 import club.heiqi.qz_architect.core.instance.InstanceFacts;
 import club.heiqi.qz_architect.core.material.MaterialPreparation.Item;
-import club.heiqi.qz_architect.core.tool.SingleplayerSession.Query;
+import club.heiqi.qz_architect.core.tool.ToolSession.Query;
 import club.heiqi.uilib.ui.reactive.Signal;
 import club.heiqi.uilib.ui.scene.host.ScenePageContext;
 

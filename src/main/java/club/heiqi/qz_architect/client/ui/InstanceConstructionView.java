@@ -12,7 +12,7 @@ import club.heiqi.qz_architect.core.construction.ConstructionStatus;
 import club.heiqi.qz_architect.core.construction.MaterialUsage;
 import club.heiqi.qz_architect.core.material.MaterialDemand;
 import club.heiqi.qz_architect.core.instance.InstanceFacts;
-import club.heiqi.qz_architect.core.tool.SingleplayerSession;
+import club.heiqi.qz_architect.core.tool.ToolSession;
 import club.heiqi.qz_architect.platform.forge.MaterialPresentation;
 import club.heiqi.qz_architect.core.space.SpatialTransform.Axis;
 import club.heiqi.uilib.ui.reactive.Owner;
@@ -235,7 +235,7 @@ final class InstanceConstructionView {
         private final InstanceInteraction model;
         private final InstancePort port;
         final Signal<String> problem;
-        private SingleplayerSession.Query query = SingleplayerSession.Query.NONE;
+        private ToolSession.Query query = ToolSession.Query.NONE;
         private UsageSelection requested;
         private long version;
         private boolean closed;
@@ -252,7 +252,7 @@ final class InstanceConstructionView {
             requested = selection;
             long expectedVersion = ++version;
             query.close();
-            query = SingleplayerSession.Query.NONE;
+            query = ToolSession.Query.NONE;
             // 请求和回执都归现有UI队列；绑定计算只交接意图，不在computed中写Signal。
             port.post(() -> {
                 if (!current(selection, expectedVersion)) return;
@@ -298,7 +298,7 @@ final class InstanceConstructionView {
             closed = true;
             version++;
             query.close();
-            query = SingleplayerSession.Query.NONE;
+            query = ToolSession.Query.NONE;
             requested = null;
             snapshot = null;
             visible = Collections.emptyList();

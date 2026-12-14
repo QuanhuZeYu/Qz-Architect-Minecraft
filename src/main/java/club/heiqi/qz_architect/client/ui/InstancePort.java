@@ -11,7 +11,7 @@ import club.heiqi.qz_architect.core.construction.SiteInspection;
 import club.heiqi.qz_architect.core.instance.InstanceFacts;
 import club.heiqi.qz_architect.core.instance.Materials;
 import club.heiqi.qz_architect.core.material.MaterialDemand;
-import club.heiqi.qz_architect.core.tool.SingleplayerSession;
+import club.heiqi.qz_architect.core.tool.ToolSession;
 import club.heiqi.qz_architect.platform.forge.MaterialPresentation;
 import club.heiqi.uilib.ui.reactive.ReadableSignal;
 import club.heiqi.uilib.ui.scene.host.ScenePageContext;
@@ -20,7 +20,7 @@ import club.heiqi.uilib.ui.scene.node.SceneNode;
 /** 一次点选所捕获的宿主身份与调度；实例事实和命令仍由正式会话承担。 */
 interface InstancePort {
 
-    SingleplayerSession session();
+    ToolSession session();
 
     club.heiqi.qz_architect.client.ClientInstanceWorkspace workspace();
 
@@ -70,24 +70,24 @@ interface InstancePort {
         throw new IllegalStateException("当前宿主不支持缺口导出");
     }
 
-    default SingleplayerSession.Query materialPreparation(java.util.UUID instance, String query,
+    default ToolSession.Query materialPreparation(java.util.UUID instance, String query,
         club.heiqi.qz_architect.core.material.MaterialPreparation.Filter filter, String cursor,
-        java.util.function.Consumer<SingleplayerSession.Outcome<club.heiqi.qz_architect.core.material.MaterialPreparation.Page>> reply) {
+        java.util.function.Consumer<ToolSession.Outcome<club.heiqi.qz_architect.core.material.MaterialPreparation.Page>> reply) {
         return session().materialPreparation(instance, query, filter, cursor, reply);
     }
 
-    default SingleplayerSession.Query materialPreparationPresentation(java.util.UUID instance, String query,
+    default ToolSession.Query materialPreparationPresentation(java.util.UUID instance, String query,
         club.heiqi.qz_architect.core.material.MaterialPreparation.Filter filter, String cursor,
-        java.util.function.Consumer<SingleplayerSession.Outcome<MaterialPresentation.Page>> reply) {
+        java.util.function.Consumer<ToolSession.Outcome<MaterialPresentation.Page>> reply) {
         return materialPreparation(instance, query, filter, cursor, result -> reply.accept(result.success()
-            ? SingleplayerSession.Outcome.ok(MaterialPresentation.plain(result.value)) : SingleplayerSession.Outcome.failed(result.error)));
+            ? ToolSession.Outcome.ok(MaterialPresentation.plain(result.value)) : ToolSession.Outcome.failed(result.error)));
     }
 
-    default SingleplayerSession.Query constructionPresentation(UUID instance,
+    default ToolSession.Query constructionPresentation(UUID instance,
         club.heiqi.qz_architect.core.construction.ConstructionStatus source, int firstRow,
-        java.util.function.Consumer<SingleplayerSession.Outcome<MaterialPresentation.UsagePage>> reply) {
-        reply.accept(SingleplayerSession.Outcome.ok(MaterialPresentation.plainUsage(source, firstRow)));
-        return SingleplayerSession.Query.NONE;
+        java.util.function.Consumer<ToolSession.Outcome<MaterialPresentation.UsagePage>> reply) {
+        reply.accept(ToolSession.Outcome.ok(MaterialPresentation.plainUsage(source, firstRow)));
+        return ToolSession.Query.NONE;
     }
 
     default HorizontalFacing forward() {
@@ -124,8 +124,8 @@ interface InstancePort {
         throw new IllegalStateException("当前宿主不支持世界定位");
     }
 
-    default SingleplayerSession.Query materialUse(InstanceFacts target, MaterialDemand.Row material,
-        java.util.function.Consumer<SingleplayerSession.Outcome<SiteInspection.Cell>> reply) {
+    default ToolSession.Query materialUse(InstanceFacts target, MaterialDemand.Row material,
+        java.util.function.Consumer<ToolSession.Outcome<SiteInspection.Cell>> reply) {
         throw new IllegalStateException("当前宿主不支持材料定位");
     }
 

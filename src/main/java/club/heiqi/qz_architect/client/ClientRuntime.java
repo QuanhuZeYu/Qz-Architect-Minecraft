@@ -32,7 +32,9 @@ import club.heiqi.qz_architect.core.construction.SiteInspection;
 import club.heiqi.qz_architect.core.instance.InstanceFacts;
 import club.heiqi.qz_architect.core.library.SharedContentAccess;
 import club.heiqi.qz_architect.core.space.SpatialTransform;
-import club.heiqi.qz_architect.core.tool.SingleplayerSession.Outcome;
+import club.heiqi.qz_architect.core.tool.ToolSession;
+import club.heiqi.qz_architect.core.tool.ToolSession.Outcome;
+import club.heiqi.qz_architect.platform.forge.remote.ClientPeer;
 import club.heiqi.qz_architect.platform.forge.ArchitectDiagnostics;
 import club.heiqi.uilib.ui.reactive.ReactiveDomain;
 import club.heiqi.uilib.ui.reactive.ReadableSignal;
@@ -45,7 +47,9 @@ import cpw.mods.fml.common.network.FMLNetworkEvent;
 /** 客户端输入/准备/绘制装配。预览与配置各有有界工作者，平台材质与 GL 工作回客户端线程。 */
 public final class ClientRuntime {
 
-    private club.heiqi.qz_architect.core.tool.SingleplayerSession singleplayer;
+    private ToolSession toolsSession;
+    private ClientPeer remote;
+    private final Path cardRoot;
     private final ToolController toolController = new ToolController(this);
     private final InstanceShortcuts shortcuts = new InstanceShortcuts(this);
     private PreviewCoordinator previews;
@@ -76,8 +80,8 @@ public final class ClientRuntime {
 
     /** 工作台配置先变化，预览按预算轮转同步。两者未对齐时不能使用旧分层或已经隐藏的格网。 */
     private PreviewSession matchingSession(InstanceFacts current) {
-        if (current == null || !current.contentAvailable() || singleplayer == null || !singleplayer.ready()
-            || current.id.equals(workspace.hidden()) || singleplayer.instances().find(current.id) != current) {
+        if (current == null || !current.contentAvailable() || toolsSession == null || !toolsSession.ready()
+            || current.id.equals(workspace.hidden()) || toolsSession.instances().find(current.id) != current) {
             return null;
         }
         InstanceView view = workspace.view(current.id);
@@ -151,8 +155,8 @@ public final class ClientRuntime {
     private long nextContentPoll;
     private boolean pollingContent;
 
-    public club.heiqi.qz_architect.core.tool.SingleplayerSession session() {
-        return singleplayer;
+    public club.heiqi.qz_architect.core.tool.ToolSession session() {
+        return toolsSession;
     }
 
     public ToolController toolController() {
@@ -198,18 +202,42 @@ public final class ClientRuntime {
         }
     }
 
+    public ClientPeer remote() {
+        return remote;
+    }
+
+    private void closeRemote() {
+        if (remote != null) remote.close();
+        remote = null;
+    }
+
+    private ToolSession currentSession(Minecraft mc) {
+        if (mc.theWorld == null || mc.thePlayer == null) return null;
+        if (mc.isSingleplayer()) {
+            closeRemote();
+            return club.heiqi.qz_architect.QzArchitect.proxy.session();
+        }
+        net.minecraft.network.NetworkManager connection = mc.thePlayer.sendQueue.getNetworkManager();
+        if (!connection.isChannelOpen() || connection.isLocalChannel()) return null;
+        if (remote == null || !remote.belongsTo(connection)) {
+            closeRemote();
+            remote = new ClientPeer(connection, cardRoot, this::post, covers::captured, ClientRuntime::tell, previews::changed);
+        }
+        remote.tick();
+        return remote.session();
+    }
+
     private void reconcileWorldPreviews(Minecraft mc, long deadline) {
-        club.heiqi.qz_architect.core.tool.SingleplayerSession available = mc.theWorld != null && mc.thePlayer != null
-            && mc.isSingleplayer() ? club.heiqi.qz_architect.QzArchitect.proxy.session() : null;
+        ToolSession available = currentSession(mc);
         if (available != null && !available.active()) available = null;
-        if (available != singleplayer) {
+        if (available != toolsSession) {
             previews.clearWorld();
             closeAll();
             toolController.disconnected();
-            singleplayer = available;
+            toolsSession = available;
             covers.session(available);
         }
-        workspace.update(singleplayer, mc.theWorld, mc.thePlayer,
+        workspace.update(toolsSession, mc.theWorld, mc.thePlayer,
             mc.thePlayer == null ? Integer.MIN_VALUE : mc.thePlayer.dimension);
         previews.reconcile(mc, distance, deadline);
     }
@@ -422,7 +450,7 @@ public final class ClientRuntime {
     }
 
     public void retryPreview(java.util.UUID instance) {
-        if (singleplayer == null || !singleplayer.ready()) throw new IllegalStateException("单人会话已关闭");
+        if (toolsSession == null || !toolsSession.ready()) throw new IllegalStateException("工具会话已关闭");
         PreviewSession preview = previews.instance(instance);
         if (preview == null || preview.closed) return;
         preview.invalidate();
@@ -501,7 +529,8 @@ public final class ClientRuntime {
         Files.createDirectories(directory);
         imports = directory.resolve("qz-architect/imports");
         Files.createDirectories(imports);
-        content = new SharedContentAccess(directory.resolve("qz-architect/cards"));
+        cardRoot = directory.resolve("qz-architect/cards");
+        content = new SharedContentAccess(cardRoot);
         worker = new ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(16), r -> {
             Thread thread = new Thread(r, "Qz-Architect preview reader");
             thread.setDaemon(true);
@@ -594,13 +623,19 @@ public final class ClientRuntime {
                         lease = null;
                     }
                     String reason = e.getMessage();
-                    org.apache.logging.log4j.LogManager.getLogger("Qz-Architect")
+                    boolean missing = java.nio.file.Files.notExists(acquiredSource);
+                    if (!missing) org.apache.logging.log4j.LogManager.getLogger("Qz-Architect")
                         .error("预览本体打开失败 session=" + s.id + " source=" + acquiredSource, e);
                     returned.add(() -> {
                         acquiringLeases--;
                         s.opening = false;
-                        if (!s.closed && sessions.get(s.id) == s && acquiredSource.equals(s.source))
+                        if (s.closed || sessions.get(s.id) != s || !acquiredSource.equals(s.source)) return;
+                        if (missing && remote != null && s.expectedContent != null) {
+                            remote.sourceRemoved(s.expectedContent, acquiredSource);
+                            close(s.id);
+                        } else {
                             previewFailed(s, "失败：" + reason);
+                        }
                     });
                 } finally {
                     if (lease != null) closeLeaseNow(lease);
@@ -666,9 +701,11 @@ public final class ClientRuntime {
     @SubscribeEvent
     public void disconnect(FMLNetworkEvent.ClientDisconnectionFromServerEvent event) {
         returned.add(() -> {
+            if (remote != null && !remote.belongsTo(event.manager)) return;
+            closeRemote();
             previews.clearWorld();
             closeAll();
-            singleplayer = null;
+            toolsSession = null;
             covers.session(null);
             workspace.update(null, null, null, Integer.MIN_VALUE);
             shortcuts.deselected();
@@ -751,8 +788,8 @@ public final class ClientRuntime {
         }
         club.heiqi.qz_architect.core.capture.CaptureProgress progress = null;
         java.util.UUID captureId = toolController.captureId();
-        if (singleplayer != null && captureId != null)
-            for (club.heiqi.qz_architect.core.tool.SingleplayerSession.CaptureStatus status : singleplayer.captures())
+        if (toolsSession != null && captureId != null)
+            for (club.heiqi.qz_architect.core.tool.ToolSession.CaptureStatus status : toolsSession.captures())
                 if (captureId.equals(status.id)) {
                     progress = status.progress;
                     break;

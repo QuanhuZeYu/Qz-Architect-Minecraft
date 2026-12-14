@@ -11,7 +11,7 @@ import net.minecraft.world.World;
 import club.heiqi.qz_architect.client.ClientRuntime;
 import club.heiqi.qz_architect.client.ToolController;
 import club.heiqi.qz_architect.core.capture.CaptureJob;
-import club.heiqi.qz_architect.core.tool.SingleplayerSession;
+import club.heiqi.qz_architect.core.tool.ToolSession;
 import club.heiqi.uilib.ui.host.minecraft.MinecraftSceneScreen;
 import club.heiqi.uilib.ui.reactive.ReadableSignal;
 import club.heiqi.uilib.ui.reactive.Signal;
@@ -34,7 +34,7 @@ final class CapturePage {
         World world = mc.theWorld;
         EntityPlayer player = mc.thePlayer;
         int dimension = player.dimension;
-        SingleplayerSession session = client.session();
+        ToolSession session = client.session();
         UUID draft = controller.draftId();
         client.enqueueUi(() -> {
             if (mc.currentScreen != origin || mc.theWorld != world
@@ -84,11 +84,11 @@ final class CapturePage {
         private final PanelStyle ui;
         private final ClientRuntime client;
         private final ToolController controller;
-        private final SingleplayerSession session;
+        private final ToolSession session;
         private final UUID draft;
         private final Signal<Integer> revision;
         private final Signal<String> problem;
-        private SingleplayerSession.CaptureStatus capture;
+        private ToolSession.CaptureStatus capture;
         private boolean ready, closed, closing;
         private String sessionProblem = "";
 
@@ -286,8 +286,8 @@ final class CapturePage {
                 sessionProblem = nextProblem;
                 refresh = true;
             }
-            SingleplayerSession.CaptureStatus next = null;
-            if (session != null) for (SingleplayerSession.CaptureStatus status : session.captures())
+            ToolSession.CaptureStatus next = null;
+            if (session != null) for (ToolSession.CaptureStatus status : session.captures())
                 if (status.id.equals(controller.captureId())) {
                     next = status;
                     break;

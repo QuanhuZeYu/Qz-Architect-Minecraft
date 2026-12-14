@@ -13,9 +13,9 @@ import java.util.function.Consumer;
 import club.heiqi.qz_architect.core.library.BlueprintIndex;
 import club.heiqi.qz_architect.core.library.BlueprintSummary;
 import club.heiqi.qz_architect.core.storage.ContentReader;
-import club.heiqi.qz_architect.core.tool.SingleplayerSession.LibraryPage;
-import club.heiqi.qz_architect.core.tool.SingleplayerSession.Outcome;
-import club.heiqi.qz_architect.core.tool.SingleplayerSession.Query;
+import club.heiqi.qz_architect.core.tool.ToolSession.LibraryPage;
+import club.heiqi.qz_architect.core.tool.ToolSession.Outcome;
+import club.heiqi.qz_architect.core.tool.ToolSession.Query;
 import club.heiqi.qz_architect.storage.binary.BodyReader;
 import club.heiqi.qz_architect.storage.png.PngCardReader;
 

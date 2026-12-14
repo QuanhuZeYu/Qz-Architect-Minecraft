@@ -17,7 +17,7 @@ import club.heiqi.qz_architect.core.instance.InstanceSnapshot;
 import club.heiqi.qz_architect.core.library.BlueprintFileName;
 import club.heiqi.qz_architect.core.library.BlueprintMarks;
 import club.heiqi.qz_architect.core.library.BlueprintSummary;
-import club.heiqi.qz_architect.core.tool.SingleplayerSession;
+import club.heiqi.qz_architect.core.tool.ToolSession;
 import club.heiqi.uilib.ui.reactive.Signal;
 import club.heiqi.uilib.ui.scene.edit.SceneEditState;
 import club.heiqi.uilib.ui.scene.host.ScenePageContext;
@@ -25,9 +25,9 @@ import club.heiqi.uilib.ui.scene.host.ScenePageContext;
 /** 页面会话持有异步查询与动作；回执按页面、世界和查询代核验，失效后丢弃。 */
 final class LibraryBrowser implements AutoCloseable {
 
-    private static final SingleplayerSession.LibraryPage EMPTY = new SingleplayerSession.LibraryPage(
+    private static final ToolSession.LibraryPage EMPTY = new ToolSession.LibraryPage(
         Collections.emptyList(), Collections.emptyList(), null);
-    final Signal<SingleplayerSession.LibraryPage> results;
+    final Signal<ToolSession.LibraryPage> results;
     final Signal<InstanceSnapshot> instances;
     private final Signal<Map<UUID, ConstructionStatus>> constructions;
     final Signal<BlueprintSummary> selected;
@@ -35,18 +35,19 @@ final class LibraryBrowser implements AutoCloseable {
     final Signal<Boolean> ready, loading, operating;
     final Signal<String> queryProblem, actionProblem, notice;
     final Signal<Integer> cardPage, instancePage;
+    private final Signal<Integer> upload;
     final Signal<UUID> deleteConfirm, placed;
     final SceneEditState name, tags;
     final Signal<Boolean> favoritesOnly;
     final long[] target;
     private final double[] look;
     private final ClientRuntime client;
-    private final SingleplayerSession session;
+    private final ToolSession session;
     private final World world;
     private final EntityPlayer player;
     private final int dimension;
     private final Signal<String> sessionProblem;
-    private SingleplayerSession.Query subscription = SingleplayerSession.Query.NONE;
+    private ToolSession.Query subscription = ToolSession.Query.NONE;
     private String requestedSearch = "";
     private UUID requestedCursor;
     private int requestedPage;
@@ -84,6 +85,7 @@ final class LibraryBrowser implements AutoCloseable {
             .signal("");
         actionProblem = page.domain()
             .signal("");
+        upload = page.domain().signal(-1);
         notice = page.domain()
             .signal("");
         sessionProblem = page.domain()
@@ -125,6 +127,9 @@ final class LibraryBrowser implements AutoCloseable {
     void poll() {
         if (!current()) return;
         if (session != null) constructions.set(session.constructions());
+        if (client.remote() != null && selected.get() != null && notice.get().equals("placing")) {
+            upload.set(client.remote().uploadProgress(selected.get().identity));
+        }
         boolean wasReady = ready.get();
         ready.set(session != null && session.ready());
         sessionProblem.set(session == null ? "" : session.problem());
@@ -191,7 +196,7 @@ final class LibraryBrowser implements AutoCloseable {
     private void cancelQuery() {
         queryVersion++;
         subscription.close();
-        subscription = SingleplayerSession.Query.NONE;
+        subscription = ToolSession.Query.NONE;
     }
 
     private void dispatchQuery() {
@@ -209,10 +214,10 @@ final class LibraryBrowser implements AutoCloseable {
         }
     }
 
-    private void accept(long version, boolean saved, SingleplayerSession.Outcome<SingleplayerSession.LibraryPage> reply) {
+    private void accept(long version, boolean saved, ToolSession.Outcome<ToolSession.LibraryPage> reply) {
         // 旧回执可能已进入客户端队列，不能替新请求归还在途资格。
         if (version != queryVersion || !current()) return;
-        subscription = SingleplayerSession.Query.NONE;
+        subscription = ToolSession.Query.NONE;
         loading.set(false);
         if (!reply.success()) {
             queryProblem.set(reply.error);
@@ -451,6 +456,7 @@ final class LibraryBrowser implements AutoCloseable {
         if (!actionable() || loading.get() || card == null) return;
         operating.set(true);
         actionProblem.set("");
+        upload.set(-1);
         notice.set("placing");
         try {
             session.place(card.identity, dimension, target, look, result -> client.post(() -> {
@@ -481,7 +487,7 @@ final class LibraryBrowser implements AutoCloseable {
 
     boolean canRemove() {
         InstanceFacts facts = instance();
-        if (!actionable() || facts == null) return false;
+        if (!actionable() || !currentDimension()) return false;
         ConstructionStatus status = constructions.get()
             .get(facts.id);
         return status == null || !status.busy();
@@ -521,6 +527,9 @@ final class LibraryBrowser implements AutoCloseable {
         if (!queryProblem.get()
             .isEmpty()) return queryProblem.get();
         String key = notice.get();
+        if (key.equals("placing") && upload.get() >= 0 && upload.get() < 100) {
+            return ToolText.trackedText("uploading", upload.get());
+        }
         if (key.isEmpty()) return "";
         return key.equals("placed") ? ToolText.trackedText(key, PanelStyle.shortId(placedId))
             : ToolText.trackedText(key);

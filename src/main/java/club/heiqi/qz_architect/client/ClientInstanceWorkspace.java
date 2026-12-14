@@ -13,7 +13,7 @@ import club.heiqi.qz_architect.core.instance.InstanceFacts;
 import club.heiqi.qz_architect.core.instance.InstanceSnapshot;
 import club.heiqi.qz_architect.core.library.BlueprintIdentity;
 import club.heiqi.qz_architect.core.space.SpatialTransform;
-import club.heiqi.qz_architect.core.tool.SingleplayerSession;
+import club.heiqi.qz_architect.core.tool.ToolSession;
 import club.heiqi.uilib.ui.reactive.ReactiveDomain;
 import club.heiqi.uilib.ui.reactive.ReadableSignal;
 import club.heiqi.uilib.ui.reactive.Signal;
@@ -30,7 +30,7 @@ public final class ClientInstanceWorkspace {
     private final Map<UUID, InstanceView> views = new HashMap<>();
     private final Runnable changed;
     private final Runnable deselected;
-    private SingleplayerSession session;
+    private ToolSession session;
     private Object world, player;
     private int dimension;
     private InstanceSnapshot snapshot;
@@ -73,12 +73,12 @@ public final class ClientInstanceWorkspace {
     public ReadableSignal<String> feedback() { return feedback; }
     long generation() { return generation; }
 
-    boolean current(SingleplayerSession active, Object currentWorld, Object currentPlayer, int currentDimension) {
+    boolean current(ToolSession active, Object currentWorld, Object currentPlayer, int currentDimension) {
         return session != null && session == active && session.ready() && world == currentWorld && player == currentPlayer
             && dimension == currentDimension;
     }
 
-    public void update(SingleplayerSession available, Object currentWorld, Object currentPlayer, int currentDimension) {
+    public void update(ToolSession available, Object currentWorld, Object currentPlayer, int currentDimension) {
         if (available != null && !available.ready()) available = null;
         if (session != available || world != currentWorld || player != currentPlayer || dimension != currentDimension) {
             session = available;

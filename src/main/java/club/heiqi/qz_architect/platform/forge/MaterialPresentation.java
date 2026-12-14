@@ -22,7 +22,7 @@ public final class MaterialPresentation {
         public final MaterialDemand.Row material, displayItem;
         public final String label, unit, problem;
 
-        private Descriptor(MaterialDemand.Row material, String label, String unit, MaterialDemand.Row displayItem, String problem) {
+        public Descriptor(MaterialDemand.Row material, String label, String unit, MaterialDemand.Row displayItem, String problem) {
             this.material = Objects.requireNonNull(material);
             this.label = Objects.requireNonNull(label);
             this.unit = Objects.requireNonNull(unit);
@@ -52,6 +52,11 @@ public final class MaterialPresentation {
             this.scopeToken = Objects.requireNonNull(scopeToken);
             this.suppliesRevision = suppliesRevision;
             this.descriptors = descriptors;
+        }
+
+        public static Page restore(MaterialPreparation.Page page, String token, long revision, List<Descriptor> descriptors) {
+            if (descriptors.size() > page.rows.size()) throw new IllegalArgumentException("材料描述超过当前页行数");
+            return new Page(page, token, revision, Collections.unmodifiableList(new ArrayList<>(descriptors)));
         }
 
         @Override public List<Descriptor> descriptors() { return descriptors; }
@@ -93,6 +98,16 @@ public final class MaterialPresentation {
             return source == expected && usage == expected.statistics.materialUsage
                 && usageRevision == expected.statistics.materialUsage.revision && instance.equals(expected.instance)
                 && this.firstRow == firstRow;
+        }
+
+        public static UsagePage restore(ConstructionStatus source, UUID round, int firstRow, long suppliesRevision,
+            List<Descriptor> descriptors, String problem) {
+            validateUsage(source, firstRow);
+            if (descriptors.size() > Math.min(MaterialDemand.MAX_ROWS, source.statistics.materialUsage.rows - firstRow)) {
+                throw new IllegalArgumentException("施工材料描述超过当前页行数");
+            }
+            return new UsagePage(source, round, firstRow, suppliesRevision,
+                Collections.unmodifiableList(new ArrayList<>(descriptors)), problem);
         }
     }
 

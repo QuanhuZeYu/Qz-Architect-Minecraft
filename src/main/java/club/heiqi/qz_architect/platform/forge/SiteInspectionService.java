@@ -16,8 +16,8 @@ import club.heiqi.qz_architect.core.construction.SiteInspection.Changes;
 import club.heiqi.qz_architect.core.construction.SiteInspection.Result;
 import club.heiqi.qz_architect.core.construction.SiteReview;
 import club.heiqi.qz_architect.core.instance.InstanceFacts;
-import club.heiqi.qz_architect.core.tool.SingleplayerSession;
-import club.heiqi.qz_architect.core.tool.SingleplayerSession.Outcome;
+import club.heiqi.qz_architect.core.tool.ToolSession;
+import club.heiqi.qz_architect.core.tool.ToolSession.Outcome;
 import club.heiqi.qz_architect.platform.forge.content.ForgeBlockContent;
 import club.heiqi.qz_architect.storage.binary.BodyReader;
 import club.heiqi.qz_architect.storage.construction.ConstructionPreparation;
@@ -37,26 +37,38 @@ final class SiteInspectionService {
     private final List<Request> pending = new ArrayList<>();
     private final Function<InstanceFacts, WorldServer> validate;
     private SiteWatch watch;
+    private Runnable validateWatch;
 
     SiteInspectionService(Function<InstanceFacts, WorldServer> validate) {
         this.validate = validate;
     }
 
-    /** 单人工作台同时只有一个选中对象；更换订阅时旧票据只能关闭自身。 */
-    SingleplayerSession.Query watch(WorldServer world, Consumer<Outcome<Changes>> reply) {
-        if (watch != null) watch.close();
+    /** 一份工作台订阅只对应受理时的实例版本和世界。旧票据只释放自己的监听。 */
+    ToolSession.Query watch(InstanceFacts fixed, WorldServer world, Consumer<Outcome<Changes>> reply) {
+        clearWatch();
         SiteWatch next = new SiteWatch(world);
         watch = next;
+        validateWatch = () -> {
+            try {
+                if (validate.apply(fixed) != world) throw new IllegalArgumentException("实例世界已变化");
+            } catch (IllegalArgumentException | IllegalStateException changed) {
+                clearWatch();
+                reply.accept(Outcome.failed(changed.getMessage()));
+            }
+        };
         reply.accept(Outcome.ok(next.changes));
         return () -> {
-            if (watch == next) {
-                next.close();
-                watch = null;
-            }
+            if (watch == next) clearWatch();
         };
     }
 
-    SingleplayerSession.Query inspect(InstanceFacts fixed, WorldServer world, Path file, List<Cell> cells,
+    private void clearWatch() {
+        if (watch != null) watch.close();
+        watch = null;
+        validateWatch = null;
+    }
+
+    ToolSession.Query inspect(InstanceFacts fixed, WorldServer world, Path file, List<Cell> cells,
         Consumer<Outcome<List<Result>>> reply) {
         checkCapacity();
         return start(new Request(fixed, world, file, cells.size()) {
@@ -80,11 +92,11 @@ final class SiteInspectionService {
         }, true);
     }
 
-    SingleplayerSession.Query review(InstanceFacts fixed, WorldServer world, Path file, Consumer<Outcome<SiteReview>> reply) {
+    ToolSession.Query review(InstanceFacts fixed, WorldServer world, Path file, Consumer<Outcome<SiteReview>> reply) {
         checkCapacity();
         long total = Math.multiplyExact(fixed.sizeX, Math.multiplyExact(fixed.sizeY, fixed.sizeZ));
         SiteReview.Scan scan = new SiteReview.Scan(total);
-        SingleplayerSession.Query ticket = start(new Request(fixed, world, file, total) {
+        ToolSession.Query ticket = start(new Request(fixed, world, file, total) {
 
             @Override
             Cell cell(long ordinal) {
@@ -123,7 +135,7 @@ final class SiteInspectionService {
         }
     }
 
-    private SingleplayerSession.Query start(Request request, boolean interactive) {
+    private ToolSession.Query start(Request request, boolean interactive) {
         request.submit();
         // 点查和投影有自己的短批次，不被整实例扫描占满宿主时段。
         if (interactive) pending.add(0, request);
@@ -132,6 +144,7 @@ final class SiteInspectionService {
     }
 
     void pumpHost(long deadline) {
+        if (validateWatch != null) validateWatch.run();
         if (pending.isEmpty()) {
             return;
         }
@@ -144,10 +157,7 @@ final class SiteInspectionService {
     }
 
     void close() {
-        if (watch != null) {
-            watch.close();
-            watch = null;
-        }
+        clearWatch();
         List<Request> closing = new ArrayList<>(pending);
         pending.clear();
         for (Request request : closing) {
@@ -158,7 +168,7 @@ final class SiteInspectionService {
     }
 
     /** 客户端持有已结束的查询句柄时，不连带保留世界、蓝图或回调。 */
-    private static final class Ticket implements SingleplayerSession.Query {
+    private static final class Ticket implements ToolSession.Query {
 
         private volatile boolean cancelled;
 
@@ -172,6 +182,7 @@ final class SiteInspectionService {
 
         private final InstanceFacts fixed;
         private final WorldServer world;
+        private final DedicatedAccess access;
         private final Path file;
         private final long total;
         private final ForgeBlockContent content = ForgeBlockContent.snapshot();
@@ -192,6 +203,7 @@ final class SiteInspectionService {
         Request(InstanceFacts fixed, WorldServer world, Path file, long total) {
             this.fixed = fixed;
             this.world = world;
+            access = new DedicatedAccess(world, fixed.owner, DedicatedAccess.Use.INSPECT);
             this.file = file;
             this.total = total;
             interpreter = content.semantics().forProjection(fixed).forConstruction(fixed.construction.initialContents);
@@ -290,7 +302,9 @@ final class SiteInspectionService {
                             if (consumed > start) progress();
                             return;
                         }
-                        accept(SiteObservation.read(world, content, positions.get(consumed), batch.get(consumed)));
+                        Cell cell = positions.get(consumed);
+                        access.require(Math.toIntExact(cell.x), Math.toIntExact(cell.y), Math.toIntExact(cell.z));
+                        accept(SiteObservation.read(world, content, cell, batch.get(consumed)));
                         batch.set(consumed, null);
                         consumed++;
                     }

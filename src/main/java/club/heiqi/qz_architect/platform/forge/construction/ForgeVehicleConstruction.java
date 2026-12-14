@@ -30,6 +30,7 @@ import club.heiqi.qz_architect.core.construction.ConstructionData.Target;
 import club.heiqi.qz_architect.core.content.SemanticFields;
 import club.heiqi.qz_architect.core.content.SemanticValue;
 import club.heiqi.qz_architect.core.space.EntityPose;
+import club.heiqi.qz_architect.platform.forge.DedicatedAccess;
 import club.heiqi.qz_architect.platform.forge.content.ForgeBlockContent;
 import club.heiqi.qz_architect.platform.forge.content.ForgeVehicleInput;
 
@@ -74,8 +75,11 @@ public final class ForgeVehicleConstruction {
         return area;
     }
 
-    static boolean prepare(WorldServer world, Target target, ForgeConstructionChunks chunks, long deadline, ForgeVehicleHosts.Snapshot hosts) throws IOException {
-        return chunks.retainRegions(Collections.singletonList(region(create(world, target, hosts))), deadline);
+    static boolean prepare(WorldServer world, Target target, ForgeConstructionChunks chunks, long deadline,
+        ForgeVehicleHosts.Snapshot hosts, DedicatedAccess access) throws IOException {
+        Entity wanted = create(world, target, hosts);
+        access.require(wanted);
+        return chunks.retainRegions(Collections.singletonList(region(wanted)), deadline);
     }
 
     private static boolean configuration(Entity actual, Interpretation wanted, ForgeVehicleHosts.Snapshot hosts) throws IOException {
@@ -114,12 +118,17 @@ public final class ForgeVehicleConstruction {
 
     /** 归所属Source的一个配对执行槽，只记录本Source明确APPLIED的箱/漏斗载体；切record或close即释放。 */
     static final class Binding {
+        private final DedicatedAccess access;
         private club.heiqi.qz_architect.core.content.RecordRef ref;
         private SemanticValue installation;
         private Entity entity;
         private int[] anchor;
         private Block rail;
         private int metadata, shape;
+
+        Binding(DedicatedAccess access) {
+            this.access = access;
+        }
 
         void retain(Target target) { if (!Objects.equals(ref, target.ref)) clear(); }
         void clear() { ref = null; installation = null; entity = null; anchor = null; rail = null; }
@@ -138,6 +147,7 @@ public final class ForgeVehicleConstruction {
             rail = block; metadata = data; shape = geometry;
         }
         private Entity docked(WorldServer world, Target target, ForgeConstructionChunks chunks, ForgeVehicleHosts.Snapshot hosts) throws IOException {
+            access.require(entity);
             if (!owns(target) || !ForgeEntityConstruction.usable(entity, chunks, () -> true)
                 || world.getEntityByID(entity.getEntityId()) != entity || !configuration(entity, target.interpretation, hosts)) return null;
             int[] current = track(world, entity);
@@ -161,10 +171,12 @@ public final class ForgeVehicleConstruction {
         return new Actual(target, "qz:unknown_vehicle", SemanticValue.properties(), 0, false, false, Collections.emptyList(), false, problem);
     }
 
-    private static Observation find(WorldServer world, Target target, ForgeConstructionChunks chunks, boolean loadedOnly, ForgeVehicleHosts.Snapshot hosts) throws IOException {
+    private static Observation find(WorldServer world, Target target, ForgeConstructionChunks chunks, boolean loadedOnly,
+        ForgeVehicleHosts.Snapshot hosts, Binding binding) throws IOException {
         if (target.interpretation == null || !target.interpretation.semanticComplete)
             return new Observation(problem(target, target.interpretation == null ? "车辆缺少正式解释" : target.interpretation.problem), null);
         Entity wanted = create(world, target, hosts);
+        if (binding != null) binding.access.require(wanted);
         int[] area = region(wanted);
         for (int x = area[0]; x <= area[2]; x++) for (int z = area[1]; z <= area[3]; z++) {
             if (loadedOnly) { if (!world.getChunkProvider().chunkExists(x, z)) return null; }
@@ -237,7 +249,7 @@ public final class ForgeVehicleConstruction {
             Entity candidate = binding.docked(world, target, chunks, hosts);
             found = new Observation(new Actual(target, candidate == null ? "minecraft:air" : target.interpretation.identity,
                 SemanticValue.properties(), 0, false, true, Collections.emptyList(), false), candidate);
-        } else found = find(world, target, chunks, loadedOnly, hosts);
+        } else found = find(world, target, chunks, loadedOnly, hosts, binding);
         if (found == null) return null;
         if (!InventoryConstruction.CONTRACT.equals(target.content.contract)) return found.actual;
         if (!(found.entity instanceof IInventory)) return found.actual.problem.isEmpty()
@@ -254,18 +266,22 @@ public final class ForgeVehicleConstruction {
         com.mojang.authlib.GameProfile player, ForgeVehicleHosts.Snapshot hosts) throws IOException {
         if (InventoryConstruction.CONTRACT.equals(action.target.content.contract)) {
             Observation found;
-            if (binding != null && binding.owns(action.target)) {
+            if (binding.owns(action.target)) {
                 Entity candidate = binding.docked(world, action.target, chunks, hosts);
                 found = new Observation(problem(action.target, "载体受理归属已变化"), candidate);
-            } else found = find(world, action.target, chunks, false, hosts);
+            } else found = find(world, action.target, chunks, false, hosts, binding);
             if (found == null || !(found.entity instanceof IInventory))
                 return new Outcome(Disposition.UNCHANGED, false, Collections.emptyList(), Collections.emptyList(), "车辆库存载体已变化，保留内容");
             Entity entity = found.entity;
             return ForgeInventoryConstruction.executeInventory(action, (IInventory) entity,
                 () -> observe(world, action.target, chunks, false, binding, hosts),
-                () -> ForgeEntityConstruction.usable(entity, chunks, live) && !entity.isDead && world.getEntityByID(entity.getEntityId()) == entity);
+                () -> {
+                    binding.access.require(entity);
+                    return ForgeEntityConstruction.usable(entity, chunks, live) && !entity.isDead
+                        && world.getEntityByID(entity.getEntityId()) == entity;
+                });
         }
-        Actual before = observe(world, action.target, chunks, false, null, hosts);
+        Actual before = observe(world, action.target, chunks, false, binding, hosts);
         if (!before.problem.isEmpty() || !before.replaceable || !before.solidSupport || !Objects.equals(before.state, action.expected.state))
             return new Outcome(Disposition.UNCHANGED, false, Collections.emptyList(), Collections.emptyList(), "车辆现场已变化，保留现场");
         Outcome custom = hosts.adapter(action.identity).execute(world, action, chunks, live, hosts);
@@ -275,12 +291,13 @@ public final class ForgeVehicleConstruction {
         hosts.adapter(action.identity).initializeOwner(entity, player);
         if (!ForgeEntityConstruction.usable(entity, chunks, live)) return unknown("矿车归属初始化期间用途或区块占用已释放，保留预扣待核对");
         hosts.adapter(action.identity).activate(entity);
+        binding.access.require(entity);
         boolean accepted = world.spawnEntityInWorld(entity);
         if (!ForgeEntityConstruction.usable(entity, chunks, live) || !accepted || entity.isDead || world.getEntityByID(entity.getEntityId()) != entity
             || !hosts.adapter(action.identity).ownedBy(entity, player) || !matches(entity, action.target.interpretation, hosts)) return unknown("车辆受理后的身份、完整状态或宿主归属未确认，保留预扣待核对");
-        if (binding != null) binding.accepted(world, action.target, entity, hosts);
+        binding.accepted(world, action.target, entity, hosts);
         if (!ForgeEntityConstruction.usable(entity, chunks, live)) {
-            if (binding != null) binding.clear();
+            binding.clear();
             return unknown("车辆受理期间宿主归属已释放，保留预扣待核对");
         }
         return new Outcome(Disposition.APPLIED, true, action.materials, Collections.emptyList(), "");

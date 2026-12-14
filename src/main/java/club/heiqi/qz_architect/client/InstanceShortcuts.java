@@ -14,7 +14,7 @@ import club.heiqi.qz_architect.core.instance.InstanceFacts;
 import club.heiqi.qz_architect.core.space.SpatialTransform;
 import club.heiqi.qz_architect.core.space.SpatialTransform.Axis;
 import club.heiqi.qz_architect.core.space.SpatialTransform.Frame;
-import club.heiqi.qz_architect.core.tool.SingleplayerSession;
+import club.heiqi.qz_architect.core.tool.ToolSession;
 import cpw.mods.fml.client.registry.ClientRegistry;
 
 /** 原生控制菜单拥有键位；仅消费本工具的注册实例，初始不占用整合包的键盘或鼠标。 */
@@ -174,7 +174,7 @@ final class InstanceShortcuts {
     }
 
     private void transform(InstanceFacts item, Action action) {
-        SingleplayerSession session = client.session();
+        ToolSession session = client.session();
         if (InstanceMovementRules.locked(item, session)) {
             tell("position_locked");
             return;

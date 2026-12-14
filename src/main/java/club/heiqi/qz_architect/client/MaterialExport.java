@@ -9,7 +9,7 @@ import java.util.UUID;
 import java.util.concurrent.Executor;
 import java.util.function.Consumer;
 
-import club.heiqi.qz_architect.core.tool.SingleplayerSession.Outcome;
+import club.heiqi.qz_architect.core.tool.ToolSession.Outcome;
 
 /** 工作台按页交接不可变文字。文件只由客户端串行写队列操作，末页写完才公布正式文件。 */
 public final class MaterialExport implements AutoCloseable {

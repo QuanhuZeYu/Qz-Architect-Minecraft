@@ -17,7 +17,7 @@ import club.heiqi.qz_architect.core.instance.InstanceSnapshot;
 import club.heiqi.qz_architect.core.space.SpatialTransform;
 import club.heiqi.qz_architect.core.space.SpatialTransform.Axis;
 import club.heiqi.qz_architect.core.space.SpatialTransform.Frame;
-import club.heiqi.qz_architect.core.tool.SingleplayerSession;
+import club.heiqi.qz_architect.core.tool.ToolSession;
 import club.heiqi.uilib.ui.reactive.Signal;
 import club.heiqi.uilib.ui.scene.host.ScenePageContext;
 
@@ -35,7 +35,7 @@ final class InstanceInteraction implements AutoCloseable {
     private final Signal<String> availability;
     private final InstancePort port;
     private final PanelText text;
-    private final SingleplayerSession session;
+    private final ToolSession session;
     private final int dimension;
     private InstanceSnapshot instanceSnapshot;
     private Map<UUID, ConstructionStatus> constructionSnapshot;
@@ -251,11 +251,11 @@ final class InstanceInteraction implements AutoCloseable {
                 .contentAvailable();
     }
 
-    void move(long[] anchor, Consumer<SingleplayerSession.Outcome<UUID>> completed) {
+    void move(long[] anchor, Consumer<ToolSession.Outcome<UUID>> completed) {
         InstanceFacts expected = facts.get();
         poll();
         if (!canMove() || expected == null) {
-            completed.accept(SingleplayerSession.Outcome.failed(text.text("position_locked")));
+            completed.accept(ToolSession.Outcome.failed(text.text("position_locked")));
             return;
         }
         submit(
@@ -405,17 +405,17 @@ final class InstanceInteraction implements AutoCloseable {
         });
     }
 
-    private void submit(String pending, String success, Consumer<Consumer<SingleplayerSession.Outcome<UUID>>> action) {
+    private void submit(String pending, String success, Consumer<Consumer<ToolSession.Outcome<UUID>>> action) {
         submit(pending, success, action, result -> {});
     }
 
-    private void submit(String pending, String success, Consumer<Consumer<SingleplayerSession.Outcome<UUID>>> action,
-        Consumer<SingleplayerSession.Outcome<UUID>> completed) {
+    private void submit(String pending, String success, Consumer<Consumer<ToolSession.Outcome<UUID>>> action,
+        Consumer<ToolSession.Outcome<UUID>> completed) {
         cancelConfirm();
         operating.set(true);
         problem.set("");
         notice.set(pending);
-        Consumer<SingleplayerSession.Outcome<UUID>> reply = result -> port.post(() -> {
+        Consumer<ToolSession.Outcome<UUID>> reply = result -> port.post(() -> {
             if (!current()) return;
             // 事实以服务端快照为准，失败时展示原因；页面或世界失效后丢弃回执。
             operating.set(false);
@@ -430,7 +430,7 @@ final class InstanceInteraction implements AutoCloseable {
             operating.set(false);
             notice.set("");
             problem.set(error.getMessage());
-            completed.accept(SingleplayerSession.Outcome.failed(error.getMessage()));
+            completed.accept(ToolSession.Outcome.failed(error.getMessage()));
         }
     }
 

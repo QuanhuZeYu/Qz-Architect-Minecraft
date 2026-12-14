@@ -9,7 +9,7 @@ import net.minecraft.util.Vec3;
 import club.heiqi.qz_architect.client.ui.ToolPanels;
 import club.heiqi.qz_architect.client.ui.ToolText;
 import club.heiqi.qz_architect.core.instance.InstanceFacts;
-import club.heiqi.qz_architect.core.tool.SingleplayerSession;
+import club.heiqi.qz_architect.core.tool.ToolSession;
 import club.heiqi.qz_architect.platform.forge.ArchitectTools;
 
 /** 一客户端一选区；请求使用右键触发时复制的位置和方向快照。 */
@@ -258,7 +258,7 @@ public final class ToolController {
         if (captureState != CaptureState.EDITING) throw new IllegalStateException(ToolText.text("submitted"));
         String problem = captureProblem();
         if (!problem.isEmpty()) throw new IllegalArgumentException(problem);
-        SingleplayerSession session = runtime.session();
+        ToolSession session = runtime.session();
         if (session == null || !session.ready()) throw new IllegalStateException(sessionProblem(session));
         final UUID submitted = draftId;
         captureState = CaptureState.WAITING;
@@ -318,7 +318,7 @@ public final class ToolController {
             movement.submit();
             return;
         }
-        SingleplayerSession session = runtime.session();
+        ToolSession session = runtime.session();
         if (session == null || !session.ready()) {
             ClientRuntime.tell(sessionProblem(session));
             return;
@@ -334,7 +334,7 @@ public final class ToolController {
         ToolPanels.openLibrary(runtime, placementTarget(), look());
     }
 
-    private void interact(Minecraft mc, SingleplayerSession session) {
+    private void interact(Minecraft mc, ToolSession session) {
         Vec3 eye = mc.thePlayer.getPosition(1);
         double reach = mc.playerController.getBlockReachDistance();
         MovingObjectPosition hit = mc.thePlayer.rayTrace(reach, 1);
@@ -351,7 +351,7 @@ public final class ToolController {
         ToolPanels.openInstance(runtime, instance);
     }
 
-    public static String sessionProblem(SingleplayerSession session) {
+    public static String sessionProblem(ToolSession session) {
         if (session != null && !session.problem()
             .isEmpty()) return session.problem();
         if (session == null || !session.active()) return ToolText.text("disabled");

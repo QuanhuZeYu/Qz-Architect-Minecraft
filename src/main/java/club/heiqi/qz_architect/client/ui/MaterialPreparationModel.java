@@ -9,7 +9,7 @@ import club.heiqi.qz_architect.core.instance.InstanceFacts;
 import club.heiqi.qz_architect.core.instance.Materials;
 import club.heiqi.qz_architect.core.library.BlueprintIdentity;
 import club.heiqi.qz_architect.core.material.MaterialPreparation;
-import club.heiqi.qz_architect.core.tool.SingleplayerSession;
+import club.heiqi.qz_architect.core.tool.ToolSession;
 import club.heiqi.qz_architect.platform.forge.ArchitectDiagnostics;
 import club.heiqi.qz_architect.platform.forge.MaterialPresentation;
 import club.heiqi.uilib.ui.reactive.Signal;
@@ -38,7 +38,7 @@ final class MaterialPreparationModel implements AutoCloseable {
     private final InstanceInteraction instance;
     private final MaterialSupplyModel supply;
     private final InstancePort port;
-    private final SingleplayerSession session;
+    private final ToolSession session;
     private BlueprintIdentity content;
     private String query = "", cursor, requestedCursor;
     private int language;
@@ -48,7 +48,7 @@ final class MaterialPreparationModel implements AutoCloseable {
     private club.heiqi.qz_architect.core.space.SpatialTransform targetTransform;
     private Tracking tracking;
     private boolean pending = true, inFlight, closed, contentAvailable, active, scheduled;
-    private SingleplayerSession.Query subscription = SingleplayerSession.Query.NONE;
+    private ToolSession.Query subscription = ToolSession.Query.NONE;
     private ViewProbe probe;
 
     MaterialPreparationModel(ScenePageContext page, InstanceInteraction instance, MaterialSupplyModel supply,
@@ -359,8 +359,8 @@ final class MaterialPreparationModel implements AutoCloseable {
 
     private void cancelReading() {
         version++;
-        SingleplayerSession.Query previous = subscription;
-        subscription = SingleplayerSession.Query.NONE;
+        ToolSession.Query previous = subscription;
+        subscription = ToolSession.Query.NONE;
         previous.close();
         inFlight = false;
         loading.set(false);
@@ -377,9 +377,9 @@ final class MaterialPreparationModel implements AutoCloseable {
             tracing.sample("dispatch", snapshot.get());
         }
         try {
-            java.util.function.Consumer<SingleplayerSession.Outcome<MaterialPresentation.Page>> reply =
+            java.util.function.Consumer<ToolSession.Outcome<MaterialPresentation.Page>> reply =
                 outcome -> port.post(() -> receipt.accept(outcome));
-            SingleplayerSession.Query opened;
+            ToolSession.Query opened;
             if (searching()) {
                 Materials.Source source = held.get();
                 MaterialSearch search = new MaterialSearch(port, instance.id, filter.get(),
@@ -392,8 +392,8 @@ final class MaterialPreparationModel implements AutoCloseable {
             } else if (receipt.totalReference) {
                 opened = MaterialReferenceQuery.open(session, instance.id, query, receipt.pageCursor, receipt.requestedTracking,
                     result -> reply.accept(result.success()
-                        ? SingleplayerSession.Outcome.ok(MaterialPresentation.plain(result.value))
-                        : SingleplayerSession.Outcome.failed(result.error)));
+                        ? ToolSession.Outcome.ok(MaterialPresentation.plain(result.value))
+                        : ToolSession.Outcome.failed(result.error)));
             } else {
                 opened = port.materialPreparationPresentation(instance.id, query, filter.get(), receipt.pageCursor, reply);
             }
@@ -429,7 +429,7 @@ final class MaterialPreparationModel implements AutoCloseable {
             return !closed && active && instance.current() && requested == version;
         }
 
-        void accept(SingleplayerSession.Outcome<MaterialPresentation.Page> outcome) {
+        void accept(ToolSession.Outcome<MaterialPresentation.Page> outcome) {
             if (!current()) return;
             instance.poll();
             poll(active);

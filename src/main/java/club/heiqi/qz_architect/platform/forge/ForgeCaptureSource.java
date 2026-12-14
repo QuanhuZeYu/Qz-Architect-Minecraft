@@ -5,6 +5,8 @@ import java.io.DataOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.util.ArrayList;
+import java.util.UUID;
+import java.util.function.BooleanSupplier;
 
 import net.minecraft.block.Block;
 import net.minecraft.init.Blocks;
@@ -70,6 +72,7 @@ public final class ForgeCaptureSource implements CaptureJob.Source {
     private static final club.heiqi.qz_architect.core.content.ContentRegistry<BlockSnapshot> SNAPSHOTS = new club.heiqi.qz_architect.core.content.ContentRegistry<>("capture:block-snapshot");
     public static void registerSnapshot(String identity, String provider, String replaces, BlockSnapshot snapshot) { SNAPSHOTS.register(identity, provider, replaces, snapshot); }
     private final WorldServer world;
+    private final DedicatedAccess access;
     private final CaptureRequest request;
     private ContentRegistry<BlockSnapshot> snapshots;
     private final ForgeVehicleHosts.Snapshot vehicleHosts;
@@ -90,8 +93,13 @@ public final class ForgeCaptureSource implements CaptureJob.Source {
     private long entitySequence;
 
     public ForgeCaptureSource(WorldServer world, CaptureRequest request) {
+        this(world, request, null, () -> false);
+    }
+
+    public ForgeCaptureSource(WorldServer world, CaptureRequest request, UUID actor, BooleanSupplier authorized) {
         this.world = world;
         this.request = request;
+        access = new DedicatedAccess(world, actor, DedicatedAccess.Use.CAPTURE, authorized);
         snapshots = SNAPSHOTS.snapshot();
         vehicleHosts = ForgeVehicleHosts.snapshot();
         chunks = new ForgeConstructionChunks(world);
@@ -159,6 +167,7 @@ public final class ForgeCaptureSource implements CaptureJob.Source {
             int x = Math.toIntExact(request.minX + px * BodyWriter.PAGE_SIZE + cursor / (ny * nz));
             int y = Math.toIntExact(request.minY + py * BodyWriter.PAGE_SIZE + (cursor / nz) % ny);
             int z = Math.toIntExact(request.minZ + pz * BodyWriter.PAGE_SIZE + cursor % nz);
+            access.require(x, y, z);
             // 按当前格位加载区块，加载后重查软预算；窗口最多覆盖当前单元的四个水平区块。
             if (chunk == null || chunk.xPosition != (x >> 4) || chunk.zPosition != (z >> 4)) {
                 chunk = chunk(x >> 4, z >> 4);
@@ -279,11 +288,14 @@ public final class ForgeCaptureSource implements CaptureJob.Source {
         int maxZ = Math.toIntExact(Math.min(request.maxZ, (long) minZ + BodyWriter.PAGE_SIZE - 1));
         for (int x = minX >> 4; x <= maxX >> 4; x++) for (int z = minZ >> 4; z <= maxZ >> 4; z++) {
             if (System.nanoTime() >= deadline) return false;
+            access.require(Math.max(minX, x << 4), minY, Math.max(minZ, z << 4));
             ExtendedBlockStorage[] sections = chunk(x, z).getBlockStorageArray();
             if (System.nanoTime() >= deadline) return false;
             for (int y = minY >> 4; y <= maxY >> 4; y++)
                 if (y >= 0 && y < sections.length && sections[y] != null) return false;
         }
+        // 全空气快路径仍会交付整页；只覆盖当前页，不能用一个角代表整片保护区。
+        access.requireColumns(minX, minZ, maxX, maxZ, minY);
         return true;
     }
 
@@ -350,6 +362,8 @@ public final class ForgeCaptureSource implements CaptureJob.Source {
     private SnapshotBatch collectEntities(long deadline, long availableBytes) throws IOException {
         // 从当前 chunk 的原有分层集合分段提取整数 ID，活跃 Entity 引用留在宿主集合。
         openWindow(entityChunkX, entityChunkZ);
+        access.require(Math.max(Math.toIntExact(request.minX), entityChunkX << 4), Math.toIntExact(request.minY),
+            Math.max(Math.toIntExact(request.minZ), entityChunkZ << 4));
         Chunk chunk = chunk(entityChunkX, entityChunkZ);
         if (System.nanoTime() >= deadline) return null;
         ArrayList<EntityCell> snapshots = new ArrayList<>();
@@ -390,10 +404,12 @@ public final class ForgeCaptureSource implements CaptureJob.Source {
                 entityIds.advance();
                 continue;
             }
+            access.require(entity);
             // 已证明的内生seat在本步改采owner完整快照，再沿writer来源UUID持久去重；无证明时保留原实体及来源缺口。
             net.minecraft.entity.Entity owner = vehicleHosts.captureOwner(entity, world, chunk, request);
             boolean derivedBoat = owner != null;
             if (derivedBoat) {
+                access.require(owner);
                 entity = owner; x = owner.posX - request.minX; y = owner.posY - request.minY; z = owner.posZ - request.minZ;
             }
             String identity = net.minecraft.entity.EntityList.getEntityString(entity);

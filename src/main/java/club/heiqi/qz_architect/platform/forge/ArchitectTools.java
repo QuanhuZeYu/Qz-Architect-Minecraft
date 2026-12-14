@@ -7,7 +7,7 @@ import net.minecraftforge.oredict.ShapelessOreRecipe;
 
 import cpw.mods.fml.common.registry.GameRegistry;
 
-/** 单人工具的捕获、浏览与实例交互入口。 */
+/** 捕获、浏览与实例交互工具的注册入口。 */
 public final class ArchitectTools {
 
     public enum Kind {

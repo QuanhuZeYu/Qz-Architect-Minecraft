@@ -6,6 +6,7 @@ import club.heiqi.qz_architect.core.construction.ConstructionFailure;
 import java.lang.reflect.Modifier;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.BooleanSupplier;
 
 import net.minecraft.block.Block;
 import net.minecraft.entity.Entity;
@@ -19,6 +20,7 @@ import net.minecraft.world.chunk.Chunk;
 
 import club.heiqi.qz_architect.core.construction.CreativeRestoreJob;
 import club.heiqi.qz_architect.core.instance.InstanceFacts;
+import club.heiqi.qz_architect.platform.forge.DedicatedAccess;
 import club.heiqi.qz_architect.platform.forge.content.ForgeBlockContent;
 import club.heiqi.qz_architect.platform.forge.content.ForgeBlockContent.RestoreContext;
 import club.heiqi.qz_architect.platform.forge.content.ForgeBlockContent.RestoreTarget;
@@ -33,6 +35,7 @@ final class ForgeCreativeRestoreWorld implements CreativeRestoreJob.WorldAccess 
     private final Thread host = Thread.currentThread();
     private final WorldServer world;
     private final UUID actor;
+    private final DedicatedAccess access;
     private final ForgeBlockContent content;
     private final ForgeConstructionChunks chunks;
     private final ForgeBlockPlacement placement;
@@ -51,10 +54,15 @@ final class ForgeCreativeRestoreWorld implements CreativeRestoreJob.WorldAccess 
     }
 
     ForgeCreativeRestoreWorld(InstanceFacts facts, WorldServer world, UUID actor) {
+        this(facts, world, actor, () -> false);
+    }
+
+    ForgeCreativeRestoreWorld(InstanceFacts facts, WorldServer world, UUID actor, BooleanSupplier authorized) {
         this.actor = actor;
         if (world == null || world.isRemote || world.provider.dimensionId != facts.dimension)
             throw new IllegalArgumentException("创造恢复世界与实例不符");
         this.world = world;
+        access = new DedicatedAccess(world, actor, DedicatedAccess.Use.RESTORE, authorized);
         content = ForgeBlockContent.snapshot();
         connections = new ForgeConnectionChecks(world, facts, content);
         chunks = new ForgeConstructionChunks(world);
@@ -74,6 +82,7 @@ final class ForgeCreativeRestoreWorld implements CreativeRestoreJob.WorldAccess 
     }
 
     private void requireActor() throws IOException {
+        access.requireActive();
         net.minecraft.entity.player.EntityPlayerMP player = ForgeBlockInstallation.requireActor(world, actor);
         if (player != null && !player.capabilities.isCreativeMode)
             throw new ForgeBlockContent.HostEncodingGap("施工作者已离开创造模式，无法执行创造恢复");
@@ -89,6 +98,7 @@ final class ForgeCreativeRestoreWorld implements CreativeRestoreJob.WorldAccess 
     boolean prepare(int stage, int x, int y, int z, long deadline) throws IOException {
         requireHost();
         if (stage == 6) return true;
+        access.require(x, y, z);
         try {
             if (chunk != null && (baseX != (x & ~15) || baseZ != (z & ~15))) {
                 if (!placement.pending()) finishFlush();
@@ -117,9 +127,14 @@ final class ForgeCreativeRestoreWorld implements CreativeRestoreJob.WorldAccess 
     ForgePairInstallation preparePair(club.heiqi.qz_architect.core.construction.ConstructionData.Target group,
         int[] p, int[] q) throws IOException {
         requireHost();
+        access.require(q[0], q[1], q[2]);
         requireActor();
         ensureLightWindow();
-        return new ForgePairInstallation(world, chunks, placement, content, actor, () -> !closed, true,
+        return new ForgePairInstallation(world, chunks, placement, content, actor, () -> {
+            access.require(p[0], p[1], p[2]);
+            access.require(q[0], q[1], q[2]);
+            return !closed;
+        }, true,
             group.members.get(0), p, group.members.get(1), q);
     }
 
@@ -205,6 +220,7 @@ final class ForgeCreativeRestoreWorld implements CreativeRestoreJob.WorldAccess 
     }
 
     private void requirePreviousContext(RestoreContext context) throws IOException {
+        access.require(context.x, context.y, context.z);
         requireActor();
         if (!java.util.Objects.equals(context.actor, actor) || context.content != content || context.world != world || world.getBlock(context.x, context.y, context.z) != context.previousBlock
             || world.getBlockMetadata(context.x, context.y, context.z) != context.previousMetadata
@@ -227,6 +243,7 @@ final class ForgeCreativeRestoreWorld implements CreativeRestoreJob.WorldAccess 
             || world.getTileEntity(context.x, context.y, context.z) != context.replacement)
             throw new IOException("完整替换后的世界主体或目标方块不符");
         if (context.replacement != null) requirePrevious(context.replacement, context.x, context.y, context.z);
+        access.require(context.x, context.y, context.z);
         requireActor();
         content.afterRestore(context, prepared.token);
         requireActor();
@@ -297,6 +314,7 @@ final class ForgeCreativeRestoreWorld implements CreativeRestoreJob.WorldAccess 
         tag.removeTag("PersistentIDLSB");
         Entity entity = EntityList.createEntityFromNBT(tag, world);
         if (entity == null) throw new IOException("实体类型不可用：" + tag.getString("id"));
+        access.require(entity);
         // readFromNBT 按 Pos 重建位置，悬挂实体按 Tile 锚点重建包围盒；生成时沿用该结果。
         if (!world.spawnEntityInWorld(entity))
             throw new IOException("平台未接受恢复实体：" + tag.getString("id"));

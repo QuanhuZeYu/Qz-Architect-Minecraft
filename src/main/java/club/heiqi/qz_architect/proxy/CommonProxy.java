@@ -7,17 +7,21 @@ import net.minecraft.server.MinecraftServer;
 import club.heiqi.qz_architect.core.construction.SiteInspection;
 import club.heiqi.qz_architect.core.library.BlueprintIdentity;
 import club.heiqi.qz_architect.core.material.MaterialDemand;
-import club.heiqi.qz_architect.core.tool.SingleplayerSession;
+import club.heiqi.qz_architect.core.tool.ToolSession;
+import club.heiqi.qz_architect.platform.forge.DedicatedHost;
 import club.heiqi.qz_architect.platform.forge.ServerRuntime;
+import club.heiqi.qz_architect.platform.forge.remote.ClientPeer;
+import club.heiqi.qz_architect.platform.forge.remote.ForgeLink;
 import club.heiqi.qz_architect.platform.forge.dev.CaptureDevCommand;
 import club.heiqi.qz_architect.platform.forge.dev.CardInspectCommand;
 import cpw.mods.fml.common.event.FMLInitializationEvent;
 import cpw.mods.fml.common.event.FMLServerStartingEvent;
 
-/** 公共侧装配私有单人服务器会话，由客户端代理提供宿主判定。 */
+/** 独立服与未公开的内置服分别装配；内置服一旦公开，不再提供工具会话。 */
 public class CommonProxy {
 
     private volatile ServerRuntime runtime;
+    private DedicatedHost dedicated;
 
     public void useTool(club.heiqi.qz_architect.platform.forge.ArchitectTools.Kind kind,
         net.minecraft.entity.player.EntityPlayer player) {}
@@ -29,6 +33,7 @@ public class CommonProxy {
         } catch (IOException error) {
             throw new IllegalStateException("无法加载建筑师诊断配置", error);
         }
+        ForgeLink.register();
         club.heiqi.qz_architect.platform.forge.ArchitectTools.register();
     }
 
@@ -46,55 +51,85 @@ public class CommonProxy {
         return false;
     }
 
-    public SingleplayerSession session() {
+    protected ClientPeer remote() {
+        return null;
+    }
+
+    private ClientPeer remote(ToolSession expected) {
+        ClientPeer peer = remote();
+        return peer != null && expected != null && peer.session() == expected ? peer : null;
+    }
+
+    public ToolSession session() {
+        ClientPeer peer = remote();
+        if (peer != null) return peer.session();
         ServerRuntime current = runtime;
         return current == null ? null : current.session();
     }
 
-    public void blueprintCaptured(SingleplayerSession session, BlueprintIdentity content) {}
+    public void blueprintCaptured(ToolSession session, BlueprintIdentity content) {}
 
     /** 整份像素所有权随提交交给现有服务器命令通道。 */
-    public void publishCover(SingleplayerSession expected, BlueprintIdentity content, int side, byte[] rgba,
-        java.util.function.Consumer<SingleplayerSession.Outcome<BlueprintIdentity>> reply) {
+    public void publishCover(ToolSession expected, BlueprintIdentity content, int side, byte[] rgba,
+        java.util.function.Consumer<ToolSession.Outcome<BlueprintIdentity>> reply) {
+        ClientPeer peer = remote(expected);
+        if (peer != null) {
+            peer.publishCover(content, side, rgba, reply);
+            return;
+        }
         ServerRuntime current = runtime;
         if (current == null || current.session() != expected) throw new IllegalStateException("蓝图库会话已变化");
         current.publishCover(expected, content, side, rgba, reply);
     }
 
-    public SingleplayerSession.Query materialUse(SingleplayerSession expected, java.util.UUID instance, long revision,
-        MaterialDemand.Row material, java.util.function.Consumer<SingleplayerSession.Outcome<SiteInspection.Cell>> reply) {
+    public ToolSession.Query materialUse(ToolSession expected, java.util.UUID instance, long revision,
+        MaterialDemand.Row material, java.util.function.Consumer<ToolSession.Outcome<SiteInspection.Cell>> reply) {
+        ClientPeer peer = remote(expected);
+        if (peer != null) return peer.commands().materialUse(expected, instance, revision, material, reply);
         ServerRuntime current = runtime;
         if (current == null || current.session() != expected) {
-            reply.accept(SingleplayerSession.Outcome.failed("材料查询会话已变化"));
-            return SingleplayerSession.Query.NONE;
+            reply.accept(ToolSession.Outcome.failed("材料查询会话已变化"));
+            return ToolSession.Query.NONE;
         }
         return current.queryMaterialUse(expected, instance, revision, material, reply);
     }
 
-    public SingleplayerSession.Query materialPreparationPresentation(SingleplayerSession expected, java.util.UUID instance,
+    public ToolSession.Query materialPreparationPresentation(ToolSession expected, java.util.UUID instance,
         String query, club.heiqi.qz_architect.core.material.MaterialPreparation.Filter filter, String cursor,
-        java.util.function.Consumer<SingleplayerSession.Outcome<club.heiqi.qz_architect.platform.forge.MaterialPresentation.Page>> reply) {
+        java.util.function.Consumer<ToolSession.Outcome<club.heiqi.qz_architect.platform.forge.MaterialPresentation.Page>> reply) {
+        ClientPeer peer = remote(expected);
+        if (peer != null) return peer.commands().materialPreparationPresentation(expected, instance, query, filter, cursor, reply);
         ServerRuntime current = runtime;
         if (current == null || current.session() != expected) {
-            reply.accept(SingleplayerSession.Outcome.failed("材料查询会话已变化"));
-            return SingleplayerSession.Query.NONE;
+            reply.accept(ToolSession.Outcome.failed("材料查询会话已变化"));
+            return ToolSession.Query.NONE;
         }
         return current.queryMaterialPreparation(expected, instance, query, filter, cursor, reply);
     }
 
-    public SingleplayerSession.Query constructionPresentation(SingleplayerSession expectedSession, java.util.UUID instance,
+    public ToolSession.Query constructionPresentation(ToolSession expectedSession, java.util.UUID instance,
         club.heiqi.qz_architect.core.construction.ConstructionStatus expectedStatus, int firstRow,
-        java.util.function.Consumer<SingleplayerSession.Outcome<club.heiqi.qz_architect.platform.forge.MaterialPresentation.UsagePage>> reply) {
+        java.util.function.Consumer<ToolSession.Outcome<club.heiqi.qz_architect.platform.forge.MaterialPresentation.UsagePage>> reply) {
+        ClientPeer peer = remote(expectedSession);
+        if (peer != null) return peer.commands().constructionPresentation(expectedSession, instance, expectedStatus, firstRow, reply);
         ServerRuntime current = runtime;
         if (current == null || current.session() != expectedSession) {
-            reply.accept(SingleplayerSession.Outcome.failed("材料查询会话已变化"));
-            return SingleplayerSession.Query.NONE;
+            reply.accept(ToolSession.Outcome.failed("材料查询会话已变化"));
+            return ToolSession.Query.NONE;
         }
         return current.queryConstructionPresentation(expectedSession, instance, expectedStatus, firstRow, reply);
     }
 
     public void starting(FMLServerStartingEvent event) {
         MinecraftServer server = event.getServer();
+        if (server.isDedicatedServer()) {
+            try {
+                dedicated = new DedicatedHost(event, gameRoot());
+            } catch (IOException failure) {
+                throw new IllegalStateException("无法建立建筑师专服宿主", failure);
+            }
+            return;
+        }
         if (!server.isSinglePlayer() || !privateSingleplayer(server)) return;
         try {
             runtime = new ServerRuntime(
@@ -112,6 +147,10 @@ public class CommonProxy {
     }
 
     public void stopping() {
+        if (dedicated != null) {
+            dedicated.close();
+            dedicated = null;
+        }
         ServerRuntime previous = runtime;
         runtime = null;
         if (previous != null) previous.shutdown();

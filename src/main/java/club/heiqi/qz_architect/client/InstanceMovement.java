@@ -14,7 +14,7 @@ import club.heiqi.qz_architect.client.ui.ToolText;
 import club.heiqi.qz_architect.core.instance.InstanceFacts;
 import club.heiqi.qz_architect.core.space.SpatialTransform;
 import club.heiqi.qz_architect.core.space.SpatialTransform.Axis;
-import club.heiqi.qz_architect.core.tool.SingleplayerSession;
+import club.heiqi.qz_architect.core.tool.ToolSession;
 import club.heiqi.qz_architect.platform.forge.ArchitectTools;
 
 /** 抓取持有本地预览覆盖；右键冻结坐标并单次提交，实例事实由服务器裁决。 */
@@ -30,7 +30,7 @@ final class InstanceMovement {
     private static final class Grab {
 
         final UUID id;
-        final SingleplayerSession session;
+        final ToolSession session;
         final World world;
         final EntityPlayer player;
         final ItemStack tool;
@@ -43,7 +43,7 @@ final class InstanceMovement {
         SpatialTransform preview;
         boolean waiting;
 
-        Grab(SingleplayerSession session, Minecraft mc, InstanceFacts facts, InstanceSnap snap) {
+        Grab(ToolSession session, Minecraft mc, InstanceFacts facts, InstanceSnap snap) {
             id = facts.id;
             this.snap = snap;
             returnToPanel = mc.currentScreen != null;
@@ -103,7 +103,7 @@ final class InstanceMovement {
 
     void begin(InstanceFacts expected, InstanceSnap snap) {
         Minecraft mc = Minecraft.getMinecraft();
-        SingleplayerSession session = runtime.session();
+        ToolSession session = runtime.session();
         if (!holdingTool() || session == null || !session.ready())
             throw new IllegalStateException(ToolText.text("position_tool_required"));
         UUID id = expected.id;

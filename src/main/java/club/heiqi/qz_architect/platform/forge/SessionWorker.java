@@ -1,107 +1,179 @@
 package club.heiqi.qz_architect.platform.forge;
 
-import java.util.concurrent.ArrayBlockingQueue;
+import java.util.ArrayDeque;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.AbstractExecutorService;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.Semaphore;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
-/** 会话用途按声明并行度执行；接纳数量有界，全部已接纳任务退出后才清理用途。 */
-final class SessionWorker extends ThreadPoolExecutor {
+/** 每名玩家有自己的准入与关闭屏障；同用途共用线程，每个执行位轮转一片再排尾。 */
+final class SessionWorker extends AbstractExecutorService {
 
-    private final Semaphore slots;
+    private static final Map<String, ThreadPoolExecutor> POOLS = new ConcurrentHashMap<>();
+    private final ThreadPoolExecutor pool;
+    private final ArrayDeque<Runnable> waiting = new ArrayDeque<>();
     private final String purpose;
+    private final int capacity, width;
     private final Runnable drained;
-    private Runnable cleanup = () -> {};
+    private int running, admitted;
+    private boolean closed, terminated;
+    private Runnable cleanup;
 
     SessionWorker(String name, String purpose, int pending, Runnable drained) {
         this(name, purpose, pending, 1, drained);
     }
 
     SessionWorker(String name, String purpose, int pending, int parallelism, Runnable drained) {
-        super(parallelism, parallelism, 0, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(pending + 1), runnable -> {
-            Thread thread = new Thread(runnable, name);
-            thread.setDaemon(false);
-            return thread;
-        }, new AbortPolicy());
         this.purpose = purpose;
-        this.slots = new Semaphore(pending);
+        this.capacity = pending;
+        this.width = parallelism;
         this.drained = drained;
+        pool = POOLS.computeIfAbsent(name, key -> {
+            // 队列中每个会话至多 width 个执行位；后台没有玩家对象或世界的常驻引用。
+            ThreadPoolExecutor shared = new ThreadPoolExecutor(parallelism, parallelism, 2, TimeUnit.SECONDS,
+                new LinkedBlockingQueue<>(), action -> {
+                    Thread thread = new Thread(action, key);
+                    thread.setDaemon(false);
+                    return thread;
+                });
+            shared.allowCoreThreadTimeOut(true);
+            return shared;
+        });
     }
 
     @Override
     public synchronized void execute(Runnable action) {
-        if (isShutdown() || !slots.tryAcquire()) throw new RejectedExecutionException(busyMessage());
-        try {
-            super.execute(() -> {
-                try {
-                    action.run();
-                } finally {
-                    slots.release();
-                }
-            });
-        } catch (RuntimeException | Error failure) {
-            slots.release();
-            throw failure;
-        }
+        java.util.Objects.requireNonNull(action);
+        if (closed || admitted >= capacity) throw new RejectedExecutionException(busyMessage());
+        admitted++;
+        enqueue(() -> {
+            try {
+                action.run();
+            } finally {
+                completed();
+            }
+        });
     }
 
-    /** 一个逻辑任务只占一个位置，续片排到队尾；关闭或异常由同一工作者释放用途。 */
-    synchronized void executeSlices(java.util.function.BooleanSupplier step, Runnable cleanup) {
-        if (isShutdown() || !slots.tryAcquire()) throw new RejectedExecutionException(busyMessage());
-        class Task implements Runnable {
-
+    /** 一个逻辑任务只占一个位置；分片续行期间不归还该位置。 */
+    synchronized void executeSlices(java.util.function.BooleanSupplier step, Runnable release) {
+        if (closed || admitted >= capacity) throw new RejectedExecutionException(busyMessage());
+        admitted++;
+        class Slice implements Runnable {
             @Override
             public void run() {
-                boolean continued = false;
+                boolean yielded = false;
                 try {
-                    if (!step.getAsBoolean()) continued = continueSlice(this);
+                    if (!step.getAsBoolean()) {
+                        synchronized (SessionWorker.this) {
+                            if (!closed) {
+                                waiting.addLast(this);
+                                yielded = true;
+                            }
+                        }
+                    }
                 } finally {
-                    if (!continued) try {
-                        cleanup.run();
-                    } finally {
-                        slots.release();
+                    if (!yielded) {
+                        try {
+                            release.run();
+                        } finally {
+                            completed();
+                        }
                     }
                 }
             }
         }
-        try {
-            super.execute(new Task());
-        } catch (RuntimeException | Error error) {
-            slots.release();
-            throw error;
+        enqueue(new Slice());
+    }
+
+    private synchronized void completed() {
+        admitted--;
+    }
+
+    private void enqueue(Runnable task) {
+        waiting.addLast(task);
+        dispatch();
+    }
+
+    private void dispatch() {
+        if (running < width && !waiting.isEmpty()) {
+            Runnable task = waiting.removeFirst();
+            running++;
+            pool.execute(() -> {
+                try {
+                    task.run();
+                } finally {
+                    synchronized (SessionWorker.this) {
+                        running--;
+                        dispatch();
+                    }
+                }
+            });
+        } else if (closed && running == 0 && cleanup != null) {
+            Runnable last = cleanup;
+            cleanup = null;
+            pool.execute(() -> terminate(last));
         }
     }
 
-    private synchronized boolean continueSlice(Runnable task) {
-        if (isShutdown()) return false;
-        super.execute(task);
-        return true;
+    private void terminate(Runnable last) {
+        try {
+            last.run();
+        } finally {
+            synchronized (this) {
+                terminated = true;
+                notifyAll();
+            }
+            drained.run();
+        }
     }
 
     String busyMessage() {
         return purpose + "任务队列已满或已关闭，请稍后重试";
     }
 
-    /** 关闭与接纳互斥；终止屏障确保多个工作者全部退出后再释放共享用途。 */
-    synchronized void finish(Runnable cleanup) {
-        if (isShutdown()) return;
-        this.cleanup = cleanup;
-        super.shutdown();
-    }
-
-    @Override
-    protected void terminated() {
-        // 空线程池可能在宿主调用shutdown时立即终止；文件清理始终留在后台执行。
-        java.util.concurrent.ForkJoinPool.commonPool().execute(() -> {
-            try { cleanup.run(); }
-            finally { drained.run(); }
-        });
-        super.terminated();
+    synchronized void finish(Runnable action) {
+        if (closed) return;
+        closed = true;
+        cleanup = action;
+        dispatch();
     }
 
     @Override
     public void shutdown() {
         finish(() -> {});
+    }
+
+    @Override
+    public List<Runnable> shutdownNow() {
+        // 已受理的工作持有文件租约，必须经所属任务归还。
+        shutdown();
+        return Collections.emptyList();
+    }
+
+    @Override
+    public synchronized boolean isShutdown() {
+        return closed;
+    }
+
+    @Override
+    public synchronized boolean isTerminated() {
+        return terminated;
+    }
+
+    @Override
+    public synchronized boolean awaitTermination(long timeout, TimeUnit unit) throws InterruptedException {
+        long remaining = unit.toNanos(timeout);
+        long start = System.nanoTime();
+        while (!terminated && remaining > 0) {
+            TimeUnit.NANOSECONDS.timedWait(this, remaining);
+            remaining = unit.toNanos(timeout) - (System.nanoTime() - start);
+        }
+        return terminated;
     }
 }

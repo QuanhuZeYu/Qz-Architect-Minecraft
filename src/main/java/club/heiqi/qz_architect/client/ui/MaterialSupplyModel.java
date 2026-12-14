@@ -6,7 +6,7 @@ import java.util.function.Consumer;
 
 import club.heiqi.qz_architect.core.instance.Materials;
 import club.heiqi.qz_architect.core.material.MaterialPreparation;
-import club.heiqi.qz_architect.core.tool.SingleplayerSession;
+import club.heiqi.qz_architect.core.tool.ToolSession;
 import club.heiqi.uilib.ui.reactive.Signal;
 import club.heiqi.uilib.ui.scene.host.ScenePageContext;
 
@@ -22,7 +22,7 @@ final class MaterialSupplyModel implements AutoCloseable {
     final Signal<Integer> index;
     private final InstanceInteraction instance;
     private final InstancePort port;
-    private final SingleplayerSession session;
+    private final ToolSession session;
     private String cursor, requestedCursor;
     private int requestedIndex;
     private long version;
@@ -206,13 +206,13 @@ final class MaterialSupplyModel implements AutoCloseable {
         transfer(false, reply -> session.withdrawMaterial(instance.id, item.key, amount, revision, reply));
     }
 
-    private void transfer(boolean fill, Consumer<Consumer<SingleplayerSession.Outcome<Materials.Result>>> action) {
+    private void transfer(boolean fill, Consumer<Consumer<ToolSession.Outcome<Materials.Result>>> action) {
         instance.operating.set(true);
         moving.set(true);
         filling.set(fill);
         problem.set("");
         result.set(null);
-        Consumer<SingleplayerSession.Outcome<Materials.Result>> reply = outcome -> port.post(() -> {
+        Consumer<ToolSession.Outcome<Materials.Result>> reply = outcome -> port.post(() -> {
             if (closed || !instance.current()) return;
             instance.operating.set(false);
             moving.set(false);

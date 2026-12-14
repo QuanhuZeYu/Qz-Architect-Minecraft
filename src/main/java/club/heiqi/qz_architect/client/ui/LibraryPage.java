@@ -14,7 +14,7 @@ import club.heiqi.qz_architect.client.ClientRuntime;
 import club.heiqi.qz_architect.core.instance.InstanceFacts;
 import club.heiqi.qz_architect.core.library.BlueprintSummary;
 import club.heiqi.qz_architect.core.space.SpatialTransform;
-import club.heiqi.qz_architect.core.tool.SingleplayerSession;
+import club.heiqi.qz_architect.core.tool.ToolSession;
 import club.heiqi.uilib.host.client.image.MinecraftImageServices;
 import club.heiqi.uilib.ui.host.minecraft.MinecraftSceneScreen;
 import club.heiqi.uilib.ui.reactive.ReadableSignal;
@@ -49,7 +49,7 @@ final class LibraryPage {
         World world = mc.theWorld;
         EntityPlayer player = mc.thePlayer;
         int dimension = player.dimension;
-        SingleplayerSession session = client.session();
+        ToolSession session = client.session();
         long[] point = target.clone();
         double[] direction = look.clone();
         client.enqueueUi(() -> {
@@ -285,7 +285,7 @@ final class LibraryPage {
             ui.choice(scope, () -> ToolText.trackedText("library_only_favorites"), model.favoritesOnly,
                 SceneCommand.of(this::interactive, () -> model.favorites(true)));
             ui.text(scope, () -> {
-                SingleplayerSession.LibraryPage result = model.results.get();
+                ToolSession.LibraryPage result = model.results.get();
                 if (result.unreadable.isEmpty()) return ToolText.trackedText("library_result_count", result.cards.size());
                 return ToolText.trackedText("library_mixed_count", result.cards.size(), result.unreadable.size());
             }, true);
@@ -294,7 +294,7 @@ final class LibraryPage {
                 if (!model.ready.get()) return model.availability();
                 if (model.loading.get()) return ToolText.trackedText("loading");
                 if (!model.queryProblem.get().isEmpty()) return model.queryProblem.get();
-                SingleplayerSession.LibraryPage result = model.results.get();
+                ToolSession.LibraryPage result = model.results.get();
                 if (!result.cards.isEmpty() || !result.unreadable.isEmpty()) return "";
                 return ToolText.trackedText(model.favoritesOnly.get() ? "library_favorites_empty" : "empty");
             }, true);
@@ -553,7 +553,7 @@ final class LibraryPage {
                     : "",
                 true);
             SceneNode management = ui.section(body, "interaction_remove_title", "interaction_remove_hint");
-            management.bind(NodeBinding.value(() -> model.instance() != null, SceneNode::visible));
+            management.bind(NodeBinding.value(model::currentDimension, SceneNode::visible));
             ui.text(
                 management,
                 () -> model.instance() != null && !model.canRemove()

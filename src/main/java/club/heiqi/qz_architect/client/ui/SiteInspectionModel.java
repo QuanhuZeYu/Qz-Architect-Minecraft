@@ -10,7 +10,7 @@ import club.heiqi.qz_architect.core.construction.SiteInspection.Cell;
 import club.heiqi.qz_architect.core.construction.SiteInspection.Result;
 import club.heiqi.qz_architect.core.construction.SiteReview;
 import club.heiqi.qz_architect.core.instance.InstanceFacts;
-import club.heiqi.qz_architect.core.tool.SingleplayerSession;
+import club.heiqi.qz_architect.core.tool.ToolSession;
 import club.heiqi.uilib.ui.reactive.Signal;
 import club.heiqi.uilib.ui.scene.host.ScenePageContext;
 
@@ -23,14 +23,14 @@ final class SiteInspectionModel {
     final Signal<Boolean> loading, missed;
     private final InstanceInteraction instance;
     private final InstancePort port;
-    private SingleplayerSession.Query query = SingleplayerSession.Query.NONE;
+    private ToolSession.Query query = ToolSession.Query.NONE;
     private InstanceFacts expected;
     private long generation;
     private final Signal<Boolean> scanning, stopped;
     private final Signal<String> reviewError;
     private final Signal<SiteReview> lastReview;
-    private SingleplayerSession.Query survey = SingleplayerSession.Query.NONE;
-    private AtomicReference<SingleplayerSession.Outcome<SiteReview>> replies;
+    private ToolSession.Query survey = ToolSession.Query.NONE;
+    private AtomicReference<ToolSession.Outcome<SiteReview>> replies;
     private InstanceFacts origin;
     private ConstructionStatus round;
 
@@ -81,7 +81,7 @@ final class SiteInspectionModel {
         round = record();
         scanning.set(true);
         // 每次申请独占一个回执槽。页面只取最新进度，取消后迟到的旧快照没有接收者。
-        AtomicReference<SingleplayerSession.Outcome<SiteReview>> inbox = new AtomicReference<>();
+        AtomicReference<ToolSession.Outcome<SiteReview>> inbox = new AtomicReference<>();
         replies = inbox;
         try {
             survey = port.session().reviewSite(instance.id, origin.revision, inbox::set);
@@ -100,7 +100,7 @@ final class SiteInspectionModel {
 
     private void finishReview() {
         survey.close();
-        survey = SingleplayerSession.Query.NONE;
+        survey = ToolSession.Query.NONE;
         replies = null;
         scanning.set(false);
     }
@@ -122,7 +122,7 @@ final class SiteInspectionModel {
             return;
         }
         if (!reviewing()) return;
-        SingleplayerSession.Outcome<SiteReview> outcome = replies.getAndSet(null);
+        ToolSession.Outcome<SiteReview> outcome = replies.getAndSet(null);
         if (outcome == null) return;
         if (!outcome.success()) {
             finishReview();
@@ -208,12 +208,12 @@ final class SiteInspectionModel {
         }
     }
 
-    private void accept(long token, SingleplayerSession.Outcome<List<Result>> outcome) {
+    private void accept(long token, ToolSession.Outcome<List<Result>> outcome) {
         if (generation != token) return;
         synchronize();
         if (generation != token) return;
         query.close();
-        query = SingleplayerSession.Query.NONE;
+        query = ToolSession.Query.NONE;
         loading.set(false);
         if (!outcome.success()) {
             error.set(outcome.error);
@@ -241,7 +241,7 @@ final class SiteInspectionModel {
     void clearCell() {
         generation++;
         query.close();
-        query = SingleplayerSession.Query.NONE;
+        query = ToolSession.Query.NONE;
         expected = null;
         loading.set(false);
         missed.set(false);

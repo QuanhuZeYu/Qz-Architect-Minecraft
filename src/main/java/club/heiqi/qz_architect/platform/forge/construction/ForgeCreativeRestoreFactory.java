@@ -3,6 +3,7 @@ package club.heiqi.qz_architect.platform.forge.construction;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
 import net.minecraft.world.WorldServer;
@@ -33,10 +34,16 @@ public final class ForgeCreativeRestoreFactory {
     /** 受理时固定施工作者身份，实际玩家只在后续服务器世界调用中解析。 */
     public static CreativeRestoreJob start(InstanceFacts facts, WorldServer world, BlueprintLibrary library,
         ExecutorService worker, JobScheduler scheduler, SnapshotBudget budget, Consumer<CreativeRestoreJob> listener, UUID actor) {
+        return start(facts, world, library, worker, scheduler, budget, listener, actor, () -> false);
+    }
+
+    public static CreativeRestoreJob start(InstanceFacts facts, WorldServer world, BlueprintLibrary library,
+        ExecutorService worker, JobScheduler scheduler, SnapshotBudget budget, Consumer<CreativeRestoreJob> listener,
+        UUID actor, BooleanSupplier authorized) {
         Objects.requireNonNull(facts);
         Objects.requireNonNull(library);
         // 格位使用实例变换，正文以完整来源恢复；已注册语义能力负责可表达方向的变换。
-        ForgeCreativeRestoreWorld access = new ForgeCreativeRestoreWorld(facts, world, actor);
+        ForgeCreativeRestoreWorld access = new ForgeCreativeRestoreWorld(facts, world, actor, authorized);
         String context = "instance=" + facts.id
             + " round="
             + UUID.randomUUID()

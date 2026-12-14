@@ -1,5 +1,6 @@
 package club.heiqi.qz_architect.client;
 
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -119,6 +120,12 @@ final class PreviewCoordinator {
                     mc.thePlayer.posX, mc.thePlayer.posY, mc.thePlayer.posZ) <= distance * distance);
     }
 
+    private Path source(InstanceFacts fact) {
+        if (runtime.remote() == null) return runtime.session().cardFile(fact.content);
+        if (!runtime.remote().available(fact.content)) return null;
+        return runtime.remote().source(fact.content);
+    }
+
     private void reconcile(InstanceFacts fact, Minecraft mc, double distance) {
         PreviewSession preview = instances.get(fact.id);
         if (!wanted(fact, mc, distance)) {
@@ -130,8 +137,10 @@ final class PreviewCoordinator {
             preview = null;
         }
         if (preview == null) {
+            Path available = source(fact);
+            if (available == null) return;
             preview = new PreviewSession(runtime.nextPreviewId(), fact.dimension);
-            preview.source = runtime.session().cardFile(fact.content);
+            preview.source = available;
             preview.expectedContent = fact.content;
             preview.sx = fact.sizeX;
             preview.sy = fact.sizeY;
@@ -231,7 +240,11 @@ final class PreviewCoordinator {
         }
         if (fact != null && runtime.session() != null && runtime.session().ready()) {
             // 身份不因重命名改变，已保存的投影也不必重放；只替换旧路径持有的租约。
-            java.nio.file.Path source = runtime.session().cardFile(fact.content);
+            Path source = source(fact);
+            if (source == null) {
+                runtime.close(session.id);
+                return;
+            }
             if (!source.equals(session.source)) {
                 session.source = source;
                 runtime.retryPreview(fact.id);

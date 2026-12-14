@@ -24,7 +24,7 @@ import club.heiqi.qz_architect.core.instance.InstanceFacts;
 import club.heiqi.qz_architect.core.instance.MaterialContainer;
 import club.heiqi.qz_architect.core.instance.Materials;
 import club.heiqi.qz_architect.core.material.MaterialDemand;
-import club.heiqi.qz_architect.core.tool.SingleplayerSession;
+import club.heiqi.qz_architect.core.tool.ToolSession;
 import club.heiqi.qz_architect.platform.forge.instance.ForgeStoredItems;
 import club.heiqi.qz_architect.platform.forge.MaterialPresentation;
 import club.heiqi.uilib.ui.reactive.Signal;
@@ -50,7 +50,7 @@ final class InstancePage {
         World world = mc.theWorld;
         EntityPlayer player = mc.thePlayer;
         int dimension = player.dimension;
-        SingleplayerSession session = client.session();
+        ToolSession session = client.session();
         client.enqueueUi(() -> {
             if (mc.currentScreen != origin || mc.theWorld != world
                 || mc.thePlayer != player
@@ -146,7 +146,7 @@ final class InstancePage {
     private static final class GamePort implements InstancePort {
 
         private final ClientRuntime client;
-        private final SingleplayerSession session;
+        private final ToolSession session;
         private final World world;
         private final EntityPlayer player;
         private final int dimension;
@@ -183,7 +183,7 @@ final class InstancePage {
         }
 
         @Override
-        public SingleplayerSession session() {
+        public ToolSession session() {
             return session;
         }
 
@@ -227,17 +227,17 @@ final class InstancePage {
         }
 
         @Override
-        public SingleplayerSession.Query materialPreparationPresentation(UUID instance, String query,
+        public ToolSession.Query materialPreparationPresentation(UUID instance, String query,
             club.heiqi.qz_architect.core.material.MaterialPreparation.Filter filter, String cursor,
-            java.util.function.Consumer<SingleplayerSession.Outcome<MaterialPresentation.Page>> reply) {
+            java.util.function.Consumer<ToolSession.Outcome<MaterialPresentation.Page>> reply) {
             if (!current()) throw new IllegalStateException("材料查询页面所属世界已变化");
             return club.heiqi.qz_architect.QzArchitect.proxy.materialPreparationPresentation(session, instance, query, filter, cursor, reply);
         }
 
         @Override
-        public SingleplayerSession.Query constructionPresentation(UUID instance,
+        public ToolSession.Query constructionPresentation(UUID instance,
             club.heiqi.qz_architect.core.construction.ConstructionStatus source, int firstRow,
-            java.util.function.Consumer<SingleplayerSession.Outcome<MaterialPresentation.UsagePage>> reply) {
+            java.util.function.Consumer<ToolSession.Outcome<MaterialPresentation.UsagePage>> reply) {
             if (!current()) throw new IllegalStateException("材料查询页面所属世界已变化");
             return club.heiqi.qz_architect.QzArchitect.proxy.constructionPresentation(session, instance, source, firstRow, reply);
         }
@@ -465,8 +465,8 @@ final class InstancePage {
         }
 
         @Override
-        public SingleplayerSession.Query materialUse(InstanceFacts target, MaterialDemand.Row material,
-            java.util.function.Consumer<SingleplayerSession.Outcome<SiteInspection.Cell>> reply) {
+        public ToolSession.Query materialUse(InstanceFacts target, MaterialDemand.Row material,
+            java.util.function.Consumer<ToolSession.Outcome<SiteInspection.Cell>> reply) {
             return club.heiqi.qz_architect.QzArchitect.proxy
                 .materialUse(session, target.id, target.revision, material, reply);
         }
