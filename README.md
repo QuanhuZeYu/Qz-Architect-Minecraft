@@ -2,6 +2,12 @@
 
 Minecraft 1.7.10 Forge／GTNH 蓝图工具，支持未开放局域网的单人世界和独立服务器。局域网房间不启用建筑师会话。
 
+## 安装
+
+安装 `qz_architect` 主模组和 [Qz-UILib 5.0.0-beta5 的 Forge 1.7.10 完整包](https://github.com/QuanhuZeYu/Qz-UILib/releases/download/5.0.0-beta5/qz-uilib-minecraft-5.0.0-beta5-1.7.10.zip)，保留一份 UniMixins。GTNH 2.9.0 另装 [Compat 1.0.0-beta3](https://github.com/QuanhuZeYu/Qz-UILib-Compat/releases/download/1.0.0-beta3/qz_uilib_compat-1.0.0-beta3.jar)。建筑师核心已包含在主模组中。
+
+按内容选装 `qz_architect_gtnh`（工业设备与管线）或 `qz_architect_building`（建材与装饰），也可同时安装。两端保持同一套组合。首次使用建议新建存档。
+
 ## 独立服务器
 
 客户端和专服安装相同版本的主模组、Qz-UILib 及所用内容扩展。GTNH 环境的两端还要安装配套的 GTNH 与建筑内容模组。游戏连接建立后，两端核对建筑师协议和扩展版本。
@@ -34,7 +40,9 @@ Minecraft 1.7.10 Forge／GTNH 蓝图工具，支持未开放局域网的单人�
 
 材料页可直接筛选尚未备齐、背包可补或已备齐的材料。点物品图标或名称可查看详情、按数量补料或取回，悬停名称可核对注册名、数据值和标签标识。切到「蓝图总需（参考）」只看材料、单位和总需。
 
-摘要按当前结果页的种类计数，背包可补属于缺料的一部分。统计中显示已确认下界，现场未核实时标出估量。补料等待统计完成并由服务端复核，从背包转入或在创造模式生成。「一键补充所需」覆盖所有分页和筛选外的材料。移除实例前停止作业并确认，库存按精确物品种类释放到移除发起者位置。
+摘要按当前结果页的种类计数，背包可补属于缺料的一部分。统计中显示已确认下界，现场未核实时标出估量。补料等待统计完成并由服务端复核，从背包转入或在创造模式生成。「一键补充所需」覆盖所有分页和筛选外的材料。移除实例前停止作业并确认，剩余物品按种类掉落到移除发起者位置。
+
+GT 初装默认关闭。流体和储能补入后不能取回，有余额时也不能移除实例。建议保持这两项关闭。
 
 辅助放置在工作台显式开启：右键可见目标，从背包选择材料并发起单次原版玩家交互，实际结果由游戏服务端裁决；特殊安装能力缺口单独提示。
 
@@ -42,7 +50,7 @@ Minecraft 1.7.10 Forge／GTNH 蓝图工具，支持未开放局域网的单人�
 
 蓝图库位于游戏根 `qz-architect/cards/`，PNG 卡片跨世界共享。单人实例保存在 `<save>/qz-architect/singleplayer-instances.dat`，材料保存在 `<save>/data/qz-architect-instance-materials.dat`，执行记录随世界保存。原地演进保持协议版本和已有资料；旧 `instances.dat` 及库存资料继续保留，读取失败保留原资料并报告原因。
 
-单人捕获默认保存为 `蓝图名称.png`，重名时加短标识。专服传回的卡片按 `UUID.png` 存放，库中仍显示蓝图名称。改名会同步修改文件名，旧卡可在 **管理 → 同步文件名** 单独整理。外部改名或复制后刷新蓝图库，按卡内身份识别。请分享原始 PNG，图片编辑器另存时可能丢失蓝图数据。
+单人捕获默认保存为 `蓝图名称.png`，重名时加短标识。专服传回的卡片按 `UUID.png` 存放，库中仍显示蓝图名称。改名会同步修改文件名，旧卡可在 **管理 → 同步文件名** 单独整理。外部改名或复制后刷新蓝图库，按卡内身份识别。蓝图可能包含容器内的物品。分享前请检查内容并保留原始 PNG，图片编辑器另存时可能丢失蓝图数据。
 
 捕获完成后，客户端根据蓝图原始方向生成等距预览图，自动写入同一张 PNG。蓝图库中点击详情图片可查看大图；没有预览图的旧卡按需补绘，选中后点 **管理 → 更新预览图** 才会写入文件，也可用此操作按当前资源包重新生成。
 
@@ -63,7 +71,7 @@ Minecraft 1.7.10 Forge／GTNH 蓝图工具，支持未开放局域网的单人�
 
 仓库优先使用 `-ParchitectRepository` / `ARCHITECT_REPOSITORY`、`-PuilibRepository` / `UILIB_REPOSITORY`；兼容已忽略的 `addon.local.gradle` 配置。工作站默认发现根 `build/architect-maven` 与 `build/uilib-maven`，不存在时再查 `.local/maven`、`build/maven`。独立 UILib 宿主仓使用 `uilibHostRepository` / `UILIB_HOST_REPOSITORY`。外部 CI 必须配置 `ARCHITECT_REPOSITORY`、`UILIB_REPOSITORY` 仓库变量，并在需要时配置 `UILIB_HOST_REPOSITORY`；这些仓库须包含属性声明的未发布制品。
 
-`build` 检查并打包 Mod；`desktopCheck` 使用 Java 21 编译和检查桌面预览，`desktopGallery` 打开示例。代码职责与契约见下方维护入口，协作约束见[AGENTS.md](AGENTS.md)。游戏行为与性能在目标实例单独验收，游戏启动、部署及发布沿独立授权执行。
+`build` 检查并打包 Mod；`desktopCheck` 使用 Java 21 编译和检查桌面预览，`desktopGallery` 打开示例。代码职责与契约见下方维护入口。游戏行为与性能在目标实例单独验收，游戏启动、部署及发布沿独立授权执行。
 
 ## 维护入口
 
