@@ -25,19 +25,20 @@ public final class ModelBlueprint implements Closeable {
 
     private static final int PAGE = BodyWriter.PAGE_SIZE;
     private final ModelShape shape;
-    private final Interpretation material;
+    private final Interpretation material, trim;
     private final CaptureRequest request;
     private Path directory;
     private BodyWriter writer;
     private BlueprintLibrary.Publication publication;
-    private RecordRef block, preserve;
+    private RecordRef block, accent, preserve;
     private int x, y, z;
     private volatile long written;
     private volatile boolean cancelled;
 
-    public ModelBlueprint(UUID owner, String name, ModelShape shape, Interpretation material) {
+    public ModelBlueprint(UUID owner, String name, ModelShape shape, Interpretation material, Interpretation trim) {
         this.shape = shape;
         this.material = material;
+        this.trim = trim;
         request = new CaptureRequest(owner, "qz:model", name, 0, 0, 0, shape.sizeX - 1, shape.sizeY - 1, shape.sizeZ - 1);
     }
 
@@ -63,6 +64,7 @@ public final class ModelBlueprint implements Closeable {
             writer = new BodyWriter(directory, shape.sizeX, shape.sizeY, shape.sizeZ);
             ContentAssembler entries = new ContentAssembler(writer);
             block = entries.content(material.identity, material.localState);
+            if (shape.accents > 0) accent = entries.content(trim.identity, trim.localState);
             if (shape.blocks < (long) shape.sizeX * shape.sizeY * shape.sizeZ) {
                 preserve = entries.content(BuiltinContentSemantics.PRESERVE, SemanticValue.properties());
             }
@@ -92,6 +94,12 @@ public final class ModelBlueprint implements Closeable {
             }
             for (int j = 1; j < dy; j++) {
                 System.arraycopy(cells, start, cells, start + j * dz, dz);
+            }
+            if (accent != null && y + dy == shape.sizeY) {
+                int top = start + (dy - 1) * dz;
+                for (int k = 0; k < dz; k++) {
+                    if (cells[start + k] == block && shape.accent(x + i, z + k)) cells[top + k] = accent;
+                }
             }
         }
         writer.appendPage(x / PAGE, y / PAGE, z / PAGE, cells);

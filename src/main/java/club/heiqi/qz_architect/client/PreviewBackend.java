@@ -473,6 +473,7 @@ public final class PreviewBackend {
     }
 
     void close() {
+        clearSelection();
         batch.close();
         drawCommands.clear();
         previousCandidates.clear();
@@ -671,22 +672,37 @@ public final class PreviewBackend {
     }
 
     private final CaptureSelectionRenderer captureSelection = new CaptureSelectionRenderer();
+    private final RoadGuideRenderer roadGuide = new RoadGuideRenderer();
 
     /** tick 准备 CPU 几何，GL 回放归 render 阶段。 */
     void prepareSelection(ToolController.Selection selection,
         club.heiqi.qz_architect.core.capture.CaptureProgress progress, double cx, double cy, double cz, int distance) {
+        roadGuide.clear();
         captureSelection.prepare(selection, progress, cx, cy, cz, distance);
+    }
+
+    void prepareRoad(List<long[]> points, long[] aim) {
+        captureSelection.clear();
+        roadGuide.prepare(points, aim);
     }
 
     void clearSelection() {
         captureSelection.clear();
+        roadGuide.clear();
     }
 
     /** 几何批次由自身 backend 回放，并沿用预览的完整状态隔离。 */
     public void selection(double cx, double cy, double cz) {
-        if (!captureSelection.prepared()) return;
-        captureSelection.camera(cx, cy, cz, Math.max(1f, Minecraft.getMinecraft().displayHeight / 720f));
-        state.run(captureSelection);
+        RegionOverlayRenderer road = roadGuide.renderer();
+        if (road == null && !captureSelection.prepared()) return;
+        float scale = Math.max(1f, Minecraft.getMinecraft().displayHeight / 720f);
+        if (road != null) {
+            road.camera(cx, cy, cz, scale);
+            state.run(road);
+        } else {
+            captureSelection.camera(cx, cy, cz, scale);
+            state.run(captureSelection);
+        }
     }
 
     /** 轴向吸附保留另外两轴，落点可能在身后；只有本帧视锥包含框心才能确认。 */

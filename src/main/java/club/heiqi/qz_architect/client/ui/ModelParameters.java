@@ -1,29 +1,35 @@
 package club.heiqi.qz_architect.client.ui;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.EnumMap;
+import java.util.List;
 import java.util.Map;
 
 import club.heiqi.qz_architect.content.ModelShape;
+import club.heiqi.qz_architect.content.PavingPattern;
+import club.heiqi.qz_architect.content.RoadFootprint;
+import club.heiqi.uilib.ui.reactive.ReactiveDomain;
 import club.heiqi.uilib.ui.reactive.ReadableSignal;
 import club.heiqi.uilib.ui.reactive.Signal;
-import club.heiqi.uilib.ui.scene.control.SceneCommand;
-import club.heiqi.uilib.ui.scene.control.SceneField;
 import club.heiqi.uilib.ui.scene.edit.SceneEditState;
 import club.heiqi.uilib.ui.scene.host.ScenePageContext;
-import club.heiqi.uilib.ui.scene.node.SceneNode;
-import club.heiqi.uilib.ui.scene.runtime.NodeBinding;
 
-/** 未提交的文本留在字段里；仅将当前形体的合法数值交给示意图和生成器。 */
+/** 一份建模草稿可以多次回到世界选点。输入状态与界面节点分离，只解析当前形体的有效字段。 */
 final class ModelParameters {
 
-    private enum Dimension {
+    enum Dimension {
         WIDTH("model_width", 9),
         DEPTH("model_depth", 7),
         LENGTH("model_length", 9),
         RADIUS("model_radius", 3),
         HEIGHT("model_height", 5),
         THICKNESS("model_thickness", 1),
-        SHELL("model_shell", 1);
+        SHELL("model_shell", 1),
+        ROAD_WIDTH("model_road_width", 5),
+        BORDER("model_border_width", 0),
+        SCALE("model_scale", 1),
+        RISE("model_rise", 0);
 
         final String label;
         final int initial;
@@ -34,8 +40,9 @@ final class ModelParameters {
         }
     }
 
-    private enum Form {
-        FLOOR("model_floor", Dimension.WIDTH, Dimension.DEPTH, Dimension.THICKNESS),
+    enum Form {
+        FLOOR("model_floor", Dimension.WIDTH, Dimension.DEPTH, Dimension.THICKNESS, Dimension.SCALE),
+        ROAD("model_road", Dimension.ROAD_WIDTH, Dimension.BORDER, Dimension.THICKNESS),
         WALL("model_wall", Dimension.LENGTH, Dimension.HEIGHT, Dimension.THICKNESS),
         CYLINDER("model_cylinder", Dimension.RADIUS, Dimension.HEIGHT, Dimension.SHELL);
 
@@ -48,63 +55,89 @@ final class ModelParameters {
         }
     }
 
-    private final Map<Dimension, SceneEditState> fields = new EnumMap<>(Dimension.class);
-    private final Signal<Form> form;
-    private final Signal<Boolean> alongZ, hollow;
-    private final ReadableSignal<Boolean> busy;
-    final ReadableSignal<ModelShape> shape;
+    enum Anchor {
+        CENTER(0, 0),
+        SOUTH_EAST(1, 1),
+        NORTH_EAST(1, -1),
+        SOUTH_WEST(-1, 1),
+        NORTH_WEST(-1, -1);
 
-    ModelParameters(ScenePageContext page, PanelStyle ui, SceneNode parent, ReadableSignal<Boolean> busy) {
-        this.busy = busy;
-        form = page.domain().signal(Form.FLOOR);
-        alongZ = page.domain().signal(false);
-        hollow = page.domain().signal(false);
-        for (Dimension key : Dimension.values()) {
-            fields.put(key, new SceneEditState(page.domain(), Integer.toString(key.initial)));
+        final int x, z;
+
+        Anchor(int x, int z) {
+            this.x = x;
+            this.z = z;
         }
-        shape = page.domain().computed(page.scope(), this::resolve);
-        SceneNode tabs = ui.tabs(parent);
-        for (Form option : Form.values()) {
-            ui.choice(tabs, () -> ToolText.trackedText(option.label), () -> form.get() == option,
-                SceneCommand.of(() -> !busy.get(), () -> form.set(option)));
+
+        String label() {
+            if (this == CENTER) return ToolText.trackedText("model_center");
+            return (x > 0 ? "+X" : "−X") + (z > 0 ? " +Z" : " −Z");
         }
-        options(ui, parent, Form.WALL, alongZ, "model_x", "model_z");
-        options(ui, parent, Form.CYLINDER, hollow, "model_solid", "model_hollow");
-        SceneNode dimensions = ui.grid(9);
-        parent.add(dimensions);
-        for (Dimension key : Dimension.values()) {
-            SceneEditState field = fields.get(key);
-            SceneNode editor = ui.field(field, () -> new SceneField.Labels(ToolText.trackedText(key.label), "",
-                field.snapshot().get().composing ? "" : problem(key, field.text().get())), busy, submission -> {
-                    String error = problem(key, submission.text);
-                    if (error.isEmpty()) field.accept(submission, submission.text);
-                    else field.reject(submission, error);
-                });
-            dimensions.add(editor.bind(NodeBinding.value(() -> visible(key), SceneNode::visible)));
+
+        static long minimum(long start, int direction, int size) {
+            if (direction == 0) return start - size / 2;
+            return direction > 0 ? start : start - size + 1;
         }
-        ui.label(parent, "model_radius_hint", true)
-            .bind(NodeBinding.value(() -> form.get() == Form.CYLINDER, SceneNode::visible));
     }
 
-    private void options(PanelStyle ui, SceneNode parent, Form owner, Signal<Boolean> option, String first, String second) {
-        SceneNode row = ui.actions(parent);
-        row.bind(NodeBinding.value(() -> form.get() == owner, SceneNode::visible));
-        ui.choice(row, () -> ToolText.trackedText(first), () -> !option.get(),
-            SceneCommand.of(() -> !busy.get(), () -> option.set(false)));
-        ui.choice(row, () -> ToolText.trackedText(second), option,
-            SceneCommand.of(() -> !busy.get(), () -> option.set(true)));
+    final Map<Dimension, SceneEditState> fields = new EnumMap<>(Dimension.class);
+    final Signal<Form> form;
+    final Signal<Anchor> anchor;
+    final Signal<PavingPattern> pattern;
+    final Signal<Boolean> alongZ, hollow;
+    final Signal<List<long[]>> points;
+    final long[] start;
+
+    ModelParameters(ReactiveDomain domain, long[] start) {
+        this.start = start;
+        form = domain.signal(Form.FLOOR);
+        anchor = domain.signal(Anchor.CENTER);
+        pattern = domain.signal(PavingPattern.PLAIN);
+        alongZ = domain.signal(false);
+        hollow = domain.signal(false);
+        points = domain.signal(Collections.singletonList(start));
+        for (Dimension key : Dimension.values()) {
+            fields.put(key, new SceneEditState(domain, Integer.toString(key.initial)));
+        }
     }
 
-    private boolean visible(Dimension key) {
+    void opposite(long[] end) {
+        long dx = end[0] - start[0], dz = end[2] - start[2];
+        fields.get(Dimension.WIDTH).reset(Long.toString(Math.abs(dx) + 1));
+        fields.get(Dimension.DEPTH).reset(Long.toString(Math.abs(dz) + 1));
+        for (Anchor option : Anchor.values()) {
+            if (option.x == (dx < 0 ? -1 : 1) && option.z == (dz < 0 ? -1 : 1)) anchor.set(option);
+        }
+    }
+
+    void undoPoint() {
+        List<long[]> route = points.get();
+        points.set(Collections.unmodifiableList(new ArrayList<>(route.subList(0, route.size() - 1))));
+    }
+
+    boolean visible(Dimension key) {
+        if (key == Dimension.RISE) return true;
         if (key == Dimension.SHELL && !hollow.get()) return false;
+        if (key == Dimension.SCALE && pattern.get() == PavingPattern.PLAIN) return false;
         for (Dimension dimension : form.get().dimensions) {
             if (dimension == key) return true;
         }
         return false;
     }
 
+    boolean needsTrim() {
+        return form.get() == Form.FLOOR && pattern.get() != PavingPattern.PLAIN
+            || form.get() == Form.ROAD && value(Dimension.BORDER) > 0;
+    }
+
     String name() {
-        return ToolText.trackedText(form.get().label);
+        String name = ToolText.trackedText(form.get().label);
+        if (form.get() == Form.FLOOR && needsTrim()) name += " · " + patternName(pattern.get());
+        return name;
+    }
+
+    static String patternName(PavingPattern pattern) {
+        return ToolText.trackedText("model_pattern_" + pattern.name().toLowerCase(java.util.Locale.ROOT));
     }
 
     private int value(Dimension key) {
@@ -115,33 +148,76 @@ final class ModelParameters {
         try {
             return Integer.parseInt(text);
         } catch (NumberFormatException invalid) {
-            return 0;
+            return Integer.MIN_VALUE;
         }
     }
 
-    private String problem(Dimension key, String text) {
-        // 限制单次交互草稿的跨度，圆柱截面计数只需扫过半径，不随柱高增长。
-        int max = key == Dimension.SHELL ? value(Dimension.RADIUS) : 4096;
-        if (max < 1) return "";
+    String problem(Dimension key, String text) {
+        int min = 1, max = RoadFootprint.MAX_SPAN;
+        switch (key) {
+            case RISE:
+                min = -max;
+                break;
+            case SHELL:
+                max = value(Dimension.RADIUS);
+                break;
+            case ROAD_WIDTH:
+                max = RoadFootprint.MAX_WIDTH;
+                break;
+            case BORDER:
+                min = 0;
+                max = (Math.max(1, value(Dimension.ROAD_WIDTH)) - 1) / 2;
+                break;
+            default:
+                break;
+        }
         int parsed = parse(text);
-        return parsed > 0 && parsed <= max ? "" : ToolText.trackedText("model_range", max);
+        return max < min || parsed >= min && parsed <= max ? "" : ToolText.trackedText("model_range", min, max);
     }
 
-    private ModelShape resolve() {
+    private boolean invalid(Dimension key) {
+        SceneEditState field = fields.get(key);
+        return field.snapshot().get().composing || !problem(key, field.text().get()).isEmpty();
+    }
+
+    ReadableSignal<ModelPlacement> placement(ScenePageContext page) {
+        // 厚度、升降、选材变化都不需要重新栅格化路径。
+        ReadableSignal<RoadFootprint> road = page.domain().computed(page.scope(), () -> {
+            if (form.get() != Form.ROAD || invalid(Dimension.ROAD_WIDTH) || invalid(Dimension.BORDER)) return null;
+            return new RoadFootprint(points.get(), value(Dimension.ROAD_WIDTH), value(Dimension.BORDER));
+        });
+        return page.domain().computed(page.scope(), () -> resolve(road));
+    }
+
+    private ModelPlacement resolve(ReadableSignal<RoadFootprint> road) {
         for (Dimension key : form.get().dimensions) {
-            if (!visible(key)) continue;
-            SceneEditState field = fields.get(key);
-            if (field.snapshot().get().composing || !problem(key, field.text().get()).isEmpty()) return null;
+            if (visible(key) && invalid(key)) return null;
         }
+        if (invalid(Dimension.RISE)) return null;
+        long y = start[1] + value(Dimension.RISE);
+        ModelShape shape;
+        Anchor direction = anchor.get();
         switch (form.get()) {
             case FLOOR:
-                return ModelShape.floor(value(Dimension.WIDTH), value(Dimension.DEPTH), value(Dimension.THICKNESS));
+                shape = ModelShape.floor(value(Dimension.WIDTH), value(Dimension.DEPTH), value(Dimension.THICKNESS),
+                    pattern.get(), pattern.get() == PavingPattern.PLAIN ? 1 : value(Dimension.SCALE));
+                break;
+            case ROAD:
+                RoadFootprint route = road.get();
+                if (route == null) return null;
+                shape = ModelShape.road(route, value(Dimension.THICKNESS));
+                return new ModelPlacement(shape, route.minX, y, route.minZ);
             case WALL:
-                return ModelShape.wall(value(Dimension.LENGTH), value(Dimension.HEIGHT), value(Dimension.THICKNESS), alongZ.get());
+                shape = ModelShape.wall(value(Dimension.LENGTH), value(Dimension.HEIGHT), value(Dimension.THICKNESS), alongZ.get());
+                break;
             case CYLINDER:
-                return ModelShape.cylinder(value(Dimension.RADIUS), value(Dimension.HEIGHT), hollow.get() ? value(Dimension.SHELL) : 0);
+                shape = ModelShape.cylinder(value(Dimension.RADIUS), value(Dimension.HEIGHT), hollow.get() ? value(Dimension.SHELL) : 0);
+                direction = Anchor.CENTER;
+                break;
             default:
                 throw new AssertionError(form.get());
         }
+        return new ModelPlacement(shape, Anchor.minimum(start[0], direction.x, shape.sizeX), y,
+            Anchor.minimum(start[2], direction.z, shape.sizeZ));
     }
 }

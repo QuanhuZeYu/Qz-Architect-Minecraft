@@ -1,0 +1,104 @@
+package club.heiqi.qz_architect.client.ui;
+
+import club.heiqi.qz_architect.client.ui.ModelParameters.Anchor;
+import club.heiqi.qz_architect.client.ui.ModelParameters.Dimension;
+import club.heiqi.qz_architect.client.ui.ModelParameters.Form;
+import club.heiqi.qz_architect.content.PavingPattern;
+import club.heiqi.qz_architect.content.RoadFootprint;
+import club.heiqi.uilib.ui.reactive.ReadableSignal;
+import club.heiqi.uilib.ui.reactive.Signal;
+import club.heiqi.uilib.ui.scene.control.SceneCommand;
+import club.heiqi.uilib.ui.scene.control.SceneField;
+import club.heiqi.uilib.ui.scene.edit.SceneEditState;
+import club.heiqi.uilib.ui.scene.node.SceneNode;
+import club.heiqi.uilib.ui.scene.runtime.NodeBinding;
+
+/** 只挂载当前页面的控件。选点时释放节点，返回后绑定回同一份草稿。 */
+final class ModelEditor {
+
+    private final ModelParameters model;
+    private final PanelStyle ui;
+    private final ReadableSignal<Boolean> busy;
+
+    ModelEditor(ModelParameters model, PanelStyle ui, SceneNode parent, ReadableSignal<Boolean> busy, Runnable pick) {
+        this.model = model;
+        this.ui = ui;
+        this.busy = busy;
+        SceneNode tabs = ui.tabs(parent);
+        for (Form option : Form.values()) {
+            ui.choice(tabs, () -> ToolText.trackedText(option.label), () -> model.form.get() == option,
+                command(() -> model.form.set(option)));
+        }
+        survey(parent, pick);
+        directions(parent);
+        options(parent, Form.WALL, model.alongZ, "model_x", "model_z");
+        options(parent, Form.CYLINDER, model.hollow, "model_solid", "model_hollow");
+        patterns(parent);
+        SceneNode dimensions = ui.grid(8);
+        parent.add(dimensions);
+        for (Dimension key : Dimension.values()) {
+            dimensions.add(field(key).bind(NodeBinding.value(() -> model.visible(key), SceneNode::visible)));
+        }
+        ui.label(parent, "model_radius_hint", true)
+            .bind(NodeBinding.value(() -> model.form.get() == Form.CYLINDER, SceneNode::visible));
+    }
+
+    private SceneCommand command(Runnable run) {
+        return SceneCommand.of(() -> !busy.get(), run);
+    }
+
+    private void survey(SceneNode parent, Runnable pick) {
+        SceneNode row = ui.actions(parent);
+        row.bind(NodeBinding.value(() -> model.form.get() == Form.FLOOR || model.form.get() == Form.ROAD,
+            SceneNode::visible));
+        ui.button(row, () -> ToolText.trackedText(model.form.get() == Form.FLOOR ? "model_pick_corner"
+            : "model_add_points"), PanelStyle.ActionStyle.STANDARD, SceneCommand.of(() -> !busy.get()
+                && (model.form.get() != Form.ROAD || model.points.get().size() < RoadFootprint.MAX_POINTS), pick));
+        ui.button(row, () -> ToolText.trackedText("model_undo"), PanelStyle.ActionStyle.QUIET,
+            SceneCommand.of(() -> !busy.get() && model.points.get().size() > 1, model::undoPoint))
+            .bind(NodeBinding.value(() -> model.form.get() == Form.ROAD, SceneNode::visible));
+        ui.text(row, () -> model.form.get() == Form.ROAD ? ToolText.trackedText("model_points", model.points.get().size())
+            : ToolText.trackedText("model_origin", model.start[0], model.start[1], model.start[2]), true);
+        ui.label(parent, "model_road_hint", true)
+            .bind(NodeBinding.value(() -> model.form.get() == Form.ROAD, SceneNode::visible));
+    }
+
+    private void directions(SceneNode parent) {
+        SceneNode row = ui.actions(parent);
+        row.bind(NodeBinding.value(() -> model.form.get() == Form.FLOOR || model.form.get() == Form.WALL,
+            SceneNode::visible));
+        for (Anchor option : Anchor.values()) {
+            ui.choice(row, option::label, () -> model.anchor.get() == option, command(() -> model.anchor.set(option)));
+        }
+    }
+
+    private void patterns(SceneNode parent) {
+        SceneNode row = ui.actions(parent);
+        row.bind(NodeBinding.value(() -> model.form.get() == Form.FLOOR, SceneNode::visible));
+        for (PavingPattern option : PavingPattern.values()) {
+            ui.choice(row, () -> ModelParameters.patternName(option), () -> model.pattern.get() == option,
+                command(() -> model.pattern.set(option)));
+        }
+    }
+
+    private void options(SceneNode parent, Form owner, Signal<Boolean> option, String first, String second) {
+        SceneNode row = ui.actions(parent);
+        row.bind(NodeBinding.value(() -> model.form.get() == owner, SceneNode::visible));
+        ui.choice(row, () -> ToolText.trackedText(first), () -> !option.get(), command(() -> option.set(false)));
+        ui.choice(row, () -> ToolText.trackedText(second), option, command(() -> option.set(true)));
+    }
+
+    private SceneNode field(Dimension key) {
+        SceneEditState field = model.fields.get(key);
+        return ui.field(field, () -> {
+            String label = key == Dimension.SCALE && model.pattern.get() == PavingPattern.BORDER
+                ? "model_edge" : key.label;
+            String error = field.snapshot().get().composing ? "" : model.problem(key, field.text().get());
+            return new SceneField.Labels(ToolText.trackedText(label), "", error);
+        }, busy, submission -> {
+            String error = model.problem(key, submission.text);
+            if (error.isEmpty()) field.accept(submission, submission.text);
+            else field.reject(submission, error);
+        });
+    }
+}

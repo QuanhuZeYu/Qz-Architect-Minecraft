@@ -1,6 +1,8 @@
 package club.heiqi.qz_architect.client;
 
+import java.util.List;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.util.MovingObjectPosition;
@@ -18,6 +20,15 @@ public final class ToolController {
 
     private final ClientRuntime runtime;
     private final InstanceMovement movement;
+    private ModelSurvey survey;
+
+    public void beginSurvey(boolean road, List<long[]> points, Consumer<List<long[]>> finish) {
+        survey = new ModelSurvey(runtime.session(), road, points, finish);
+    }
+
+    ModelSurvey survey() {
+        return survey;
+    }
 
     public void beginMove(InstanceFacts instance, InstanceSnap snap) {
         movement.begin(instance, snap);
@@ -215,7 +226,7 @@ public final class ToolController {
 
     private Selection cachedSelection = new Selection(null, null);
 
-    private Selection snapshot(long[] a, long[] b) {
+    Selection snapshot(long[] a, long[] b) {
         if (!java.util.Arrays.equals(cachedSelection.first, a) || !java.util.Arrays.equals(cachedSelection.second, b))
             cachedSelection = new Selection(a, b);
         return cachedSelection;
@@ -290,6 +301,7 @@ public final class ToolController {
 
     public void disconnected() {
         runtime.toolMotion().resetLocal();
+        survey = null;
         movement.cancel();
         dimension = Integer.MIN_VALUE;
         draftWorld = null;
@@ -300,8 +312,10 @@ public final class ToolController {
     public void tick() {
         movement.tick();
         Minecraft mc = Minecraft.getMinecraft();
+        if (survey != null && !survey.current(mc, runtime.session())) survey = null;
         if (mc.theWorld != draftWorld || mc.thePlayer != draftPlayer
             || mc.thePlayer != null && mc.thePlayer.dimension != dimension) {
+            survey = null;
             runtime.toolMotion().resetLocal();
             restart();
             draftWorld = mc.theWorld;
@@ -338,7 +352,8 @@ public final class ToolController {
         }
         if (kind == ArchitectTools.Kind.MODEL) {
             MovingObjectPosition hit = mc.thePlayer.rayTrace(mc.playerController.getBlockReachDistance(), 1);
-            ToolPanels.openModel(runtime, hit);
+            if (survey == null) ToolPanels.openModel(runtime, hit);
+            else if (survey.use(mc, hit)) survey = null;
             return;
         }
         ToolPanels.openLibrary(runtime, placementTarget(), look());

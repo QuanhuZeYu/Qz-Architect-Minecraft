@@ -4,11 +4,18 @@ package club.heiqi.qz_architect.content;
 public final class ModelShape {
 
     public final int sizeX, sizeY, sizeZ;
-    public final long blocks;
+    public final long blocks, accents;
     private final int radius, innerRadius;
+    private final PavingPattern pattern;
+    private final int scale;
+    private final RoadFootprint road;
 
-    public static ModelShape floor(int width, int depth, int thickness) {
-        return new ModelShape(width, thickness, depth, -1, -1);
+    public static ModelShape floor(int width, int depth, int thickness, PavingPattern pattern, int scale) {
+        return new ModelShape(width, thickness, depth, -1, -1, pattern, scale, null);
+    }
+
+    public static ModelShape road(RoadFootprint road, int thickness) {
+        return new ModelShape(road.sizeX, thickness, road.sizeZ, -1, -1, PavingPattern.PLAIN, 1, road);
     }
 
     public static ModelShape wall(int length, int height, int thickness, boolean alongZ) {
@@ -23,13 +30,22 @@ public final class ModelShape {
     }
 
     private ModelShape(int x, int y, int z, int radius, int innerRadius) {
+        this(x, y, z, radius, innerRadius, PavingPattern.PLAIN, 1, null);
+    }
+
+    private ModelShape(int x, int y, int z, int radius, int innerRadius, PavingPattern pattern, int scale,
+        RoadFootprint road) {
         if (x < 1 || y < 1 || z < 1) throw new IllegalArgumentException("尺寸须为正整数");
         sizeX = x;
         sizeY = y;
         sizeZ = z;
         this.radius = radius;
         this.innerRadius = innerRadius;
-        long area = radius < 0 ? (long) x * z : disk(radius) - disk(innerRadius);
+        this.pattern = pattern;
+        this.scale = scale;
+        this.road = road;
+        long area = road != null ? road.area : radius < 0 ? (long) x * z : disk(radius) - disk(innerRadius);
+        accents = road != null ? road.borderArea : pattern.count(x, z, scale);
         blocks = Math.multiplyExact(area, y);
     }
 
@@ -51,9 +67,15 @@ public final class ModelShape {
 
     public boolean contains(int x, int z) {
         if (x < 0 || x >= sizeX || z < 0 || z >= sizeZ) return false;
+        if (road != null) return road.contains(x, z);
         if (radius < 0) return true;
         long dx = x - radius, dz = z - radius;
         long distance = dx * dx + dz * dz;
         return distance <= squared(radius) && (innerRadius < 0 || distance > squared(innerRadius));
+    }
+
+    /** 只查询截面内的顶层格；底下各层都铺主材。 */
+    public boolean accent(int x, int z) {
+        return road != null ? road.border(x, z) : pattern.accent(x, z, sizeX, sizeZ, scale);
     }
 }

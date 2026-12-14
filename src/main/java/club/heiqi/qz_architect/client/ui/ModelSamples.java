@@ -18,6 +18,7 @@ import club.heiqi.qz_architect.core.construction.ConstructionData.Interpretation
 import club.heiqi.qz_architect.platform.forge.content.ForgeBlockContent;
 import club.heiqi.uilib.host.client.image.MinecraftImageServices;
 import club.heiqi.uilib.host.client.image.MinecraftItemSource;
+import club.heiqi.uilib.ui.reactive.ReactiveDomain;
 import club.heiqi.uilib.ui.reactive.ReadableSignal;
 import club.heiqi.uilib.ui.reactive.Signal;
 import club.heiqi.uilib.ui.scene.control.SceneCommand;
@@ -48,8 +49,9 @@ final class ModelSamples {
     }
 
     private final List<Sample> samples = new ArrayList<>();
+    final Signal<Sample> main, trim;
 
-    ModelSamples(EntityPlayer player, MovingObjectPosition hit) {
+    ModelSamples(ReactiveDomain domain, EntityPlayer player, MovingObjectPosition hit) {
         ForgeBlockContent host = ForgeBlockContent.snapshot();
         for (int slot = 0; slot < InventoryPlayer.getHotbarSize(); slot++) {
             ItemStack stack = player.inventory.getStackInSlot(slot);
@@ -63,6 +65,8 @@ final class ModelSamples {
             int metadata = world.getBlockMetadata(hit.blockX, hit.blockY, hit.blockZ);
             add(host, block, metadata, block.damageDropped(metadata));
         }
+        main = domain.signal(samples.isEmpty() ? null : samples.get(0));
+        trim = domain.signal(samples.size() < 2 ? null : samples.get(1));
     }
 
     private void add(ForgeBlockContent host, Block block, int metadata, int damage) {
@@ -84,9 +88,21 @@ final class ModelSamples {
         }
     }
 
-    ReadableSignal<Sample> picker(ScenePageContext page, PanelStyle ui, SceneNode parent, ReadableSignal<Boolean> busy) {
-        Signal<Sample> selected = page.domain().signal(samples.isEmpty() ? null : samples.get(0));
-        SceneNode section = ui.section(parent, "model_material", samples.isEmpty() ? "model_empty" : "model_source");
+    void picker(ScenePageContext page, PanelStyle ui, SceneNode parent, ReadableSignal<Boolean> busy,
+        ReadableSignal<Boolean> two) {
+        SceneNode section = ui.section(parent, "model_material", samples.isEmpty() ? "model_empty" : null);
+        if (samples.isEmpty()) return;
+        Signal<Boolean> editingTrim = page.domain().signal(false);
+        ReadableSignal<Boolean> secondary = () -> two.get() && editingTrim.get();
+        SceneNode roles = ui.actions(section);
+        roles.bind(NodeBinding.value(two, SceneNode::visible));
+        ui.choice(roles, () -> ToolText.trackedText("model_main"), () -> !secondary.get(),
+            SceneCommand.of(() -> !busy.get(), () -> editingTrim.set(false)));
+        ui.choice(roles, () -> ToolText.trackedText("model_trim"), secondary,
+            SceneCommand.of(() -> !busy.get() && trim.get() != null, () -> editingTrim.set(true)));
+        ui.button(roles, () -> ToolText.trackedText("model_swap"), PanelStyle.ActionStyle.QUIET,
+            SceneCommand.of(() -> !busy.get() && trim.get() != null, this::swap));
+        ui.text(section, () -> ToolText.trackedText(two.get() ? "model_surface" : "model_source"), true);
         SceneNode grid = ui.grid(10);
         section.add(grid);
         for (Sample sample : samples) {
@@ -97,9 +113,19 @@ final class ModelSamples {
                 .bind(NodeBinding.value(() -> PanelStyle.em(page) * 2,
                     (node, edge) -> node.size(Size.fixed(edge), Size.fixed(edge)))));
             ui.ellipsis(PanelStyle.cell(row), sample::name, false);
-            ui.entry(grid, sample::name, row, () -> selected.get() == sample,
-                SceneCommand.of(() -> !busy.get(), () -> selected.set(sample)));
+            ui.entry(grid, sample::name, row, () -> (secondary.get() ? trim : main).get() == sample,
+                SceneCommand.of(() -> !busy.get(), () -> choose(sample, secondary.get())));
         }
-        return selected;
+    }
+
+    private void choose(Sample sample, boolean secondary) {
+        if ((secondary ? main : trim).get() == sample) swap();
+        else (secondary ? trim : main).set(sample);
+    }
+
+    private void swap() {
+        Sample previous = main.get();
+        main.set(trim.get());
+        trim.set(previous);
     }
 }

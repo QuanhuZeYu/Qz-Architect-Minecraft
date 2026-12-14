@@ -748,7 +748,7 @@ public final class ClientRuntime {
         toolMotion.prune();
         shortcuts.tick();
         placementAssist.tick();
-        prepareCaptureSelection(mc);
+        prepareToolSelection(mc);
         if (mc.theWorld == null || mc.thePlayer == null) {
             pivotCell = null;
             projection.stop();
@@ -780,10 +780,16 @@ public final class ClientRuntime {
         } while (System.nanoTime() < deadline);
     }
 
-    private void prepareCaptureSelection(Minecraft mc) {
+    private void prepareToolSelection(Minecraft mc) {
         EntityLivingBase eye = mc.renderViewEntity;
         if (mc.theWorld == null || mc.thePlayer == null || eye == null) {
             backend.clearSelection();
+            return;
+        }
+        int range = (int) Math.max(16, Math.min(distance, mc.gameSettings.renderDistanceChunks * 16L));
+        ModelSurvey survey = toolController.survey();
+        if (survey != null) {
+            survey.preview(mc, backend, toolController, range);
             return;
         }
         net.minecraft.item.ItemStack held = mc.thePlayer.getHeldItem();
@@ -802,7 +808,6 @@ public final class ClientRuntime {
                     break;
                 }
         // 格网窗口跟随预览配置与宿主可视距离；已处理前缀的区域轮廓保持完整。
-        int range = (int) Math.max(16, Math.min(distance, mc.gameSettings.renderDistanceChunks * 16L));
         backend.prepareSelection(toolController.previewSelection(), progress, eye.posX, eye.posY, eye.posZ, range);
     }
 

@@ -58,8 +58,9 @@ final class ModelDiagram {
                 int first = Math.max(0, (int) Math.floor(start));
                 int last = Math.min(limit, (int) Math.ceil(end + shape.sizeY / scale));
                 int face = left < right ? colors.muted : colors.accent;
+                int surface = shape.accent(x, z) ? (colors.dark ? 0xfffbbf24 : 0xffb45309) : colors.text;
                 for (int v = first; v < last; v++) {
-                    int color = v + 0.5 < end ? colors.text : face;
+                    int color = v + 0.5 < end ? surface : face;
                     if (scale < 0.12 && v == first) color = colors.accent;
                     int index = (v * SIDE + u) * 4;
                     pixels[index] = (byte) (color >>> 16);

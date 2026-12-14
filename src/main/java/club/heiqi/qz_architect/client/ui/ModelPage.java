@@ -1,5 +1,7 @@
 package club.heiqi.qz_architect.client.ui;
 
+import java.util.Collections;
+import java.util.List;
 import java.util.concurrent.RejectedExecutionException;
 
 import net.minecraft.client.Minecraft;
@@ -7,10 +9,10 @@ import net.minecraft.client.gui.GuiScreen;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.util.MovingObjectPosition;
 import net.minecraft.world.World;
-import net.minecraftforge.common.util.ForgeDirection;
 
 import club.heiqi.qz_architect.QzArchitect;
 import club.heiqi.qz_architect.client.ClientRuntime;
+import club.heiqi.qz_architect.client.ModelSurvey;
 import club.heiqi.qz_architect.content.ModelShape;
 import club.heiqi.qz_architect.core.instance.InstanceFacts;
 import club.heiqi.qz_architect.core.library.BlueprintIdentity;
@@ -33,29 +35,42 @@ final class ModelPage {
     private final World world;
     private final EntityPlayer player;
     private final int dimension;
-    private final long[] target;
+    private final ModelParameters parameters;
     private final ModelSamples samples;
 
-    private ModelPage(ClientRuntime client, Minecraft mc, MovingObjectPosition hit) {
+    private ModelPage(ClientRuntime client, Minecraft mc, MovingObjectPosition hit, long[] target) {
         this.client = client;
         session = client.session();
         world = mc.theWorld;
         player = mc.thePlayer;
         dimension = player.dimension;
-        samples = new ModelSamples(player, hit);
-        if (hit != null && hit.typeOfHit == MovingObjectPosition.MovingObjectType.BLOCK) {
-            ForgeDirection face = ForgeDirection.getOrientation(hit.sideHit);
-            target = new long[] { hit.blockX + face.offsetX, hit.blockY + face.offsetY, hit.blockZ + face.offsetZ };
-        } else {
-            target = client.toolController().placementTarget();
-        }
+        samples = new ModelSamples(client.uiDomain(), player, hit);
+        parameters = new ModelParameters(client.uiDomain(), target);
     }
 
     static void open(ClientRuntime client, MovingObjectPosition hit) {
         Minecraft mc = Minecraft.getMinecraft();
-        ModelPage model = new ModelPage(client, mc, hit);
+        long[] point = ModelSurvey.outside(hit);
+        ModelPage model = new ModelPage(client, mc, hit, point == null ? client.toolController().placementTarget() : point);
+        if (point != null && mc.thePlayer.isSneaking()) model.pick();
+        else model.show();
+    }
+
+    private void pick() {
+        boolean road = parameters.form.get() == ModelParameters.Form.ROAD;
+        List<long[]> points = road ? parameters.points.get() : Collections.singletonList(parameters.start);
+        client.toolController().beginSurvey(road, points, result -> {
+            if (!current()) return;
+            if (road) parameters.points.set(result);
+            else if (result.size() == 2) parameters.opposite(result.get(1));
+            show();
+        });
+    }
+
+    private void show() {
         client.enqueueUi(() -> {
-            if (mc.currentScreen == null && model.current()) mc.displayGuiScreen(model.new Screen());
+            Minecraft mc = Minecraft.getMinecraft();
+            if (mc.currentScreen == null && current()) mc.displayGuiScreen(new Screen());
         });
     }
 
@@ -98,13 +113,13 @@ final class ModelPage {
 
     private final class Surface implements AutoCloseable {
 
-        private final ModelParameters parameters;
-        private final ReadableSignal<ModelSamples.Sample> selected;
+        private final ReadableSignal<ModelPlacement> placement;
         private final Signal<Boolean> busy;
         private final Signal<String> feedback;
         private final Signal<Integer> progress;
         private ModelBlueprint generating;
         private BlueprintIdentity placing;
+        private long[] target;
         private boolean closed;
 
         Surface(ScenePageContext page) {
@@ -121,45 +136,73 @@ final class ModelPage {
             layout.bind(NodeBinding.value(() -> PanelStyle.panelWidth(page) < PanelStyle.em(page) * 42
                 ? SceneNode.Axis.COLUMN : SceneNode.Axis.ROW, SceneNode::axis));
             SceneNode edit = ui.card(PanelStyle.cell(layout, 3));
-            parameters = new ModelParameters(page, ui, edit, busy);
-            selected = samples.picker(page, ui, edit, busy);
+            placement = parameters.placement(page);
+            new ModelEditor(parameters, ui, edit, busy, () -> {
+                if (!closed && current()) {
+                    pick();
+                    leave();
+                }
+            });
+            samples.picker(page, ui, edit, busy, parameters::needsTrim);
             SceneNode preview = ui.card(PanelStyle.cell(layout, 2));
-            preview.add(ModelDiagram.create(page, parameters.shape));
+            preview.add(ModelDiagram.create(page, this::shape));
             ui.text(preview, () -> {
-                ModelShape shape = parameters.shape.get();
+                ModelShape shape = shape();
                 return shape == null ? "" : ToolText.trackedText("size", shape.sizeX, shape.sizeY, shape.sizeZ);
             }, false);
             ui.text(preview, () -> {
-                ModelShape shape = parameters.shape.get();
+                ModelShape shape = shape();
                 return shape == null ? "" : ToolText.trackedText("model_blocks", ConstructionText.count(shape.blocks));
             }, false);
-            ui.label(preview, "model_target", true, target[0], target[1], target[2]);
+            ui.text(preview, () -> material(false), false);
+            ui.text(preview, () -> material(true), false);
+            ui.text(preview, () -> placement.get() == null ? "" : placement.get().bounds(), true);
             SceneNode footer = ui.footer(panel);
-            ui.text(footer, () -> validExtent() ? feedback.get() : ToolText.trackedText("bounds"), false);
+            ui.text(footer, () -> problem().isEmpty() ? feedback.get() : problem(), false);
             ui.progress(footer, progress);
             ui.button(ui.actions(footer), () -> ToolText.trackedText("model_preview"), PanelStyle.ActionStyle.PRIMARY,
-                SceneCommand.of(() -> !busy.get() && selected.get() != null && parameters.shape.get() != null
-                    && validExtent(), this::submit));
+                SceneCommand.of(() -> !busy.get() && placement.get() != null && problem().isEmpty(), this::submit));
             page.mountOwned(PanelStyle.frame(page, panel).onEscape(() -> {
                 leave();
                 return true;
             }));
         }
 
-        private boolean validExtent() {
-            ModelShape shape = parameters.shape.get();
-            if (shape == null) return true;
-            long x = target[0] - shape.sizeX / 2, z = target[2] - shape.sizeZ / 2;
-            return target[1] >= 0 && target[1] + shape.sizeY <= world.getHeight()
-                && x >= -29999999 && x + shape.sizeX <= 30000000 && z >= -29999999 && z + shape.sizeZ <= 30000000;
+        private ModelShape shape() {
+            return placement.get() == null ? null : placement.get().shape;
+        }
+
+        private String material(boolean secondary) {
+            ModelShape shape = shape();
+            ModelSamples.Sample sample = (secondary ? samples.trim : samples.main).get();
+            if (sample == null || shape == null || secondary && !parameters.needsTrim()) return "";
+            long count = secondary ? shape.accents : shape.blocks - shape.accents;
+            return ToolText.trackedText("model_part", ToolText.trackedText(secondary ? "model_trim" : "model_main"),
+                sample.name(), ConstructionText.count(count));
+        }
+
+        private String problem() {
+            if (parameters.form.get() == ModelParameters.Form.ROAD && parameters.points.get().size() < 2)
+                return ToolText.trackedText("model_no_path");
+            if (placement.get() == null) return "";
+            if (!placement.get().fits(world.getHeight())) return ToolText.trackedText("bounds");
+            if (samples.main.get() == null) return ToolText.trackedText("model_empty");
+            if (parameters.needsTrim()) {
+                if (samples.trim.get() == null) return ToolText.trackedText("model_no_trim");
+                if (shape().accents == 0 || shape().accents == shape().blocks / shape().sizeY)
+                    return ToolText.trackedText("model_no_pattern");
+            }
+            return "";
         }
 
         private void submit() {
             if (closed || !current()) return;
-            ModelShape shape = parameters.shape.get();
-            ModelSamples.Sample sample = selected.get();
+            ModelShape shape = shape();
+            target = placement.get().target();
+            ModelSamples.Sample sample = samples.main.get();
             String name = ToolText.text("model_name", parameters.name(), shape.sizeX, shape.sizeY, shape.sizeZ, sample.name());
-            generating = new ModelBlueprint(player.getUniqueID(), name, shape, sample.material);
+            generating = new ModelBlueprint(player.getUniqueID(), name, shape, sample.material,
+                shape.accents == 0 ? null : samples.trim.get().material);
             busy.set(true);
             feedback.set(ToolText.text("model_saving"));
             try {
