@@ -103,7 +103,11 @@ public final class ForgeVehicleConstruction {
     }
 
     private static int[] track(WorldServer world, Entity entity) {
-        int x = MathHelper.floor_double(entity.posX), y = MathHelper.floor_double(entity.posY), z = MathHelper.floor_double(entity.posZ);
+        return track(world, MathHelper.floor_double(entity.posX), MathHelper.floor_double(entity.posY),
+            MathHelper.floor_double(entity.posZ));
+    }
+
+    static int[] track(WorldServer world, int x, int y, int z) {
         if (y > 0 && BlockRailBase.func_150049_b_(world, x, y - 1, z)) y--;
         return BlockRailBase.func_150051_a(world.getBlock(x, y, z)) ? new int[] { x, y, z } : null;
     }

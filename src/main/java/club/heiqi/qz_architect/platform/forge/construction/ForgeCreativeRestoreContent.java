@@ -5,6 +5,7 @@ import java.io.IOException;
 import net.minecraft.nbt.NBTTagCompound;
 
 import club.heiqi.qz_architect.content.vanilla.VanillaContracts;
+import club.heiqi.qz_architect.core.construction.ConstructionData.Interpretation;
 import club.heiqi.qz_architect.core.content.ContentRecord;
 import club.heiqi.qz_architect.core.content.SemanticValue;
 import club.heiqi.qz_architect.core.storage.ContentReader;
@@ -181,14 +182,12 @@ final class ForgeCreativeRestoreContent {
         return ForgeInventoryCodec.itemTag(value);
     }
 
-    static NBTTagCompound entity(ContentRecord record, club.heiqi.qz_architect.core.space.SpatialTransform transform,
+    static NBTTagCompound entity(ContentRecord record, Interpretation target,
         club.heiqi.qz_architect.platform.forge.content.ForgeBlockContent host) throws IOException {
         if (!record.ref.partition.equals(ContentRecord.ENTITY)) throw new IOException("实体来源分区错误");
         SemanticValue data = field(record.value, "data");
         SemanticValue saved = record.contract.equals("forge:entity_source") ? data : optional(data, "source");
         NBTTagCompound source = saved == null ? null : raw(field(saved, "data"));
-        club.heiqi.qz_architect.core.construction.ConstructionData.Interpretation target = host.semantics()
-            .interpret(record, transform);
         try {
             return host.encodeEntity(target, source);
         } catch (club.heiqi.qz_architect.platform.forge.content.ForgeBlockContent.HostEncodingGap missing) {

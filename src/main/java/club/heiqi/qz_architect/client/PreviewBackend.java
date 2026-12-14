@@ -17,6 +17,7 @@ import org.lwjgl.opengl.GL14;
 import org.lwjgl.opengl.GL20;
 
 import club.heiqi.qz_architect.client.appearance.VanillaBlockAppearance;
+import club.heiqi.qz_architect.core.construction.ConstructionData.Interpretation;
 
 /** 自有 backend 回放 CPU 外观指令；RenderBlocks、TESR、Entity 与 Tessellator 生命周期归宿主。 */
 public final class PreviewBackend {
@@ -321,8 +322,8 @@ public final class PreviewBackend {
         private club.heiqi.qz_architect.client.appearance.AppearanceMesh model(PreviewPart.Cell cell, int maximum) {
             PreviewPart.Key key = new PreviewPart.Key(cell.x, cell.y, cell.z);
             PreviewPart.Cell target = orientation.cell(cell);
-            String problem = orientation.target.appearanceProblems
-                .get(new PreviewPart.Key(target.x, target.y, target.z));
+            PreviewPart.Key targetKey = new PreviewPart.Key(target.x, target.y, target.z);
+            String problem = orientation.target.appearanceProblems.get(targetKey);
             String stage = part.appearanceProblems.containsKey(key) ? "source"
                 : problem == null ? "model" : "transform";
             club.heiqi.qz_architect.client.appearance.AppearanceMesh model = null;
@@ -343,6 +344,13 @@ public final class PreviewBackend {
                 } else if (model != null && compiled.problem != null && !compiled.problem.isEmpty()) {
                     problem = compiled.problem;
                     stage = "capability";
+                } else if (model != null) {
+                    // 信息只随已生成的真实模型交付，不能进入阻止生成模型的 appearanceProblems。
+                    Interpretation state = orientation.target.contentStates.get(targetKey);
+                    if (state != null && state.partialOrientation) {
+                        stage = "orientation";
+                        problem = "部分方块按可放置的朝向预览和建造";
+                    }
                 }
             } catch (club.heiqi.qz_architect.client.appearance.VanillaBlockAppearance.Unavailable unavailable) {
                 if (unavailable instanceof club.heiqi.qz_architect.client.appearance.VanillaBlockAppearance.BudgetUnavailable) limited = true;
@@ -373,8 +381,7 @@ public final class PreviewBackend {
                             + target.y
                             + ","
                             + target.z
-                            + " record="
-                            + target.record.value));
+                            + ("orientation".equals(stage) ? "" : " record=" + target.record.value)));
             }
             return model;
         }

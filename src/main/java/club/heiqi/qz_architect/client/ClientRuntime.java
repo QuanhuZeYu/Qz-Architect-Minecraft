@@ -401,7 +401,7 @@ public final class ClientRuntime {
             PreviewBackend.Mesh mesh = preview.meshes.get(key);
             if (mesh == null) continue;
             for (PreviewBackend.Problem issue : mesh.reasons.values()) {
-                String line = issue.identity + "：" + issue.reason;
+                String line = "orientation".equals(issue.stage) ? issue.reason : issue.identity + "：" + issue.reason;
                 if (!seen.add(line)) continue;
                 if (text.length() > 0) text.append("\n");
                 text.append(line);

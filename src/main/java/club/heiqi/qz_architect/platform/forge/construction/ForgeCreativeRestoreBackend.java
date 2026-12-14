@@ -18,6 +18,7 @@ import net.minecraft.block.Block;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.nbt.NBTTagList;
 
+import club.heiqi.qz_architect.content.vanilla.VanillaVehicles;
 import club.heiqi.qz_architect.core.construction.ConstructionSliceSpool;
 import club.heiqi.qz_architect.core.construction.ConstructionData;
 import club.heiqi.qz_architect.core.construction.ConstructionData.Target;
@@ -163,7 +164,11 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
     @Override
     public synchronized void problem(Throwable error) {
         errors = Math.incrementExact(errors);
-        if (firstProblem == null) firstProblem = Diagnostic.exception(Diagnostic.Kind.ITEM, "", error);
+        if (firstProblem == null) {
+            firstProblem = error instanceof CreativeRestoreJob.CapabilityGap && error.getMessage() != null
+                ? new Diagnostic(Diagnostic.Kind.ITEM, "", error.getMessage())
+                : Diagnostic.exception(Diagnostic.Kind.ITEM, "", error);
+        }
         Throwable cause = error instanceof ForgeConstructionChunks.ChunkNotReadyException ? error : error.getCause();
         // 区块就绪缺口按类型汇总；伴随资源清理异常时记录完整堆栈。
         if (cause instanceof ForgeConstructionChunks.ChunkNotReadyException && error.getSuppressed().length == 0
@@ -436,6 +441,10 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
             return pair(point, deadline, workspaceLimit);
         }
         cell = semantics.encode(local[0], local[1], local[2], cell, facts.transform, target);
+        if (target.partialOrientation && content.requiresFloor(target) && missingFloor(p)) {
+            throw new CreativeRestoreJob.CapabilityGap("转正后下方没有支撑：" + cell.identity
+                + " @ " + p[0] + "," + p[1] + "," + p[2]);
+        }
         Block block;
         try {
             block = ForgeCreativeRestoreWorld.block(cell.identity);
@@ -463,6 +472,16 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
             && previous.semanticIdentity.equals(targetState.semanticIdentity)
             && previous.state.equals(targetState.state)) targetState = previous;
         return new Work(0, p[0], p[1], p[2], cell.identity, cell.metadata, cell.tag, cell.tag != null, targetState);
+    }
+
+    // 正文按区块流式施工，当前世界可能还没有铺底。只查目标下方的蓝图引用，不按写入顺序猜测支撑。
+    private boolean missingFloor(int[] p) throws IOException {
+        if (p[1] == 0) return true;
+        long[] at = facts.transform.inverseCell(p[0], p[1] - 1L, p[2]);
+        if (at[0] < 0 || at[0] >= facts.sizeX || at[1] < 0 || at[1] >= facts.sizeY
+            || at[2] < 0 || at[2] >= facts.sizeZ) return false;
+        RecordRef ref = reader.cellReference(at[0], at[1], at[2]);
+        return ContentRecord.ENTRY.equals(ref.partition) && reader.recordHasContract(ref, "minecraft:air");
     }
 
     private RestoreTarget previousBlockTarget() {
@@ -500,7 +519,8 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
 
     private Work entity(ContentRecord record) throws IOException {
         check();
-        NBTTagCompound tag = ForgeCreativeRestoreContent.entity(record, facts.transform, content);
+        ConstructionData.Interpretation pose = content.semantics().interpret(record, facts.transform);
+        NBTTagCompound tag = ForgeCreativeRestoreContent.entity(record, pose, content);
         tag.setInteger("Dimension", facts.dimension);
         if (tag.hasKey("Riding") || tag.hasKey("Leash"))
             throw new CreativeRestoreJob.CapabilityGap("实体关系来源尚无完整恢复能力：" + record.ref);
@@ -516,7 +536,7 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
             || target[2] >= 30000000
             || target[1] < 0
             || target[1] >= height) throw new IOException("实体恢复坐标越界");
-        return new Work(
+        Work work = new Work(
             2,
             (int) Math.floor(target[0]),
             (int) Math.floor(target[1]),
@@ -525,6 +545,9 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
             0,
             tag,
             true);
+        work.requiresTrack = pose.partialOrientation && VanillaVehicles.IDENTITIES.contains(pose.identity)
+            && !VanillaVehicles.BOAT.equals(pose.identity);
+        return work;
     }
 
     private static long charge(long length) {
@@ -553,6 +576,7 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
         Target group;
         int[] peer;
         long targetRetained, targetTemporary;
+        boolean requiresTrack;
         boolean applied;
 
         Work(int phase, int x, int y, int z, String identity, int metadata, NBTTagCompound tag, boolean tile) {
@@ -652,6 +676,7 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
                     }
                     validated = true;
                     if (!world.prepare(phase, x, y, z, deadline)) return false;
+                    if (requiresTrack) world.requireTrack(x, y, z);
                     if (phase == 0 || phase == 1) {
                         try {
                             if (restoreTarget.tileEntity && !world.connections.ready(restoreTarget.semanticIdentity,

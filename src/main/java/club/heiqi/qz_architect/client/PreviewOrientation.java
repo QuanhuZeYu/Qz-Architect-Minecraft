@@ -7,7 +7,9 @@ import java.util.Map;
 import club.heiqi.qz_architect.client.appearance.AppearanceTransforms;
 import club.heiqi.qz_architect.core.content.ContentRecord;
 import club.heiqi.qz_architect.core.content.ContentRegistry;
+import club.heiqi.qz_architect.core.content.HorizontalEntity;
 import club.heiqi.qz_architect.core.content.SemanticValue;
+import club.heiqi.qz_architect.core.space.EntityPose;
 import club.heiqi.qz_architect.core.space.SpatialTransform;
 
 /** 来源缓存保持不变；每次姿态准备在目标坐标中解释状态与邻接，输出仍归来源分区管理。 */
@@ -93,10 +95,15 @@ final class PreviewOrientation {
         }
         ArrayList<PreviewPart.EntityMark> entities = new ArrayList<>();
         for (PreviewPart.EntityMark entity : source.entities) try {
+            SemanticValue pose = null;
+            if (entity.identity != null && (entity.problem == null || entity.problem.isEmpty())
+                && source.semantics.capability(entity.identity) instanceof HorizontalEntity) {
+                pose = HorizontalEntity.placedPose(entity.pose, orientation);
+            }
             entities.add(
                 new PreviewPart.EntityMark(
                     entity.id,
-                    club.heiqi.qz_architect.core.space.EntityPose.transform(entity.pose, orientation),
+                    pose == null ? EntityPose.transform(entity.pose, orientation) : pose,
                     entity.droppedItem,
                     entity.item,
                     entity.problem, entity.identity, entity.state == null || entity.renderer == null ? null

@@ -130,6 +130,8 @@ public final class ForgeBlockContent {
 
         /** 宿主线程只读目标态支撑；null沿既有支撑规则，非null替代其裁决。坐标只读，邻域须已由调用方持有。 */
         default Boolean targetSupported(World world, int[] p, ConstructionData.Target target, ForgeBlockContent content) throws IOException { return null; }
+        /** 该姿态是否必须落地。后台只据此排除已知悬空的目标，实际支撑仍由宿主检查。 */
+        default boolean requiresFloor(Interpretation target) { return false; }
         default boolean internalTileEntity() { return false; }
 
         /** 方块声明提供实体时，按实际成员判定本格是否持有实体，与目标语义是否需要配置无关。 */
@@ -252,7 +254,8 @@ public final class ForgeBlockContent {
         ForgeSourceInput source = new ForgeSourceInput();
         while (true) {
             long sourceBefore = source.revision(), vehicleBefore = ForgeVehicleHosts.revision();
-            ContentSemantics semantics = ContentSemantics.snapshot();
+            // 预览、备料、辅助放置和两种建造均从这份可放置视图派生；不改变蓝图来源。
+            ContentSemantics semantics = ContentSemantics.snapshot().forPlacement();
             ForgeSourceInput input = source.snapshot();
             ForgeVehicleHosts.Snapshot vehicles = ForgeVehicleHosts.snapshot();
             if (sourceBefore == input.revision() && vehicleBefore == vehicles.revision())
@@ -457,6 +460,11 @@ public final class ForgeBlockContent {
         Adapter adapter = adapters.get(target.identity);
         return adapter == null ? provider == target.tileEntity ? "" : "目标附加状态与宿主安装能力不符" : adapter.installationProblem(target, metadata, provider);
     }
+    public boolean requiresFloor(Interpretation target) {
+        Adapter adapter = adapters.get(target.identity);
+        return adapter != null && adapter.requiresFloor(target);
+    }
+
     /** 依目标正式身份分发，同一施工用途沿已取得的适配器快照判断现场支撑。 */
     public Boolean targetSupported(World world, int[] p, ConstructionData.Target target) throws IOException {
         Adapter adapter = target.interpretation == null ? null : adapters.get(target.interpretation.identity);
@@ -782,6 +790,12 @@ public final class ForgeBlockContent {
         @Override public Adapter snapshot(String identity, ContentSemantics semantics, ForgeSourceInput sourceInput) {
             return new HostCodec(identity, sourceInput);
         }
+
+        @Override
+        public boolean requiresFloor(Interpretation target) {
+            return VanillaSpatialContracts.kind(identity) == VanillaSpatialContracts.Kind.RAIL;
+        }
+
         @Override
         public int encode(SemanticValue state) {
             if (state == null || state.type != SemanticValue.Type.PROPERTIES) return -1;

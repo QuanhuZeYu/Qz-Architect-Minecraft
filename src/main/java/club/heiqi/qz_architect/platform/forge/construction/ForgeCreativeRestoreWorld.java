@@ -280,6 +280,13 @@ final class ForgeCreativeRestoreWorld implements CreativeRestoreJob.WorldAccess 
         return tile;
     }
 
+    /** 只在方块和邻居更新结束后检查转正的矿车，沿用生存安装的轨道定位。 */
+    void requireTrack(int x, int y, int z) throws CreativeRestoreJob.CapabilityGap {
+        if (ForgeVehicleConstruction.track(world, x, y, z) == null) {
+            throw new CreativeRestoreJob.CapabilityGap("矿车转正后没有轨道 @ " + x + "," + y + "," + z);
+        }
+    }
+
     private void spawn(NBTTagCompound tag) throws IOException {
         // Riding/Leash 关系需要完整恢复能力；此入口遇到关系来源时报告失败。
         if (tag.hasKey("Riding") || tag.hasKey("Leash")) throw new IOException("实体关系来源尚无完整恢复能力");

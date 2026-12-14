@@ -7,14 +7,14 @@ import java.util.List;
 
 import club.heiqi.qz_architect.core.content.ContentRecord;
 import club.heiqi.qz_architect.core.content.ContentSemantics;
+import club.heiqi.qz_architect.core.content.HorizontalEntity;
 import club.heiqi.qz_architect.core.content.SemanticFields;
 import club.heiqi.qz_architect.core.content.SemanticValue;
 import club.heiqi.qz_architect.core.construction.ConstructionData;
 import club.heiqi.qz_architect.core.space.EntityPose;
-import club.heiqi.qz_architect.core.space.SpatialTransform;
 
 /** 生存车辆的静止装配语义；速度、燃料推力、引信及冷却由目标世界运行，不从来源恢复。 */
-public final class VanillaVehicles implements ContentSemantics.Capability {
+public final class VanillaVehicles implements HorizontalEntity {
     public static final String BOAT = "minecraft:boat", RIDEABLE = "minecraft:minecart", CHEST = "minecraft:chest_minecart",
         FURNACE = "minecraft:furnace_minecart", TNT = "minecraft:tnt_minecart", HOPPER = "minecraft:hopper_minecart";
     public static final List<String> IDENTITIES = Collections.unmodifiableList(Arrays.asList(BOAT, RIDEABLE, CHEST, FURNACE, TNT, HOPPER));
@@ -65,17 +65,5 @@ public final class VanillaVehicles implements ContentSemantics.Capability {
     /** 输入轴需要精确可编码，避免identity变换吞掉微小roll或pitch。 */
     public static float heading(SemanticValue pose) throws IOException {
         return EntityPose.horizontalHeading(pose);
-    }
-
-    @Override public SemanticValue transform(ContentSemantics context, String identity, SemanticValue state, SpatialTransform transform) throws IOException {
-        SemanticValue pose = SemanticFields.get(state, "pose");
-        try { heading(pose); } catch (IOException unsupported) { return null; }
-        double[] up = transform.direction(0, 1, 0);
-        if (up[0] != 0 || up[1] != 1 || up[2] != 0) return null;
-        double[] point = EntityPose.position(pose), forward = EntityPose.forward(pose);
-        point = transform.point(point[0], point[1], point[2]);
-        forward = transform.direction(forward[0], forward[1], forward[2]);
-        float yaw = (float) Math.toDegrees(Math.atan2(-forward[0], forward[2]));
-        return SemanticFields.with(state, "pose", EntityPose.from(point[0], point[1], point[2], yaw, 0));
     }
 }

@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 
 import club.heiqi.qz_architect.content.vanilla.VanillaMaterialSemantics;
+import club.heiqi.qz_architect.content.vanilla.VanillaPlacementOrientation;
 import club.heiqi.qz_architect.content.vanilla.VanillaSpatialContracts;
 import club.heiqi.qz_architect.content.vanilla.VanillaSpatialState;
 import club.heiqi.qz_architect.core.construction.ConstructionData.Interpretation;
@@ -53,6 +54,13 @@ public final class BuiltinContentSemantics implements club.heiqi.qz_architect.co
             @Override
             public Interpretation interpret(ContentRecord record) throws IOException {
                 return resolve(record);
+            }
+
+            @Override
+            public SemanticValue fitOrientation(ContentSemantics context, String identity, SemanticValue source,
+                SpatialTransform transform, SemanticValue exact) {
+                if (delegatesTransform(source)) return null;
+                return VanillaPlacementOrientation.fit(identity, defaults(identity, source), transform, exact);
             }
 
             @Override
