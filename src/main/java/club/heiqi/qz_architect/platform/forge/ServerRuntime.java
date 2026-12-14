@@ -555,13 +555,21 @@ public final class ServerRuntime implements ToolSession.Backend {
         localCards.renameBlueprint(content, name, reply);
     }
 
+    public void publishModel(ToolSession expected, ModelBlueprint model, Consumer<Outcome<BlueprintIdentity>> reply) {
+        publishCard(expected, () -> localCards.publishModel(model, reply), reply);
+    }
+
     public void publishCover(ToolSession expected, BlueprintIdentity content, int side, byte[] pixels,
         Consumer<Outcome<BlueprintIdentity>> reply) {
+        publishCard(expected, () -> localCards.publishCover(content, side, pixels, reply), reply);
+    }
+
+    private void publishCard(ToolSession expected, Runnable action, Consumer<Outcome<BlueprintIdentity>> reply) {
         if (expected != session || !session.ready() || closed) throw new IllegalStateException("蓝图库会话已变化");
         command(() -> {
             try {
                 requireReady();
-                localCards.publishCover(content, side, pixels, reply);
+                action.run();
             } catch (IllegalArgumentException | IllegalStateException error) {
                 reply.accept(Outcome.failed(error.getMessage()));
             }

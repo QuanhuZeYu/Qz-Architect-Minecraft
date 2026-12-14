@@ -11,6 +11,7 @@ import club.heiqi.qz_architect.core.library.BlueprintIdentity;
 import club.heiqi.qz_architect.core.material.MaterialDemand;
 import club.heiqi.qz_architect.core.tool.ToolSession;
 import club.heiqi.qz_architect.platform.forge.DedicatedHost;
+import club.heiqi.qz_architect.platform.forge.ModelBlueprint;
 import club.heiqi.qz_architect.platform.forge.ServerRuntime;
 import club.heiqi.qz_architect.platform.forge.ToolAction;
 import club.heiqi.qz_architect.platform.forge.remote.ClientPeer;
@@ -76,6 +77,19 @@ public class CommonProxy {
     }
 
     public void blueprintCaptured(ToolSession session, BlueprintIdentity content) {}
+
+    /** 生成只写玩家自己的图库；专服仍经标准放置命令校验、按需上传。 */
+    public void publishModel(ToolSession expected, ModelBlueprint model,
+        java.util.function.Consumer<ToolSession.Outcome<BlueprintIdentity>> reply) {
+        ClientPeer peer = remote(expected);
+        if (peer != null) {
+            peer.publishModel(model, reply);
+            return;
+        }
+        ServerRuntime current = runtime;
+        if (current == null || current.session() != expected) throw new IllegalStateException("蓝图库会话已变化");
+        current.publishModel(expected, model, reply);
+    }
 
     /** 整份像素所有权随提交交给现有服务器命令通道。 */
     public void publishCover(ToolSession expected, BlueprintIdentity content, int side, byte[] rgba,

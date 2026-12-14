@@ -20,9 +20,25 @@ import club.heiqi.qz_architect.core.space.SpatialTransform;
 /** 内容规则随 Qz 核心加载，原模组的存在性只约束宿主输出能力。 */
 public final class BuiltinContentSemantics implements club.heiqi.qz_architect.core.content.ContentSemanticsProvider {
 
+    /** 与空气不同，保留格不要求现场为空，任何施工模式都不写入。 */
+    public static final String PRESERVE = "qz:preserve";
+
     public BuiltinContentSemantics() {}
 
     public void install() {
+        ContentSemantics.register(PRESERVE, "qz:model", null, new ContentSemantics.Capability() {
+            @Override
+            public long interpretationWorkspaceBytes(ContentSemantics context, ContentRecord record) {
+                // 保留格没有嵌套内容。按全注册表上界报价会在装有大型设备扩展时误拒绝空截面。
+                return maximumInterpretationBytes();
+            }
+
+            @Override
+            public Interpretation interpret(ContentRecord record) {
+                return new Interpretation(PRESERVE, SemanticValue.properties(), false, java.util.Collections.emptyList(),
+                    java.util.Collections.emptyList(), null, null, false, "");
+            }
+        });
         ContentSemantics.registerInput("qz:inventory", "qz:vanilla", null, new ContentSemantics.InputMapper() {
             public boolean accepts(ContentRecord record) { return ContentRecord.ANNEX.equals(record.ref.partition) && club.heiqi.qz_architect.content.vanilla.VanillaContracts.INVENTORY.equals(record.contract); }
             @Override public long interpretationWorkspaceBytes(ContentSemantics context, ContentRecord record) {

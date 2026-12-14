@@ -18,6 +18,7 @@ import net.minecraft.block.Block;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.nbt.NBTTagList;
 
+import club.heiqi.qz_architect.content.BuiltinContentSemantics;
 import club.heiqi.qz_architect.content.vanilla.VanillaVehicles;
 import club.heiqi.qz_architect.core.construction.ConstructionSliceSpool;
 import club.heiqi.qz_architect.core.construction.ConstructionData;
@@ -1161,7 +1162,8 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
                     deferred = point;
                     break;
                 }
-                if (work.group != null && work.group.pairedSecondary()) {
+                if (work.group != null && work.group.pairedSecondary()
+                    || work.restoreTarget != null && BuiltinContentSemantics.PRESERVE.equals(work.restoreTarget.semanticIdentity)) {
                     deferredMinimum = 0;
                     continue;
                 }

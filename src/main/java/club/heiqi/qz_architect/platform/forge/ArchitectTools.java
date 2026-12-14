@@ -7,18 +7,20 @@ import net.minecraftforge.oredict.ShapelessOreRecipe;
 
 import cpw.mods.fml.common.registry.GameRegistry;
 
-/** 捕获、浏览与实例交互工具的注册入口。 */
+/** 建筑师随身工具及其配方。 */
 public final class ArchitectTools {
 
     public enum Kind {
         CAPTURE,
         LIBRARY,
-        INTERACT
+        INTERACT,
+        MODEL
     }
 
     public static final ToolItem CAPTURE = new ToolItem(Kind.CAPTURE, "selection_tool");
     public static final ToolItem LIBRARY = new ToolItem(Kind.LIBRARY, "library_tool");
     public static final ToolItem INTERACT = new ToolItem(Kind.INTERACT, "interaction_tool");
+    public static final ToolItem MODEL = new ToolItem(Kind.MODEL, "modeling_tool");
     private static final CreativeTabs TAB = new CreativeTabs("qz_architect") {
 
         @Override
@@ -36,11 +38,13 @@ public final class ArchitectTools {
         register(CAPTURE, "selection_tool");
         register(LIBRARY, "library_tool");
         register(INTERACT, "interaction_tool");
+        register(MODEL, "modeling_tool");
 
-        // 随身合成栏即可制作。三种工具共用一组材料，第四格决定用途。
+        // 随身合成栏即可制作，第四格决定用途。
         GameRegistry.addRecipe(new ShapelessOreRecipe(CAPTURE, "stickWood", "plankWood", Items.flint, "stickWood"));
         GameRegistry.addRecipe(new ShapelessOreRecipe(LIBRARY, "stickWood", "plankWood", Items.flint, "plankWood"));
         GameRegistry.addRecipe(new ShapelessOreRecipe(INTERACT, "stickWood", "plankWood", Items.flint, Items.flint));
+        GameRegistry.addRecipe(new ShapelessOreRecipe(MODEL, "stickWood", "plankWood", Items.flint, Items.paper));
     }
 
     private static void register(ToolItem item, String name) {

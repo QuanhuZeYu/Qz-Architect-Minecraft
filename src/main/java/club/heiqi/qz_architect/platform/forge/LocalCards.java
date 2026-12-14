@@ -110,6 +110,31 @@ public final class LocalCards implements AutoCloseable {
         mutate(new CardRewrite(content, () -> management.beginRename(content, fixed), reply));
     }
 
+    public void publishModel(ModelBlueprint model, Consumer<Outcome<BlueprintIdentity>> reply) {
+        requireReady();
+        mutate(new Operation<BlueprintIdentity>(reply, true) {
+            @Override
+            BlueprintIdentity advance(long deadline) throws IOException {
+                return model.advance(index, deadline, () -> !closed && !model.cancelled());
+            }
+
+            @Override
+            boolean cancelled() {
+                return model.cancelled();
+            }
+
+            @Override
+            BlueprintIdentity published() {
+                return model.published();
+            }
+
+            @Override
+            void release() throws IOException {
+                model.close();
+            }
+        });
+    }
+
     public void publishCover(BlueprintIdentity content, int side, byte[] pixels,
         Consumer<Outcome<BlueprintIdentity>> reply) {
         requireReady();
@@ -253,8 +278,16 @@ public final class LocalCards implements AutoCloseable {
             deliver(Outcome.failed(message));
         }
 
+        boolean cancelled() {
+            return false;
+        }
+
         private boolean step() {
             if (closed) return true;
+            if (cancelled()) {
+                result = Outcome.failed("已取消生成蓝图");
+                return true;
+            }
             try {
                 T value = advance(System.nanoTime() + ForgeJobDriver.budgetNanos());
                 if (value == null) return waiting();

@@ -14,6 +14,7 @@ import net.minecraft.tileentity.TileEntity;
 import net.minecraft.world.World;
 import net.minecraft.world.WorldServer;
 
+import club.heiqi.qz_architect.content.BuiltinContentSemantics;
 import club.heiqi.qz_architect.content.vanilla.VanillaConstruction;
 import club.heiqi.qz_architect.content.vanilla.VanillaSpatialContracts;
 import club.heiqi.qz_architect.core.construction.ConstructionData;
@@ -354,6 +355,23 @@ public final class ForgeBlockContent {
     private static void install() {
         if (installed) return;
         installed = true;
+        // 宿主用不可见的空气外观表示保留格，施工层仍按独立的语义身份跳过它。
+        add(BuiltinContentSemantics.PRESERVE, new Adapter() {
+            @Override
+            public int encode(SemanticValue state) {
+                return 0;
+            }
+
+            @Override
+            public String installationIdentity(String identity) {
+                return "minecraft:air";
+            }
+
+            @Override
+            public SemanticValue observe(int metadata, NBTTagCompound data) {
+                return SemanticValue.properties();
+            }
+        });
         ContentSemantics.registerInput("forge:1.7.10", "qz:forge", null, new ForgeSourceInput());
         ContentSemantics.registerInput("forge:entity:1.7.10", "qz:forge", null, new ForgePlaceableEntityInput());
         ContentSemantics.registerInput("forge:vehicle:1.7.10", "qz:forge", null, new ForgeVehicleInput());

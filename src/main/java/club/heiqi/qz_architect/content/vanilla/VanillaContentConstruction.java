@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
+import club.heiqi.qz_architect.content.BuiltinContentSemantics;
 import club.heiqi.qz_architect.core.construction.ConstructionCapability;
 import club.heiqi.qz_architect.core.construction.ConstructionData;
 import club.heiqi.qz_architect.core.construction.ConstructionData.Actual;
@@ -68,6 +69,7 @@ final class VanillaContentConstruction implements ConstructionCapability {
 
     private Plan evaluate(Actual actual, Mode mode, boolean force, boolean planning) {
         Interpretation root = content(actual.target);
+        if (BuiltinContentSemantics.PRESERVE.equals(root.identity)) return new Plan(Result.of(Status.SATISFIED, ""), null);
         if (!actual.problem.isEmpty()) return new Plan(Result.of(Status.UNSUPPORTED, actual.problem), null);
         for (Actual member : actual.members)
             if (!member.problem.isEmpty()) return new Plan(Result.of(Status.UNSUPPORTED, member.problem), null);
@@ -119,6 +121,7 @@ final class VanillaContentConstruction implements ConstructionCapability {
     @Override
     public Plan planStatic(ContentRecord target, Actual actual, Mode mode, boolean force) {
         Interpretation root = content(actual.target);
+        if (BuiltinContentSemantics.PRESERVE.equals(root.identity)) return new Plan(Result.of(Status.SATISFIED, ""), null);
         if (!actual.problem.isEmpty()) return new Plan(Result.of(Status.UNSUPPORTED, actual.problem), null);
         for (Actual member : actual.members)
             if (!member.problem.isEmpty()) return new Plan(Result.of(Status.UNSUPPORTED, member.problem), null);

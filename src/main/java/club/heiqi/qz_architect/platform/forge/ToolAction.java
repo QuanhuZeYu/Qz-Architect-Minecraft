@@ -16,7 +16,8 @@ public enum ToolAction {
     REVERSE(10, Kind.INTERACT, "旋转 −90°"),
     SNAP(11, Kind.INTERACT, "吸附确认"),
     HIDE(12, Kind.INTERACT, "按住隐藏"),
-    SHOW(13, Kind.INTERACT, "恢复投影");
+    SHOW(13, Kind.INTERACT, "恢复投影"),
+    MODEL(14, Kind.MODEL, "确认建模");
 
     public final int wireId;
     public final Kind kind;

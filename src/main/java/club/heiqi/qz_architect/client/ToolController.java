@@ -336,6 +336,11 @@ public final class ToolController {
             interact(mc, session);
             return;
         }
+        if (kind == ArchitectTools.Kind.MODEL) {
+            MovingObjectPosition hit = mc.thePlayer.rayTrace(mc.playerController.getBlockReachDistance(), 1);
+            ToolPanels.openModel(runtime, hit);
+            return;
+        }
         ToolPanels.openLibrary(runtime, placementTarget(), look());
     }
 

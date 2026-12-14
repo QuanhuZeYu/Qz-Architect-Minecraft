@@ -17,6 +17,7 @@ public final class ToolItemRenderer {
         bind(renderer, motion, ArchitectTools.CAPTURE, "selection_tool", "handle", "选区扫描");
         bind(renderer, motion, ArchitectTools.LIBRARY, "library_tool", "support", "蓝图重建");
         bind(renderer, motion, ArchitectTools.INTERACT, "interaction_tool", "handle", "晶核转向");
+        bind(renderer, motion, ArchitectTools.MODEL, "modeling_tool", "handle", "轮廓推演");
         renderer.install();
     }
 

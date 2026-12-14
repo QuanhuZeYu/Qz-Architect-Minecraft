@@ -2,6 +2,7 @@ package club.heiqi.qz_architect.client.ui;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiScreen;
+import net.minecraft.util.MovingObjectPosition;
 
 import club.heiqi.qz_architect.client.ClientRuntime;
 import club.heiqi.qz_architect.client.ToolController;
@@ -22,6 +23,10 @@ public final class ToolPanels {
 
     public static void openSelection(ClientRuntime client, ToolController controller) {
         CapturePage.open(client, controller);
+    }
+
+    public static void openModel(ClientRuntime client, MovingObjectPosition hit) {
+        ModelPage.open(client, hit);
     }
 
     public static void openLibrary(ClientRuntime client, long[] target, double[] look) {
