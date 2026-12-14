@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.function.Consumer;
 
 import club.heiqi.qz_architect.core.instance.Materials;
+import club.heiqi.qz_architect.core.material.MaterialDemand;
 import club.heiqi.qz_architect.core.material.MaterialPreparation;
 import club.heiqi.qz_architect.core.tool.ToolSession;
 import club.heiqi.uilib.ui.reactive.Signal;
@@ -18,7 +19,8 @@ final class MaterialSupplyModel implements AutoCloseable {
     final Signal<List<Materials.Source>> sources;
     final Signal<Materials.Result> result;
     final Signal<Boolean> loading, filling, moving;
-    final Signal<String> problem, operationKey;
+    final Signal<String> problem;
+    private final Signal<MaterialDemand.Row> operationMaterial;
     final Signal<Integer> index;
     private final InstanceInteraction instance;
     private final InstancePort port;
@@ -48,8 +50,7 @@ final class MaterialSupplyModel implements AutoCloseable {
             .signal(false);
         problem = page.domain()
             .signal("");
-        operationKey = page.domain()
-            .signal("");
+        operationMaterial = page.domain().signal(null);
         index = page.domain()
             .signal(0);
     }
@@ -106,6 +107,7 @@ final class MaterialSupplyModel implements AutoCloseable {
         if (canRead()) {
             problem.set("");
             result.set(null);
+            operationMaterial.set(null);
             request(cursor, index.get());
         }
     }
@@ -166,11 +168,16 @@ final class MaterialSupplyModel implements AutoCloseable {
         }
     }
 
+    String operationName() {
+        MaterialDemand.Row material = operationMaterial.get();
+        return material == null ? "" : port.materialName(material);
+    }
+
     void fill(Materials.Source source) {
         instance.poll();
         if (!canTransfer() || source.available <= 0) return;
         Materials.Page page = snapshot.get();
-        operationKey.set(source.key);
+        operationMaterial.set(source.displayProblem().isEmpty() ? source.material() : null);
         transfer(
             true,
             reply -> session.fillMaterial(instance.id, source.slot, source.key, page.containerRevision, reply));
@@ -180,7 +187,7 @@ final class MaterialSupplyModel implements AutoCloseable {
         instance.poll();
         if (!canTransfer()) return;
         long revision = snapshot.get().containerRevision;
-        operationKey.set("");
+        operationMaterial.set(null);
         transfer(true, reply -> session.replenishMaterials(instance.id, revision, reply));
     }
 
@@ -188,21 +195,21 @@ final class MaterialSupplyModel implements AutoCloseable {
         instance.poll();
         if (!canTransfer() || row.stored <= 0) return;
         Materials.Page page = snapshot.get();
-        operationKey.set(row.key);
+        operationMaterial.set(row.displayProblem().isEmpty() ? row.material() : null);
         transfer(false, reply -> session.withdrawMaterial(instance.id, row.key, page.containerRevision, reply));
     }
 
     void replenish(MaterialPreparation.Item item, long revision, long amount) {
         instance.poll();
         if (!canTransfer()) return;
-        operationKey.set(item.key);
+        operationMaterial.set(item.material);
         transfer(true, reply -> session.replenishMaterial(instance.id, item.key, amount, revision, reply));
     }
 
     void withdraw(MaterialPreparation.Item item, long revision, long amount) {
         instance.poll();
         if (!canTransfer()) return;
-        operationKey.set(item.key);
+        operationMaterial.set(item.material);
         transfer(false, reply -> session.withdrawMaterial(instance.id, item.key, amount, revision, reply));
     }
 
@@ -238,6 +245,7 @@ final class MaterialSupplyModel implements AutoCloseable {
         closed = true;
         version++;
         snapshot.set(null);
+        operationMaterial.set(null);
         rows.set(Collections.emptyList());
         sources.set(Collections.emptyList());
     }

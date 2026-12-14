@@ -18,9 +18,7 @@ final class MaterialTrackingView {
         SceneNode summary = ui.ellipsis(parent, () -> {
             MaterialPreparation.Page page = model.snapshot.get();
             if (page == null) return "";
-            String scope = text.text("materials_scope",
-                text.text(page.tracking == Tracking.STATIC ? "tracking_static_short" : "tracking_dynamic_short"),
-                text.text(page.remaining ? "materials_remaining" : "materials_total"));
+            String scope = text.text(page.tracking == Tracking.STATIC ? "tracking_static_short" : "tracking_dynamic_short");
             if (MaterialPreparationModel.estimated(page)) return scope + " · " + text.text("materials_estimate");
             if (!page.complete || page.unresolved > 0) return scope + " · " + text.text("preparation_lower_bound");
             if (!page.remaining) return scope;
@@ -33,6 +31,7 @@ final class MaterialTrackingView {
             return SceneTooltip.Content.text(page == null ? "" : text.text("materials_scope",
                 text.text(page.tracking == Tracking.STATIC ? "tracking_static" : "tracking_dynamic"),
                 text.text(page.remaining ? "materials_remaining" : "materials_total"))
+                + "\n" + text.text(page.remaining ? "materials_demand_hint" : "materials_reference_hint")
                 + (page.remaining ? "\n" + verification(text, page) : ""));
         });
         ui.text(parent, () -> {

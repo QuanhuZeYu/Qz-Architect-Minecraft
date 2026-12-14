@@ -44,15 +44,17 @@ final class MaterialSupplyView {
             }, SceneNode::visible));
         feedback.bind(
             NodeBinding.value(
-                () -> PanelStyle.shortViewport(page) ? PanelStyle.em(page) * 3 / 2 : PanelStyle.em(page) * 4,
+                () -> PanelStyle.em(page) * (PanelStyle.shortViewport(page) ? 2 : 3),
                 (node, height) -> node.size(Size.fill(1), Size.fixed(height))));
         return feedback;
     }
 
-    static String feedback(PanelText text, MaterialSupplyModel model) {
+    private static String feedback(PanelText text, MaterialSupplyModel model) {
         Materials.Result result = model.result.get();
         if (result == null) return "";
         StringJoiner feedback = new StringJoiner(" · ");
+        String name = model.operationName();
+        if (!name.isEmpty()) feedback.add(name);
         if (result.total != null) {
             String action = model.filling.get() ? "supply_filled" : "supply_withdrawn";
             feedback.add(text.text(action, result.total.actualMoved, result.total.requested));
@@ -67,7 +69,6 @@ final class MaterialSupplyView {
     static SceneNode inventory(ScenePageContext page, PanelStyle ui, PanelText text, MaterialSupplyModel model,
         InstancePort port) {
         SceneNode container = PanelStyle.full(PanelStyle.column());
-        ui.heading(container, "supply_inventory");
         ui.label(container, "supply_withdraw_hint", true)
             .bind(NodeBinding.value(() -> !PanelStyle.shortViewport(page), SceneNode::visible));
         SceneNode body = PanelStyle.column();
@@ -87,7 +88,8 @@ final class MaterialSupplyView {
                 () -> text.text("first_page"),
                 SceneCommand.of(() -> model.canRead() && model.index.get() > 0, model::first),
                 () -> text.text("next_page"),
-                SceneCommand.of(() -> model.canRead() && model.hasNext(), model::next)));
+                SceneCommand.of(() -> model.canRead() && model.hasNext(), model::next))
+                .bind(NodeBinding.value(() -> model.index.get() > 0 || model.hasNext(), SceneNode::visible)));
         return container;
     }
 
@@ -111,7 +113,7 @@ final class MaterialSupplyView {
         SceneNode holder = PanelStyle.column()
             .own(owner), card = ui.card(holder);
         card.padding(0);
-        SceneNode content = PanelStyle.column();
+        SceneNode content = PanelStyle.row(6);
         content.add(
             MaterialItemView.create(
                 page,
@@ -123,17 +125,11 @@ final class MaterialSupplyView {
                     NodeBinding.value(
                         () -> PanelStyle.em(page) * 2,
                         (node, size) -> node.size(Size.fixed(size), Size.fixed(size)))));
-        SceneNode names = PanelStyle.column()
+        SceneNode names = PanelStyle.cell(content)
             .clip(true);
-        content.add(names);
         ui.ellipsis(names, name, false)
             .size(Size.fill(1), Size.natural());
-        ui.ellipsis(names, () -> details(text, row.get().damage, row.get().hasTag, row.get().key), true)
-            .size(Size.fill(1), Size.natural());
-        SceneNode amount = PanelStyle.column();
-        content.add(amount);
-        ui.text(amount, () -> text.text("supply_stored", row.get().stored), false);
-        ui.label(amount, "supply_withdraw", true);
+        ui.text(names, () -> text.text("supply_stored", row.get().stored), true);
         SceneNode action = ui
             .retainedAction(
                 card,
@@ -146,22 +142,13 @@ final class MaterialSupplyView {
         SceneTooltip.attach(
             page,
             action,
-            () -> SceneTooltip.Content.text(
-                MaterialItemView.tooltip(
-                    port,
-                    display.get(),
-                    row.get()
-                        .displayProblem())
-                    + "\n"
-                    + row.get().identity
-                    + "\n"
-                    + details(text, row.get().damage, row.get().hasTag, row.get().key)));
+            () -> SceneTooltip.Content.text(MaterialItemView.tooltip(text, port, display.get(),
+                row.get().displayProblem(), row.get().hasTag, row.get().key) + "\n" + text.text("supply_withdraw")));
         return holder;
     }
 
     static SceneNode backpack(ScenePageContext page, PanelStyle ui, SceneNode slots) {
         SceneNode container = PanelStyle.full(PanelStyle.column());
-        ui.heading(container, "supply_backpack");
         ui.label(container, "supply_fill_hint", true);
         SceneNode body = PanelStyle.column();
         body.add(slots);
@@ -169,9 +156,5 @@ final class MaterialSupplyView {
             SceneScrollArea.create(page, body, new SceneScrollArea.Options().axes(SceneScrollArea.Axes.BOTH))
                 .node());
         return container;
-    }
-
-    private static String details(PanelText text, int damage, boolean hasTag, String key) {
-        return MaterialBackpackView.details(text, damage, hasTag, key);
     }
 }

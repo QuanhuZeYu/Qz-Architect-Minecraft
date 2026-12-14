@@ -6,6 +6,7 @@ import club.heiqi.qz_architect.core.material.MaterialDemand;
 import club.heiqi.uilib.ui.reactive.ReadableSignal;
 import club.heiqi.uilib.ui.reactive.Signal;
 import club.heiqi.uilib.ui.scene.control.SceneImage;
+import club.heiqi.uilib.ui.scene.control.SceneTooltip;
 import club.heiqi.uilib.ui.scene.host.ScenePageContext;
 import club.heiqi.uilib.ui.scene.image.ImageOptions;
 import club.heiqi.uilib.ui.scene.image.ImageSource;
@@ -65,8 +66,33 @@ final class MaterialItemView {
         return problem.isEmpty() ? port.materialName(material) : fallbackName(material, problem);
     }
 
-    static String tooltip(InstancePort port, MaterialDemand.Row material, String problem) {
-        return problem.isEmpty() ? port.materialTooltip(material) : fallbackName(material, problem);
+    static String details(PanelText text, int damage, boolean hasTag, String key) {
+        return text.text(hasTag ? "supply_tagged" : "supply_plain", damage)
+            + (hasTag ? " · #" + key.substring(Math.max(0, key.length() - 8)) : "");
+    }
+
+    static String tooltip(PanelText text, InstancePort port, MaterialDemand.Row material, String problem,
+        boolean hasTag, String key) {
+        String description = problem.isEmpty() ? port.materialTooltip(material) : problem;
+        return description + "\n" + material.identity + "\n" + details(text, material.damage, hasTag, key);
+    }
+
+    static void describe(ScenePageContext page, SceneNode target, PanelText text, InstancePort port,
+        ReadableSignal<MaterialDemand.Row> material) {
+        SceneTooltip.attach(page, target, () -> {
+            MaterialDemand.Row item = material.get();
+            return SceneTooltip.Content.text(tooltip(text, port, item, "", item.dataBytes() > 0, item.key()));
+        });
+    }
+
+    static SceneNode label(ScenePageContext page, PanelStyle ui, InstancePort port,
+        ReadableSignal<MaterialDemand.Row> material) {
+        SceneNode content = PanelStyle.row(6);
+        content.add(port.materialIcon(page, material).bind(NodeBinding.value(
+            () -> Math.max(1, PanelStyle.em(page) * 3 / 2),
+            (self, size) -> self.size(Size.fixed(size), Size.fixed(size)))));
+        ui.ellipsis(content, () -> port.materialName(material.get()), false);
+        return content;
     }
 
     static ImageSource unavailable(MaterialDemand.Row material, String reason) {

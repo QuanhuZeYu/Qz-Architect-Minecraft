@@ -40,30 +40,24 @@ final class MaterialDetailView {
         MaterialPreparationModel model, MaterialSupplyModel supply, InstancePort port,
         ReadableSignal<MaterialPreparation.Item> item) {
         SceneNode body = PanelStyle.column()
-            .gap(8);
+            .gap(4);
         SceneNode header = PanelStyle.row(8);
         body.add(header);
         header.add(
             port.materialIcon(page, () -> item.get().material)
                 .bind(
                     NodeBinding.value(
-                        () -> PanelStyle.em(page) * 4,
+                        () -> PanelStyle.em(page) * 3,
                         (node, size) -> node.size(Size.fixed(size), Size.fixed(size)))));
         SceneNode names = PanelStyle.cell(header)
             .clip(true);
         ui.text(names, () -> port.materialName(item.get().material), false);
-        ui.ellipsis(names, () -> item.get().material.identity, true)
-            .size(Size.fill(1), Size.natural());
-        ui.text(
-            body,
-            () -> MaterialBackpackView
-                .details(text, item.get().material.damage, item.get().material.dataBytes() > 0, item.get().key),
-            true);
-        ui.text(body, () -> text.text(model.reference.get() ? "materials_reference_hint"
-            : MaterialPreparationView.state(item.get(), model)), false);
-        MaterialPreparationView.metrics(ui, text, body, item, model);
+        MaterialItemView.describe(page, header, text, port, () -> item.get().material);
+        ui.text(names, () -> model.reference.get() ? ""
+            : text.text(MaterialPreparationView.state(item.get(), model, supply)), true);
         if (port.canLocate()) {
-            SceneNode actions = ui.actions(body);
+            SceneNode actions = PanelStyle.column().size(Size.natural(), Size.natural());
+            header.add(actions);
             SceneNode locate = ui.button(actions,
                 () -> text.text(model.usage.reading.get() ? "materials_cancel_use" : "materials_find_use"),
                 PanelStyle.ActionStyle.STANDARD, SceneCommand.of(
@@ -72,12 +66,15 @@ final class MaterialDetailView {
             SceneTooltip.attach(page, locate, () -> SceneTooltip.Content.text(text.text("materials_use_hint")));
             ui.text(body, model.usage.problem, true);
         }
-        SceneNode transfer = PanelStyle.column()
+        metrics(ui, text, body, port, item, model);
+        SceneNode transfer = PanelStyle.column().gap(4)
             .bind(NodeBinding.value(() -> !model.reference.get(), SceneNode::visible));
         body.add(transfer);
-        ui.label(transfer, "preparation_scope_hint", true);
-        SceneNode quantityLabel = ui.label(transfer, "preparation_quantity", false);
-        transfer.add(
+        SceneNode quantity = PanelStyle.row(6);
+        transfer.add(quantity);
+        SceneNode quantityLabel = ui.label(quantity, "preparation_quantity", false)
+            .size(Size.natural(), Size.natural());
+        quantity.add(
             SceneTextField
                 .create(
                     page,
@@ -128,7 +125,34 @@ final class MaterialDetailView {
             SceneCommand.of(
                 () -> model.canTransfer() && model.quantity() > 0,
                 () -> model.withdraw(item.get(), model.quantity())));
-        ui.text(body, () -> MaterialPreparationView.feedback(text, supply, item.get().key), false);
         return body;
+    }
+
+    private static void metrics(PanelStyle ui, PanelText text, SceneNode parent, InstancePort port,
+        ReadableSignal<MaterialPreparation.Item> item, MaterialPreparationModel model) {
+        ReadableSignal<String> unit = () -> MaterialItemView.unit(text, port, item.get().material);
+        ReadableSignal<Boolean> estimate = () -> MaterialPreparationModel.estimated(model.snapshot.get());
+        SceneNode first = PanelStyle.row(8);
+        SceneNode second = PanelStyle.row(8);
+        parent.add(first).add(second);
+        metric(ui, text, first, unit,
+            () -> estimate.get() ? "materials_estimate_demand" : !model.prefix(item.get()).isEmpty() ? "preparation_counted"
+                : model.reference.get() ? "preparation_required" : "preparation_remaining",
+            () -> item.get().material.count);
+        metric(ui, text, first, unit, () -> "preparation_stored", () -> item.get().stored)
+            .bind(NodeBinding.value(() -> !model.reference.get(), SceneNode::visible));
+        second.bind(NodeBinding.value(() -> !model.reference.get(), SceneNode::visible));
+        metric(ui, text, second, unit, () -> "preparation_available", () -> item.get().available);
+        metric(ui, text, second, unit,
+            () -> estimate.get() ? "materials_estimate_gap" : model.prefix(item.get()).isEmpty() ? "preparation_shortage"
+                : "preparation_missing_counted",
+            () -> item.get().missing);
+    }
+
+    private static SceneNode metric(PanelStyle ui, PanelText text, SceneNode parent, ReadableSignal<String> unit,
+        ReadableSignal<String> label, ReadableSignal<Long> value) {
+        SceneNode cell = PanelStyle.cell(parent);
+        ui.text(cell, () -> text.text("preparation_metric", text.text(label.get()), value.get(), unit.get()), false);
+        return cell;
     }
 }

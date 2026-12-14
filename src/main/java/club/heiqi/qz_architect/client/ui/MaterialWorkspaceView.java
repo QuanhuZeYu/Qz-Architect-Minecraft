@@ -61,12 +61,6 @@ final class MaterialWorkspaceView {
                             : SceneNode.Axis.ROW,
                         SceneNode::axis))
                 .bind(NodeBinding.semantics(() -> SceneSemantics.builder().name(text.text("materials_perspective")).build())));
-        ui.button(
-            actions,
-            () -> text.text("materials_return_current"),
-            PanelStyle.ActionStyle.STANDARD,
-            SceneCommand.of(model::available, () -> model.reference(false)))
-            .bind(NodeBinding.value(model.reference, SceneNode::visible));
         SceneNode replenish = ui.button(
             actions,
             () -> text.text("supply_replenish"),
@@ -94,22 +88,13 @@ final class MaterialWorkspaceView {
                 if (supply.canRead()) supply.refresh();
                 if (model.canRefresh()) model.refresh();
             }));
-        ui.button(
-            actions,
-            () -> text.text("supply_backpack"),
-            PanelStyle.ActionStyle.QUIET,
-            SceneCommand.of(() -> true, () -> open(Auxiliary.BACKPACK)));
-        ui.button(
-            actions,
-            () -> text.text("supply_inventory"),
-            PanelStyle.ActionStyle.QUIET,
-            SceneCommand.of(() -> true, () -> open(Auxiliary.INVENTORY)));
+        ui.button(actions, () -> text.text("supply_backpack"), PanelStyle.ActionStyle.QUIET,
+            SceneCommand.of(() -> true, () -> open(Auxiliary.BACKPACK)))
+            .bind(NodeBinding.value(() -> !auxiliary.get(), SceneNode::visible));
+        ui.button(actions, () -> text.text("supply_inventory"), PanelStyle.ActionStyle.QUIET,
+            SceneCommand.of(() -> true, () -> open(Auxiliary.INVENTORY)))
+            .bind(NodeBinding.value(() -> !auxiliary.get(), SceneNode::visible));
         ui.text(node, model.exportMessage, false);
-        ui.text(
-            node,
-            () -> model.reference.get() ? text.text("materials_reference_hint")
-                : PanelStyle.shortViewport(page) ? "" : text.text("materials_demand_hint"),
-            true);
         sheet = new MaterialPreparationView(page, ui, text, model, supply, port, item -> {
             model.select(item);
             open(Auxiliary.DETAIL);

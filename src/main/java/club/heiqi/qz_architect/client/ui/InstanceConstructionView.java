@@ -23,7 +23,6 @@ import club.heiqi.uilib.ui.scene.control.SceneControlMetrics;
 import club.heiqi.uilib.ui.scene.control.SceneDataTable;
 import club.heiqi.uilib.ui.scene.control.ScenePagination;
 import club.heiqi.uilib.ui.scene.control.SceneTableAppearance;
-import club.heiqi.uilib.ui.scene.control.SceneTooltip;
 import club.heiqi.uilib.ui.scene.control.SceneSelect;
 import club.heiqi.uilib.ui.scene.control.SceneSwitch;
 import club.heiqi.uilib.ui.scene.host.ScenePageContext;
@@ -163,21 +162,13 @@ final class InstanceConstructionView {
         List<SceneDataTable.Column<UsageRow, String>> columns = Arrays.asList(
             appearance.column("material", () -> Size.fill(1).bounds(PanelStyle.em(page) * 22, Integer.MAX_VALUE),
                 () -> text.text("materials_column_material"), row -> {
-                    SceneNode cell = PanelStyle.row(6);
-                    cell.add(display.materialIcon(page, () -> row.get().material).bind(NodeBinding.value(
-                        () -> Math.max(1, PanelStyle.em(page) * 3 / 2),
-                        (self, size) -> self.size(Size.fixed(size), Size.fixed(size)))));
-                    ui.ellipsis(cell, () -> display.materialName(row.get().material), false).size(Size.fill(1), Size.natural());
-                    SceneTooltip.attach(page, cell, () -> SceneTooltip.Content.text(display.materialTooltip(row.get().material)
-                        + "\n" + row.get().material.identity + "\n" + MaterialBackpackView.details(text,
-                            row.get().material.damage, row.get().material.dataBytes() > 0, row.get().material.key())));
+                    ReadableSignal<MaterialDemand.Row> item = () -> row.get().material;
+                    SceneNode cell = MaterialItemView.label(page, ui, display, item);
+                    MaterialItemView.describe(page, cell, text, display, item);
                     return cell;
                 }),
-            appearance.number("unit", () -> text.text("construction_material_unit"), row -> {
-                String unit = display.materialUnit(row.material);
-                return unit.isEmpty() ? text.text("construction_material_unit_unknown")
-                    : "item".equals(unit) ? text.text("construction_material_unit_item") : "mb".equals(unit) ? "mB" : unit;
-            }),
+            appearance.number("unit", () -> text.text("construction_material_unit"),
+                row -> MaterialItemView.unit(text, display, row.material)),
             appearance.number("used", () -> text.text("construction_material_used"), row -> Long.toString(row.usage.used)),
             appearance.number("returned", () -> text.text("construction_material_returned"), row -> Long.toString(row.usage.returned)),
             appearance.number("uncertain", () -> text.text("construction_material_uncertain"), row -> Long.toString(row.usage.uncertain)),

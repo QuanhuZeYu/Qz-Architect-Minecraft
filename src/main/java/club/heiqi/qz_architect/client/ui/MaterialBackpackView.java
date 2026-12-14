@@ -48,10 +48,7 @@ final class MaterialBackpackView {
                             images[item.slot].update(port, material, problem),
                             item.available,
                             text.text("supply_source_card", item.slot + 1, itemName, item.available),
-                            MaterialItemView.tooltip(port, material, problem) + "\n"
-                                + item.identity
-                                + "\n"
-                                + details(text, item.damage, item.hasTag, item.key)
+                            MaterialItemView.tooltip(text, port, material, problem, item.hasTag, item.key)
                                 + (item.key.equals(snapshot.selected) ? "\n" + text.text("preparation_match") : ""),
                             (item.key.equals(snapshot.selected) ? "✓" : "") + (item.hasTag ? "*" : "")));
                 }
@@ -85,10 +82,5 @@ final class MaterialBackpackView {
         return MinecraftInventory.Options.defaults()
             .sizing(side / em, Math.min(2, side / em), 1f / 3, .75f)
             .labels(text.text("supply_hotbar"), index -> text.text("supply_empty_slot", index + 1));
-    }
-
-    static String details(PanelText text, int damage, boolean hasTag, String key) {
-        return text.text(hasTag ? "supply_tagged" : "supply_plain", damage)
-            + (hasTag ? " · #" + key.substring(Math.max(0, key.length() - 8)) : "");
     }
 }

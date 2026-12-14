@@ -5,7 +5,6 @@ import java.util.function.Consumer;
 
 import club.heiqi.qz_architect.core.instance.Materials;
 import club.heiqi.qz_architect.core.material.MaterialPreparation;
-import club.heiqi.uilib.ui.reactive.ReadableSignal;
 import club.heiqi.uilib.ui.scene.control.SceneCommand;
 import club.heiqi.uilib.ui.scene.control.ScenePagination;
 import club.heiqi.uilib.ui.scene.control.SceneSearchField;
@@ -73,7 +72,7 @@ final class MaterialPreparationView {
             Materials.Source item = model.held.get();
             if (item == null) return "";
             return text.text("materials_held_summary", port.materialName(item.material()),
-                MaterialBackpackView.details(text, item.damage, item.hasTag, item.key));
+                MaterialItemView.details(text, item.damage, item.hasTag, item.key));
         }, true).size(Size.fill(1), Size.natural());
         MaterialTrackingView.add(page, node, ui, text, model);
         ui.text(
@@ -147,58 +146,12 @@ final class MaterialPreparationView {
         table.focus(key);
     }
 
-    static String state(MaterialPreparation.Item item, MaterialPreparationModel model) {
+    static String state(MaterialPreparation.Item item, MaterialPreparationModel model, MaterialSupplyModel supply) {
         if (MaterialPreparationModel.estimated(model.snapshot.get())) return "materials_estimate";
         if (!model.known.get()) return "preparation_counting";
         if (!model.prefix(item).isEmpty()) return "preparation_lower_bound";
         if (item.missing == 0) return "preparation_ready";
+        if (supply.creative()) return "preparation_create";
         return item.available > 0 ? "preparation_can_load" : "preparation_missing";
-    }
-
-    static void metrics(PanelStyle ui, PanelText text, SceneNode parent,
-        ReadableSignal<MaterialPreparation.Item> item, MaterialPreparationModel model) {
-        ReadableSignal<Boolean> reference = model.reference;
-        ReadableSignal<Boolean> estimate = () -> MaterialPreparationModel.estimated(model.snapshot.get());
-        SceneNode first = PanelStyle.row(8), second = PanelStyle.row(8);
-        parent.add(first)
-            .add(second);
-        metric(
-            ui,
-            text,
-            first,
-            () -> estimate.get() ? "materials_estimate_demand" : !model.prefix(item.get()).isEmpty() ? "preparation_counted"
-                : reference.get() ? "preparation_required" : "preparation_remaining",
-            () -> item.get().material.count);
-        SceneNode stored = PanelStyle.column();
-        first.add(stored.bind(NodeBinding.value(() -> !reference.get(), SceneNode::visible)));
-        metric(ui, text, stored, "preparation_stored", () -> item.get().stored);
-        second.bind(NodeBinding.value(() -> !reference.get(), SceneNode::visible));
-        metric(ui, text, second, "preparation_available", () -> item.get().available);
-        metric(
-            ui,
-            text,
-            second,
-            () -> estimate.get() ? "materials_estimate_gap" : model.prefix(item.get()).isEmpty() ? "preparation_shortage"
-                : "preparation_missing_counted",
-            () -> item.get().missing);
-    }
-
-    private static void metric(PanelStyle ui, PanelText text, SceneNode parent, String label,
-        ReadableSignal<Long> value) {
-        metric(ui, text, parent, () -> label, value);
-    }
-
-    private static void metric(PanelStyle ui, PanelText text, SceneNode parent, ReadableSignal<String> label,
-        ReadableSignal<Long> value) {
-        SceneNode cell = PanelStyle.cell(parent);
-        ui.text(cell, () -> text.text("preparation_metric", text.text(label.get()), value.get()), false);
-    }
-
-    static String feedback(PanelText text, MaterialSupplyModel supply, String key) {
-        if (!key.equals(supply.operationKey.get())) return "";
-        if (supply.moving.get()) return text.text("supply_transferring");
-        if (!supply.problem.get()
-            .isEmpty()) return supply.problem.get();
-        return MaterialSupplyView.feedback(text, supply);
     }
 }
