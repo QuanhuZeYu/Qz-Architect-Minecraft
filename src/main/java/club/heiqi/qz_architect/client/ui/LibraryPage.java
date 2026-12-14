@@ -12,6 +12,7 @@ import net.minecraft.world.World;
 
 import club.heiqi.qz_architect.client.ClientRuntime;
 import club.heiqi.qz_architect.client.InstanceView;
+import club.heiqi.qz_architect.client.item.ToolMotion;
 import club.heiqi.qz_architect.core.construction.ConstructionStatus;
 import club.heiqi.qz_architect.core.instance.InstanceFacts;
 import club.heiqi.qz_architect.core.library.BlueprintSummary;
@@ -61,7 +62,11 @@ final class LibraryPage {
                 || player.dimension != dimension
                 || client.session() != session) return;
             mc.displayGuiScreen(null);
-            mc.displayGuiScreen(new Screen(client, point, direction, instances));
+            Screen screen = new Screen(client, point, direction, instances);
+            mc.displayGuiScreen(screen);
+            if (!instances && mc.currentScreen == screen && session != null && session.ready()) {
+                client.toolMotion().play(ToolMotion.Action.OPEN);
+            }
         });
     }
 

@@ -7,6 +7,7 @@ import net.minecraft.client.settings.KeyBinding;
 import net.minecraft.item.ItemStack;
 
 import club.heiqi.qz_architect.client.ClientInstanceWorkspace.Pivot;
+import club.heiqi.qz_architect.client.item.ToolMotion;
 import club.heiqi.qz_architect.client.ui.InstanceMovementRules;
 import club.heiqi.qz_architect.client.ui.ToolPanels;
 import club.heiqi.qz_architect.client.ui.ToolText;
@@ -87,6 +88,7 @@ final class InstanceShortcuts {
     }
 
     private void release() {
+        if (hidingTool != null) client.toolMotion().play(ToolMotion.Action.SHOW);
         hidingTool = null;
         client.workspace().hide(false);
     }
@@ -118,6 +120,7 @@ final class InstanceShortcuts {
                 workspace.clearPivot();
                 tell("position_no_pivot");
             } else if (client.pinTarget()) {
+                client.toolMotion().play(ToolMotion.Action.PICK);
                 InstanceFacts picked = workspace.facts().get();
                 long[] position = workspace.pivot(picked).world(picked.transform);
                 tell("position_pivot", position[0], position[1], position[2]);
@@ -147,6 +150,7 @@ final class InstanceShortcuts {
                 hidingTool = mc.thePlayer.getHeldItem();
                 hidingSlot = mc.thePlayer.inventory.currentItem;
                 workspace.hide(true);
+                client.toolMotion().play(ToolMotion.Action.HIDE);
                 break;
             case DIFFERENCES:
                 SiteProjection projection = client.projection();
@@ -200,6 +204,10 @@ final class InstanceShortcuts {
                 if (saving != request) return;
                 saving = null;
                 if (client.session() != session || !item.id.equals(workspace.selected().get())) return;
+                if (result.success() && session.active()) {
+                    client.toolMotion().play(
+                        action == Action.ROTATE ? ToolMotion.Action.TURN : ToolMotion.Action.REVERSE);
+                }
                 ClientRuntime.tell(result.success() ? ToolText.text("transform_saved") : result.error);
             }));
         } catch (IllegalArgumentException | IllegalStateException error) {

@@ -26,6 +26,8 @@ interface InstancePort {
 
     default boolean canAssist() { return false; }
 
+    default void turned(int turns) {}
+
     int dimension();
 
     boolean current();

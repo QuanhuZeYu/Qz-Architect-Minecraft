@@ -297,23 +297,23 @@ final class InstanceInteraction implements AutoCloseable {
     }
 
     void rotate(Axis axis, int turns) {
-        orient(transform -> transform.rotate(axis, turns, transformFrame.get()));
+        orient(transform -> transform.rotate(axis, turns, transformFrame.get()), turns);
     }
 
     void turnHorizontal(int turns) {
         // 快捷转向始终绕世界竖轴，不改动精细编辑器的局部坐标系偏好。
-        orient(transform -> transform.rotate(Axis.Y, turns, Frame.WORLD));
+        orient(transform -> transform.rotate(Axis.Y, turns, Frame.WORLD), turns);
     }
 
     void mirror(Axis axis) {
-        orient(transform -> transform.mirror(axis, transformFrame.get()));
+        orient(transform -> transform.mirror(axis, transformFrame.get()), 0);
     }
 
     void resetOrientation() {
-        orient(SpatialTransform::resetOrientation);
+        orient(SpatialTransform::resetOrientation, 0);
     }
 
-    private void orient(java.util.function.UnaryOperator<SpatialTransform> change) {
+    private void orient(java.util.function.UnaryOperator<SpatialTransform> change, int turns) {
         poll();
         if (!canMove()) return;
         InstanceFacts expected = facts.get();
@@ -321,7 +321,10 @@ final class InstanceInteraction implements AutoCloseable {
         submit(
             "transform_saving",
             "transform_saved",
-            reply -> session.transform(id, expected.revision, next, reply));
+            reply -> session.transform(id, expected.revision, next, reply),
+            result -> {
+                if (result.success() && (turns == 1 || turns == -1)) port.turned(turns);
+            });
     }
 
     boolean canSnap() {

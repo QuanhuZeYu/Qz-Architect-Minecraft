@@ -71,50 +71,19 @@ final class PreviewVertexBatch {
 
     private void ensureProgram() {
         if (program != 0) return;
-        int vertex = 0, fragment = 0, candidate = 0;
-        try {
-            vertex = shader(
-                GL20.GL_VERTEX_SHADER,
-                "#version 120\n"
-                    + "uniform vec4 scanPlane; varying vec3 uv; varying vec4 tint; varying float scanDistance; "
-                    + "void main(){gl_Position=gl_ModelViewProjectionMatrix*gl_Vertex; uv=gl_MultiTexCoord0.xyz; tint=gl_Color; "
-                    + "scanDistance=dot(gl_Vertex.xyz,scanPlane.xyz)+scanPlane.w;}");
-            fragment = shader(
-                GL20.GL_FRAGMENT_SHADER,
-                "#version 120\n"
-                    + "uniform sampler2D atlas; uniform float opacity; varying vec3 uv; varying vec4 tint; varying float scanDistance; "
-                    + "void main(){vec4 base=(uv.z>0.5?vec4(1.0):texture2D(atlas,uv.xy))*tint; "
-                    + "float highlight=1.0-smoothstep(0.0,"
-                    + SCAN_BAND
-                    + ",abs(scanDistance)); "
-                    + "gl_FragColor=vec4(mix(base.rgb,vec3(0.3,0.9,1.0),highlight*0.75),base.a*opacity);}");
-            candidate = GL20.glCreateProgram();
-            GL20.glAttachShader(candidate, vertex);
-            GL20.glAttachShader(candidate, fragment);
-            GL20.glLinkProgram(candidate);
-            if (GL20.glGetProgrami(candidate, GL20.GL_LINK_STATUS) == GL11.GL_FALSE)
-                throw new IllegalStateException("预览程序链接失败：" + GL20.glGetProgramInfoLog(candidate, 8192));
-            // sampler 使用默认 texture unit 0，程序初始化沿用调用方当前绑定。
-            opacity = GL20.glGetUniformLocation(candidate, "opacity");
-            scanPlane = GL20.glGetUniformLocation(candidate, "scanPlane");
-            program = candidate;
-            candidate = 0;
-        } finally {
-            if (vertex != 0) GL20.glDeleteShader(vertex);
-            if (fragment != 0) GL20.glDeleteShader(fragment);
-            if (candidate != 0) GL20.glDeleteProgram(candidate);
-        }
-    }
-
-    private static int shader(int type, String source) {
-        int shader = GL20.glCreateShader(type);
-        GL20.glShaderSource(shader, source);
-        GL20.glCompileShader(shader);
-        if (GL20.glGetShaderi(shader, GL20.GL_COMPILE_STATUS) == GL11.GL_FALSE) {
-            String error = GL20.glGetShaderInfoLog(shader, 8192);
-            GL20.glDeleteShader(shader);
-            throw new IllegalStateException("预览着色器编译失败：" + error);
-        }
-        return shader;
+        program = ShaderProgram.link(
+            "#version 120\n"
+                + "uniform vec4 scanPlane; varying vec3 uv; varying vec4 tint; varying float scanDistance; "
+                + "void main(){gl_Position=gl_ModelViewProjectionMatrix*gl_Vertex; uv=gl_MultiTexCoord0.xyz; tint=gl_Color; "
+                + "scanDistance=dot(gl_Vertex.xyz,scanPlane.xyz)+scanPlane.w;}",
+            "#version 120\n"
+                + "uniform sampler2D atlas; uniform float opacity; varying vec3 uv; varying vec4 tint; varying float scanDistance; "
+                + "void main(){vec4 base=(uv.z>0.5?vec4(1.0):texture2D(atlas,uv.xy))*tint; "
+                + "float highlight=1.0-smoothstep(0.0,"
+                + SCAN_BAND
+                + ",abs(scanDistance)); "
+                + "gl_FragColor=vec4(mix(base.rgb,vec3(0.3,0.9,1.0),highlight*0.75),base.a*opacity);}");
+        opacity = GL20.glGetUniformLocation(program, "opacity");
+        scanPlane = GL20.glGetUniformLocation(program, "scanPlane");
     }
 }

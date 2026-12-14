@@ -12,6 +12,7 @@ import net.minecraft.world.World;
 import club.heiqi.qz_architect.client.ClientRuntime;
 import club.heiqi.qz_architect.client.InstanceView;
 import club.heiqi.qz_architect.client.ToolController;
+import club.heiqi.qz_architect.client.item.ToolMotion;
 import club.heiqi.qz_architect.core.construction.ConstructionStatus;
 import club.heiqi.qz_architect.core.instance.InstanceFacts;
 import club.heiqi.qz_architect.core.instance.InstanceSnapshot;
@@ -251,6 +252,7 @@ final class LibraryBrowser implements AutoCloseable {
         if (!actionable() || loading.get()) return;
         showCard(card, false);
         deleteConfirm.set(null);
+        if (card != null) client.toolMotion().play(ToolMotion.Action.READ);
         actionProblem.set("");
         notice.set("");
     }
@@ -426,9 +428,18 @@ final class LibraryBrowser implements AutoCloseable {
     }
 
     void selectInstance(UUID id) {
+        selectInstance(id, true);
+    }
+
+    private void selectInstance(UUID id, boolean picked) {
         if (actionable()) {
             selectedInstance.set(id);
-            if (currentDimension()) client.workspace().select(id);
+            if (currentDimension()) {
+                client.workspace().select(id);
+                if (picked && id.equals(client.workspace().selected().get())) {
+                    client.toolMotion().play(ToolMotion.Action.PICK);
+                }
+            }
             removeConfirm.set(null);
         }
     }
@@ -480,7 +491,8 @@ final class LibraryBrowser implements AutoCloseable {
                     notice.set("placed");
                     // 本地与专服都先发布实例快照再交付成功回执，先同步列表再进入新实例。
                     poll();
-                    selectInstance(placedId);
+                    client.toolMotion().play(ToolMotion.Action.PLACE);
+                    selectInstance(placedId, false);
                     if (currentDimension()) {
                         reveal(instance());
                         onPlaced.run();

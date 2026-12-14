@@ -25,6 +25,7 @@ import net.minecraft.util.Vec3;
 import net.minecraftforge.client.event.RenderWorldLastEvent;
 import net.minecraftforge.common.MinecraftForge;
 
+import club.heiqi.qz_architect.client.item.ToolMotion;
 import club.heiqi.qz_architect.client.ui.ToolText;
 import club.heiqi.qz_architect.core.construction.ConstructionIssue;
 import club.heiqi.qz_architect.core.construction.ConstructionReport;
@@ -50,6 +51,7 @@ public final class ClientRuntime {
     private ToolSession toolsSession;
     private ClientPeer remote;
     private final Path cardRoot;
+    private final ToolMotion toolMotion = new ToolMotion();
     private final ToolController toolController = new ToolController(this);
     private final InstanceShortcuts shortcuts = new InstanceShortcuts(this);
     private PreviewCoordinator previews;
@@ -161,6 +163,10 @@ public final class ClientRuntime {
 
     public ToolController toolController() {
         return toolController;
+    }
+
+    public ToolMotion toolMotion() {
+        return toolMotion;
     }
 
     /** 后台回执入队，UI 状态与节点由客户端状态域更新。 */

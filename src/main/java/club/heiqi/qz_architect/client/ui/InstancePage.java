@@ -17,6 +17,7 @@ import club.heiqi.qz_architect.client.ClientRuntime;
 import club.heiqi.qz_architect.client.InstanceSnap;
 import club.heiqi.qz_architect.client.MaterialExport;
 import club.heiqi.qz_architect.client.SiteProjection;
+import club.heiqi.qz_architect.client.item.ToolMotion;
 import club.heiqi.qz_architect.core.construction.ConstructionIssue;
 import club.heiqi.qz_architect.core.construction.ConstructionReport;
 import club.heiqi.qz_architect.core.construction.SiteInspection;
@@ -39,11 +40,7 @@ final class InstancePage {
 
     private InstancePage() {}
 
-    static void open(ClientRuntime client, UUID instance, String feedback) {
-        open(client, instance, feedback, null);
-    }
-
-    static void open(ClientRuntime client, UUID instance, String feedback, ItemStack held) {
+    static void open(ClientRuntime client, UUID instance, String feedback, ItemStack held, boolean picked) {
         Minecraft mc = Minecraft.getMinecraft();
         if (mc.theWorld == null || mc.thePlayer == null || !mc.thePlayer.isEntityAlive()) return;
         GuiScreen origin = mc.currentScreen;
@@ -63,6 +60,13 @@ final class InstancePage {
             mc.displayGuiScreen(null);
             Screen screen = new Screen(client, instance, feedback);
             mc.displayGuiScreen(screen);
+            if (picked && mc.currentScreen == screen) {
+                client.uiDomain().execute(() -> {
+                    if (instance.equals(client.workspace().selected().get())) {
+                        client.toolMotion().play(ToolMotion.Action.PICK);
+                    }
+                });
+            }
             if (held != null) client.post(() -> {
                 if (mc.currentScreen == screen && screen.surface[0] != null && player.getHeldItem() == held) {
                     screen.surface[0].panel.findHeld();
@@ -195,6 +199,11 @@ final class InstancePage {
 
         @Override
         public boolean canAssist() { return current(); }
+
+        @Override
+        public void turned(int turns) {
+            client.toolMotion().play(turns > 0 ? ToolMotion.Action.TURN : ToolMotion.Action.REVERSE);
+        }
 
         @Override
         public int dimension() {

@@ -7,6 +7,7 @@ import net.minecraftforge.client.ClientCommandHandler;
 
 import club.heiqi.qz_architect.client.ClientRuntime;
 import club.heiqi.qz_architect.client.PreviewDevCommand;
+import club.heiqi.qz_architect.client.item.ToolItemRenderer;
 import club.heiqi.qz_architect.core.library.BlueprintIdentity;
 import club.heiqi.qz_architect.core.tool.ToolSession;
 import cpw.mods.fml.common.event.FMLInitializationEvent;
@@ -60,6 +61,7 @@ public final class ClientProxy extends CommonProxy {
         } catch (IOException error) {
             throw new IllegalStateException("无法打开本地蓝图库", error);
         }
+        ToolItemRenderer.register(client.toolMotion());
         ClientCommandHandler.instance.registerCommand(new PreviewDevCommand(client));
     }
 }

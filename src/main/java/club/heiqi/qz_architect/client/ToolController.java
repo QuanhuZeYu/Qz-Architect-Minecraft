@@ -6,6 +6,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.util.MovingObjectPosition;
 import net.minecraft.util.Vec3;
 
+import club.heiqi.qz_architect.client.item.ToolMotion;
 import club.heiqi.qz_architect.client.ui.ToolPanels;
 import club.heiqi.qz_architect.client.ui.ToolText;
 import club.heiqi.qz_architect.core.instance.InstanceFacts;
@@ -230,6 +231,7 @@ public final class ToolController {
         if (index == 0) first = point;
         else second = point;
         for (int axis = 0; axis < 3; axis++) coordinates[index][axis] = Long.toString(point[axis]);
+        runtime.toolMotion().play(index == 0 ? ToolMotion.Action.FIRST : ToolMotion.Action.SECOND);
     }
 
     public void reselect(int index) {
@@ -271,6 +273,7 @@ public final class ToolController {
                     captureId = result.value;
                     captureState = CaptureState.ACCEPTED;
                     captureStatus = ToolText.text("capture_accepted");
+                    runtime.toolMotion().play(ToolMotion.Action.CAPTURE);
                 } else {
                     captureState = CaptureState.EDITING;
                     captureStatus = result.error;
@@ -286,6 +289,7 @@ public final class ToolController {
     }
 
     public void disconnected() {
+        runtime.toolMotion().reset();
         movement.cancel();
         dimension = Integer.MIN_VALUE;
         draftWorld = null;
@@ -298,6 +302,7 @@ public final class ToolController {
         Minecraft mc = Minecraft.getMinecraft();
         if (mc.theWorld != draftWorld || mc.thePlayer != draftPlayer
             || mc.thePlayer != null && mc.thePlayer.dimension != dimension) {
+            runtime.toolMotion().reset();
             restart();
             draftWorld = mc.theWorld;
             draftPlayer = mc.thePlayer;

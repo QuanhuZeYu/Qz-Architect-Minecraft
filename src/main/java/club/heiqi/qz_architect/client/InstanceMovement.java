@@ -8,6 +8,7 @@ import net.minecraft.item.ItemStack;
 import net.minecraft.util.Vec3;
 import net.minecraft.world.World;
 
+import club.heiqi.qz_architect.client.item.ToolMotion;
 import club.heiqi.qz_architect.client.ui.InstanceMovementRules;
 import club.heiqi.qz_architect.client.ui.ToolPanels;
 import club.heiqi.qz_architect.client.ui.ToolText;
@@ -225,6 +226,7 @@ final class InstanceMovement {
                     cancel();
                     return;
                 }
+                if (value.snap != null && result.success()) runtime.toolMotion().play(ToolMotion.Action.SNAP);
                 finish(value, result.success() ? ToolText.text("position_saved") : result.error);
             }));
         } catch (IllegalArgumentException | IllegalStateException error) {
