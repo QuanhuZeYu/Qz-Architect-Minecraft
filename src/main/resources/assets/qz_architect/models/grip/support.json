@@ -1,0 +1,17 @@
+{
+  "arm": true,
+  "handLight": 10,
+  "firstPerson": {
+    "pivot": [0.04, -0.445, 0],
+    "translation": [0.210966, 0.389319, -0.592741],
+    "rotation": [9, 4, 3],
+    "scale": 1.125
+  },
+  "thirdPerson": {
+    "pivot": [0, -0.29, 0],
+    "rotation": [7, 0, 0],
+    "scale": 1.54
+  },
+  "inventory": { "rotation": [22, -29, 0], "scale": 0.85 },
+  "ground": { "pivot": [0, -0.28, 0], "scale": 0.86 }
+}

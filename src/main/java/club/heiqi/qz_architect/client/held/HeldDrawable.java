@@ -1,4 +1,4 @@
-package club.heiqi.qz_architect.client.item;
+package club.heiqi.qz_architect.client.held;
 
 import java.nio.FloatBuffer;
 
@@ -11,20 +11,20 @@ import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GLContext;
 
-/** 每件工具只有一套静态缓冲区；玻璃在最后一批绘制，不覆盖内部晶体和楼层的深度。 */
-final class ToolDrawable {
+/** 每件物品只有一套静态缓冲区；玻璃在最后一批绘制，不覆盖内部晶体和楼层的深度。 */
+final class HeldDrawable {
 
-    private static final int STRIDE = ToolMesh.STRIDE * Float.BYTES;
-    final ToolRig rig;
+    private static final int STRIDE = HeldMesh.STRIDE * Float.BYTES;
+    final HeldRig rig;
     final FloatBuffer materials;
     private final int opaque, translucent;
-    private final ToolWorldMesh world;
+    private final HeldWorldMesh world;
     private int atlas, vertices, indices;
 
-    ToolDrawable(ToolRig rig, ToolMesh mesh) {
+    HeldDrawable(HeldRig rig, HeldMesh mesh) {
         this.rig = rig;
         materials = mesh.materials;
-        world = new ToolWorldMesh(mesh);
+        world = new HeldWorldMesh(mesh);
         opaque = mesh.opaque;
         translucent = mesh.indices.remaining() - opaque;
         int texture = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);

@@ -1,4 +1,4 @@
-package club.heiqi.qz_architect.client.item;
+package club.heiqi.qz_architect.client.held;
 
 import java.lang.reflect.Method;
 import java.nio.FloatBuffer;
@@ -11,7 +11,7 @@ import net.minecraft.client.renderer.Tessellator;
 import org.lwjgl.opengl.GL11;
 
 /** 光影接管手持、实体和阴影阶段时，仍用同一份网格和姿态，提交原生漫反射、法线和光照坐标。 */
-final class ToolWorldMesh {
+final class HeldWorldMesh {
 
     private static final BooleanSupplier SHADERS = shaderQuery();
     private final FloatBuffer vertices;
@@ -20,7 +20,7 @@ final class ToolWorldMesh {
     private int[] colors;
     private final Transform transform = new Transform();
 
-    ToolWorldMesh(ToolMesh mesh) {
+    HeldWorldMesh(HeldMesh mesh) {
         vertices = mesh.vertices;
         indices = mesh.indices;
         materials = mesh.materials;
@@ -51,9 +51,9 @@ final class ToolWorldMesh {
     }
 
     private int[] vertexColors() {
-        int[] rgba = new int[vertices.limit() / ToolMesh.STRIDE];
+        int[] rgba = new int[vertices.limit() / HeldMesh.STRIDE];
         for (int i = 0; i < rgba.length; i++) {
-            int v = i * ToolMesh.STRIDE;
+            int v = i * HeldMesh.STRIDE;
             int mat = (int) vertices.get(v + 12) * 8;
             if (mat < 0) continue;
             int color = Math.round(255 * materials.get(mat + 3));
@@ -76,11 +76,11 @@ final class ToolWorldMesh {
         int part = -1, material = -1;
         for (int i = start; i < start + count; i++) {
             int index = indices.get(i);
-            int v = index * ToolMesh.STRIDE;
+            int v = index * HeldMesh.STRIDE;
             int next = (int) vertices.get(v + 11);
             if (next != part) {
                 part = next;
-                transform.load(pose, part * ToolRig.STRIDE);
+                transform.load(pose, part * HeldRig.STRIDE);
             }
             if (transform.hidden) continue;
             int mat = (int) vertices.get(v + 12) * 8;
@@ -107,13 +107,13 @@ final class ToolWorldMesh {
             tx = p.get(base);
             ty = p.get(base + 1);
             tz = p.get(base + 2);
-            int scale = base + ToolRig.SCALE;
+            int scale = base + HeldRig.SCALE;
             sx = p.get(scale);
             sy = p.get(scale + 1);
             sz = p.get(scale + 2);
             hidden = Math.min(Math.abs(sx), Math.min(Math.abs(sy), Math.abs(sz))) <= 0.0001f;
             if (hidden) return;
-            int q = base + ToolRig.ROTATION;
+            int q = base + HeldRig.ROTATION;
             float x = p.get(q), y = p.get(q + 1), z = p.get(q + 2), w = p.get(q + 3);
             float k = 2 / (x * x + y * y + z * z + w * w);
             xx = 1 - k * (y * y + z * z);
