@@ -74,8 +74,8 @@ public final class PreviewBackend {
     }
 
     CaptureWorldMesh captureMesh(net.minecraft.world.World world, ToolController.Selection selection,
-        club.heiqi.qz_architect.platform.forge.content.ForgeBlockContent host) {
-        return new CaptureWorldMesh(world, selection, host, appearance);
+        club.heiqi.qz_architect.platform.forge.content.ForgeBlockContent host, boolean surroundings) {
+        return new CaptureWorldMesh(world, selection, host, appearance, surroundings);
     }
 
     /** 截止时间覆盖同一条流水线。即便前置工作已耗尽时间，下游合计也只保底一个原子步骤。 */

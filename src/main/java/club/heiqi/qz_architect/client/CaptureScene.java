@@ -29,6 +29,7 @@ public final class CaptureScene implements AutoCloseable {
     private final Signal<String> status;
     private Selection selection;
     private CaptureCamera camera;
+    private boolean surroundings;
     private CaptureWorldMesh mesh;
     private ForgeBlockContent host;
     private BlueprintPortrait target;
@@ -51,10 +52,11 @@ public final class CaptureScene implements AutoCloseable {
         return status.get();
     }
 
-    public void request(Selection next, CaptureCamera view) {
+    public void request(Selection next, CaptureCamera view, boolean showOutside) {
         if (closed) return;
-        if (selection != next) {
+        if (selection != next || surroundings != showOutside) {
             selection = next;
+            surroundings = showOutside;
             discardMesh();
             newBounds = true;
             status.set("capture_loading");
@@ -85,7 +87,8 @@ public final class CaptureScene implements AutoCloseable {
 
     private boolean touches(int axis, int min, int max) {
         long a = selection.first[axis], b = selection.second[axis];
-        return max >= Math.min(a, b) && min <= Math.max(a, b);
+        int pad = surroundings ? 1 : 0;
+        return max >= Math.min(a, b) - pad && min <= Math.max(a, b) + pad;
     }
 
     void advance(PreviewBackend backend, long deadline) {
@@ -95,7 +98,7 @@ public final class CaptureScene implements AutoCloseable {
             if (dirty && !collecting && !drawing && (mesh == null || !changed)) {
                 dirty = false;
                 if (host == null) host = ForgeBlockContent.snapshot();
-                mesh = backend.captureMesh(world, selection, host);
+                mesh = backend.captureMesh(world, selection, host, surroundings);
                 collecting = true;
             }
             if (collecting) {
@@ -110,7 +113,7 @@ public final class CaptureScene implements AutoCloseable {
             if (mesh == null || (!changed && !drawing)) return;
             if (!drawing) {
                 changed = false;
-                if (mesh.faces().isEmpty()) {
+                if (mesh.faces().isEmpty() && mesh.context().isEmpty()) {
                     image.set(EMPTY);
                     status.set(caption("capture_air"));
                     return;
@@ -120,11 +123,11 @@ public final class CaptureScene implements AutoCloseable {
                 drawing = true;
                 if (System.nanoTime() >= deadline) return;
             }
-            if (!target.draw(mesh.faces(), deadline)) return;
+            if (!target.draw(mesh, deadline)) return;
             drawing = false;
             target.readFrame(pixels, rgba);
             image.set(ImageSource.bitmap(new ImageContent(SIDE, SIDE, rgba)));
-            status.set(caption(""));
+            status.set(caption(mesh.faces().isEmpty() ? "capture_air" : ""));
         } catch (RuntimeException unavailable) {
             mesh = null;
             collecting = false;

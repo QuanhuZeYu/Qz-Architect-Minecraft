@@ -35,6 +35,7 @@ final class BlueprintPortrait implements AutoCloseable {
     private int frame, colorBuffer, depthBuffer;
     private List<PreviewBackend.Face> pending;
     private int cursor;
+    private boolean drawingContext;
 
     BlueprintPortrait(long sx, long sy, long sz, PreviewVertexBatch batch) {
         this(sx, sy, sz, batch, EDGE);
@@ -86,13 +87,15 @@ final class BlueprintPortrait implements AutoCloseable {
     void frame(CaptureCamera camera, ToolController.Selection selection) {
         pending = null;
         cursor = 0;
+        drawingContext = true;
         yaw = camera.yaw;
         pitch = camera.pitch;
         half = camera.span * .5;
         cx = camera.origin(selection, 0);
         cy = camera.origin(selection, 1);
         cz = camera.origin(selection, 2);
-        depth = Math.abs(cx) + Math.abs(cy) + Math.abs(cz) + CaptureCamera.size(selection, 0)
+        depth = Math.abs(cx) + Math.abs(cy) + Math.abs(cz) + 3
+            + CaptureCamera.size(selection, 0)
             + CaptureCamera.size(selection, 1) + CaptureCamera.size(selection, 2);
         try (Scope ignored = new Scope()) {
             GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, frame);
@@ -117,6 +120,15 @@ final class BlueprintPortrait implements AutoCloseable {
             }
         }
         source.rewind();
+    }
+
+    boolean draw(CaptureWorldMesh mesh, long deadline) {
+        if (drawingContext) {
+            if (!draw(mesh.context(), deadline)) return false;
+            drawingContext = false;
+            if (System.nanoTime() >= deadline) return false;
+        }
+        return draw(mesh.faces(), deadline);
     }
 
     boolean draw(List<PreviewBackend.Face> faces, long deadline) {
@@ -144,11 +156,12 @@ final class BlueprintPortrait implements AutoCloseable {
             GL11.glAlphaFunc(GL11.GL_GREATER, 0);
             GL11.glEnable(GL11.GL_BLEND);
             GL14.glBlendEquation(GL14.GL_FUNC_ADD);
+            // 参照只保留最近一层，不让背面反复叠色；主体照常合成。
             GL14.glBlendFuncSeparate(
                 GL11.GL_SRC_ALPHA,
-                GL11.GL_ONE_MINUS_SRC_ALPHA,
+                drawingContext ? GL11.GL_ZERO : GL11.GL_ONE_MINUS_SRC_ALPHA,
                 GL11.GL_ONE,
-                GL11.GL_ONE_MINUS_SRC_ALPHA);
+                drawingContext ? GL11.GL_ZERO : GL11.GL_ONE_MINUS_SRC_ALPHA);
             GL13.glActiveTexture(GL13.GL_TEXTURE0);
             Minecraft.getMinecraft()
                 .getTextureManager()
@@ -164,6 +177,11 @@ final class BlueprintPortrait implements AutoCloseable {
                 GL11.glRotated(Math.toDegrees(pitch), 1, 0, 0);
                 GL11.glRotated(-Math.toDegrees(yaw), 0, 1, 0);
                 batch.run(() -> emit(new PreviewBackend.TimeSlice(deadline)));
+                if (drawingContext && cursor == faces.size()) {
+                    // 参照即使在镜头前也不能挡住选区内的方块。
+                    GL11.glClearDepth(1);
+                    GL11.glClear(GL11.GL_DEPTH_BUFFER_BIT);
+                }
             } finally {
                 GL11.glMatrixMode(GL11.GL_MODELVIEW);
                 GL11.glPopMatrix();

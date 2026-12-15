@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.function.BiConsumer;
 
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiScreen;
 
 import club.heiqi.qz_architect.client.CaptureCamera;
 import club.heiqi.qz_architect.client.CaptureScene;
@@ -18,6 +19,8 @@ import club.heiqi.uilib.ui.reactive.ReadableSignal;
 import club.heiqi.uilib.ui.reactive.Signal;
 import club.heiqi.uilib.ui.scene.control.SceneCommand;
 import club.heiqi.uilib.ui.scene.control.SceneImage;
+import club.heiqi.uilib.ui.scene.control.SceneSwitch;
+import club.heiqi.uilib.ui.scene.control.SceneTooltip;
 import club.heiqi.uilib.ui.scene.geometry.SceneMesh;
 import club.heiqi.uilib.ui.scene.geometry.ScenePath;
 import club.heiqi.uilib.ui.scene.geometry.SceneTransform;
@@ -47,7 +50,7 @@ final class SelectionDiagram extends HandleCanvas {
     private final ReadableSignal<Boolean> editable;
     private final BiConsumer<long[], long[]> resize;
     private final Signal<Integer> active;
-    private final Signal<Boolean> vertical;
+    private final Signal<Boolean> vertical, surroundings;
     private final Signal<CaptureCamera> camera;
     private final Signal<Boolean> undoable, redoable;
     private final Deque<Selection> undo = new ArrayDeque<>(), redo = new ArrayDeque<>();
@@ -67,7 +70,8 @@ final class SelectionDiagram extends HandleCanvas {
         vertical = page.domain().signal(false);
         undoable = page.domain().signal(false);
         redoable = page.domain().signal(false);
-        camera = page.domain().signal(new CaptureCamera(current, CaptureCamera.HOME_YAW, CaptureCamera.HOME_PITCH));
+        surroundings = page.domain().signal(true);
+        camera = page.domain().signal(CaptureCamera.home(current));
     }
 
     static void add(ScenePageContext page, SceneNode parent, PanelStyle ui, ReadableSignal<Selection> accepted,
@@ -78,7 +82,7 @@ final class SelectionDiagram extends HandleCanvas {
         page.domain().effect(page.scope(), () -> {
             Selection next = accepted.get();
             if (next != canvas.current) canvas.external(next);
-            scene.request(next, canvas.camera.get());
+            scene.request(next, canvas.camera.get(), canvas.surroundings.get());
         });
         canvas.mount(parent, ui, scene);
     }
@@ -91,9 +95,9 @@ final class SelectionDiagram extends HandleCanvas {
         ui.button(top, () -> text("graph_redo"), ActionStyle.QUIET,
             SceneCommand.of(() -> editable.get() && redoable.get(), () -> history(true)));
         ui.button(top, () -> text("capture_turn"), ActionStyle.QUIET, SceneCommand.of(() -> true,
-            () -> view(camera.get().yaw + Math.PI / 2, camera.get().pitch)));
+            () -> follow(camera.get().rotate(camera.get().yaw + Math.PI / 2, camera.get().pitch))));
         ui.button(top, () -> text("capture_home"), ActionStyle.QUIET, SceneCommand.of(() -> true,
-            () -> view(CaptureCamera.HOME_YAW, CaptureCamera.HOME_PITCH)));
+            () -> camera.set(CaptureCamera.home(accepted.get()))));
         SceneNode viewport = SceneLayouts.overlay();
         viewport.add(SceneImage.create(page, MinecraftImageServices.shared().images(), scene.image(),
             () -> ImageOptions.defaults().size(Size.fill(1), Size.fill(1)).alt(text("capture_overview")))
@@ -103,10 +107,15 @@ final class SelectionDiagram extends HandleCanvas {
             int em = PanelStyle.em(page);
             return Math.max(11 * em, Math.min(28 * em, page.viewportHeight().get() * 2 / 5));
         }, (node, height) -> node.size(Size.fill(1), Size.fixed(height)))));
+        viewControls(parent, ui);
         SceneNode bar = ui.actions(parent);
         bar.bind(NodeBinding.value(editable, SceneNode::visible));
         ui.button(bar, () -> text("capture_next", active.get() + 1), ActionStyle.STANDARD,
-            SceneCommand.of(editable, () -> active.set((active.get() + 1) % 8)));
+            SceneCommand.of(editable, () -> {
+                int next = (active.get() + 1) % 8;
+                active.set(next);
+                camera.set(camera.get().reveal(next));
+            }));
         SceneNode modes = ui.tabs(bar);
         ui.choice(modes, () -> text("capture_horizontal"), () -> !vertical.get(),
             SceneCommand.of(editable, () -> vertical.set(false)));
@@ -124,6 +133,23 @@ final class SelectionDiagram extends HandleCanvas {
                 + (suffix.isEmpty() ? "" : "  ·  " + text(suffix));
         }, false);
         ui.label(parent, "region_hint", true).bind(NodeBinding.value(editable, SceneNode::visible));
+    }
+
+    private void viewControls(SceneNode parent, PanelStyle ui) {
+        SceneNode row = ui.actions(parent);
+        SceneNode toggle = SceneSwitch.create(page, surroundings, () -> text("capture_context"), page.theme(),
+            surroundings::set)
+            .size(Size.natural(), Size.natural());
+        SceneTooltip.attach(page, toggle, () -> SceneTooltip.Content.text(text("capture_context_hint")));
+        row.add(toggle);
+        zoomButton(ui, row, -1);
+        ui.strong(row, () -> camera.get().percent() + "%", 1).size(Size.natural(), Size.natural());
+        zoomButton(ui, row, 1);
+    }
+
+    private void zoomButton(PanelStyle ui, SceneNode row, int step) {
+        ui.button(row, () -> text(step > 0 ? "capture_zoom_in" : "capture_zoom_out"), ActionStyle.STANDARD,
+            SceneCommand.of(() -> camera.get().canZoom(step), () -> follow(camera.get().zoom(step, 0, 0))));
     }
 
     private void step(PanelStyle ui, SceneNode bar, int axis, int amount) {
@@ -144,12 +170,12 @@ final class SelectionDiagram extends HandleCanvas {
         return ToolText.trackedText(key, args);
     }
 
-    private void view(double yaw, double pitch) {
-        camera.set(new CaptureCamera(accepted.get(), yaw, pitch));
+    private void follow(CaptureCamera view) {
+        camera.set(editable.get() ? view.reveal(active.get()) : view);
     }
 
     private void fit() {
-        view(camera.get().yaw, camera.get().pitch);
+        follow(camera.get().reframe(accepted.get()));
     }
 
     private void external(Selection next) {
@@ -223,10 +249,10 @@ final class SelectionDiagram extends HandleCanvas {
         final Selection start;
         final int corner;
         final CaptureCamera view;
-        final boolean height;
+        final boolean height, pan;
         boolean moved;
 
-        Grab(ScenePointerEvent event, LayoutBox box, SelectionDiagram canvas, int corner) {
+        Grab(ScenePointerEvent event, LayoutBox box, SelectionDiagram canvas, int corner, boolean pan) {
             x = event.preciseX;
             y = event.preciseY;
             side = Math.max(1, Math.min(box.width, box.height));
@@ -234,20 +260,30 @@ final class SelectionDiagram extends HandleCanvas {
             view = canvas.camera.get();
             height = canvas.vertical.get();
             this.corner = corner;
+            this.pan = pan;
         }
+    }
+
+    // SceneImage 以 CONTAIN 模式居中显示正方形，放大后的线框也须裁到同一范围。
+    private static LayoutBox viewport(LayoutBox box) {
+        int side = Math.min(box.width, box.height);
+        return new LayoutBox(box.x + (box.width - side) / 2, box.y + (box.height - side) / 2, side, side);
     }
 
     @Override
     public void pointer(SceneNode node, ScenePointerEvent event, SceneGeometryView geometry) {
-        LayoutBox box = geometry.get(node).box;
+        LayoutBox area = geometry.get(node).box;
         if (event.kind == ScenePointerEvent.Kind.CANCEL) {
             cancel();
             return;
         }
-        if (event.kind == ScenePointerEvent.Kind.DOWN && event.button == 0 && box.contains(event.x, event.y)) {
-            int hit = editable.get() ? hit(box, event.preciseX, event.preciseY) : -1;
+        if (event.kind == ScenePointerEvent.Kind.DOWN && event.button == 0 && area.contains(event.x, event.y)) {
+            LayoutBox box = viewport(area);
+            boolean pan = GuiScreen.isShiftKeyDown();
+            boolean pick = !pan && editable.get() && box.contains(event.x, event.y);
+            int hit = pick ? hit(box, event.preciseX, event.preciseY) : -1;
             if (hit >= 0) active.set(hit);
-            grab = new Grab(event, box, this, hit);
+            grab = new Grab(event, box, this, hit, pan);
             return;
         }
         boolean up = event.kind == ScenePointerEvent.Kind.UP && event.button == 0;
@@ -265,9 +301,11 @@ final class SelectionDiagram extends HandleCanvas {
         held.moved = true;
         double dx = px / held.side, dy = py / held.side;
         CaptureCamera view = held.view;
-        if (held.corner < 0) {
+        if (held.pan) {
+            camera.set(view.pan(dx, dy));
+        } else if (held.corner < 0) {
             double pitch = Math.max(.18, Math.min(1.42, view.pitch + dy * Math.PI));
-            view(view.yaw - dx * Math.PI, pitch);
+            camera.set(view.rotate(view.yaw - dx * Math.PI, pitch));
         } else {
             long[] delta = view.drag(dx, dy, held.height);
             move(held.start, held.corner, delta[0], delta[1], delta[2]);
@@ -318,9 +356,17 @@ final class SelectionDiagram extends HandleCanvas {
 
     @Override
     public boolean scroll(SceneNode node, ScenePointerEvent event, SceneGeometryView geometry) {
-        if (!focused || grab != null || !editable.get() || event.delta == 0
-            || !geometry.get(node).box.contains(event.x, event.y)) return false;
-        nudge(1, Integer.signum(event.delta));
+        if (grab != null) return true;
+        LayoutBox box = viewport(geometry.get(node).box);
+        if (!box.contains(event.x, event.y) || event.delta == 0) return false;
+        int step = Integer.signum(event.delta);
+        if (GuiScreen.isShiftKeyDown()) {
+            if (focused && editable.get()) nudge(1, step);
+        } else {
+            double x = (event.preciseX - box.x) / box.width - .5;
+            double y = (event.preciseY - box.y) / box.height - .5;
+            camera.set(camera.get().zoom(step, x, y));
+        }
         return true;
     }
 
@@ -367,7 +413,7 @@ final class SelectionDiagram extends HandleCanvas {
 
     @Override
     public void paint(SceneNode node, SceneGeometryView geometry, PaintPlanBuilder target) {
-        LayoutBox box = geometry.get(node).box;
+        LayoutBox box = viewport(geometry.get(node).box);
         double[][] points = new double[8][];
         for (int i = 0; i < 8; i++) points[i] = point(box, i);
         int selected = editable.get() ? active.get() : -1;

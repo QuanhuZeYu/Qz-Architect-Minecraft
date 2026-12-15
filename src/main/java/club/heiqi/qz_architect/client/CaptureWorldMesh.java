@@ -23,7 +23,7 @@ import club.heiqi.qz_architect.client.appearance.VanillaGhostGeometry;
 import club.heiqi.qz_architect.core.content.ContentRecord;
 import club.heiqi.qz_architect.platform.forge.content.ForgeBlockContent;
 
-/** 客户端线程逐格读取已加载的现场。选区外视为空气，旋转取景只需回放同一批局部面。 */
+/** 主体与一格参照层各自裁面；现场选区始终保留原点和尺寸，参照层可用负局部坐标。 */
 final class CaptureWorldMesh {
 
     private static final int PROBES = 262144;
@@ -31,12 +31,13 @@ final class CaptureWorldMesh {
 
     private final World world;
     private final int x0, y0, z0, sx, sy, sz;
-    private final int nx, ny, nz;
+    private final int nx, ny, nz, pad, maxY;
     private final Random random = new Random(0);
     private final int[] order;
     private int remaining;
     private boolean sampled, missing;
     private final List<PreviewBackend.Face> faces = new ArrayList<>();
+    private final List<PreviewBackend.Face> context = new ArrayList<>();
 
     // 当前格的只读模型视图只在同步编译期间使用，逐格替换邻域，不保留整片世界快照。
     private final Map<PreviewPart.Key, ContentRecord> neighbors = new HashMap<>();
@@ -47,8 +48,10 @@ final class CaptureWorldMesh {
     private BlockAccess access;
 
     CaptureWorldMesh(World world, ToolController.Selection selection, ForgeBlockContent host,
-        VanillaBlockAppearance models) {
+        VanillaBlockAppearance models, boolean surroundings) {
         this.world = world;
+        pad = surroundings ? 1 : 0;
+        maxY = world.getHeight() - 1;
         appearance = new CaptureBlockAppearance(models);
         long[] a = selection.first, b = selection.second;
         x0 = Math.toIntExact(Math.min(a[0], b[0]));
@@ -59,7 +62,7 @@ final class CaptureWorldMesh {
         sz = Math.toIntExact(Math.max(a[2], b[2]) - z0 + 1);
 
         // 保留整列，避免等距跳过薄地面。按水平长轴二分采样密度，不计算原始体积。
-        ny = Math.min(sy, 256);
+        ny = Math.min(sy, 256) + 2 * pad;
         int span = Math.max(sx, sz);
         int low = 1, high = span;
         while (low < high) {
@@ -70,7 +73,7 @@ final class CaptureWorldMesh {
         }
         nx = samples(sx, low, span);
         nz = samples(sz, low, span);
-        sampled = nx < sx || ny < sy || nz < sz;
+        sampled = nx < sx + 2 * pad || ny < sy + 2 * pad || nz < sz + 2 * pad;
         remaining = nx * ny * nz;
         order = new int[remaining];
 
@@ -80,12 +83,16 @@ final class CaptureWorldMesh {
         access = new BlockAccess(part, true);
     }
 
-    private static int samples(int size, int count, int span) {
-        return size == 1 ? 1 : Math.max(2, (int) ((long) size * count / span));
+    private int samples(int size, int count, int span) {
+        int inside = size == 1 ? 1 : Math.max(2, (int) ((long) size * count / span));
+        return inside + 2 * pad;
     }
 
-    private static int coordinate(int index, int count, int size) {
-        return count == 1 ? 0 : (int) ((long) index * (size - 1) / (count - 1));
+    private int coordinate(int index, int count, int size) {
+        if (index < pad) return -1;
+        if (index >= count - pad) return size;
+        int inside = count - 2 * pad;
+        return inside == 1 ? 0 : (int) ((long) (index - pad) * (size - 1) / (inside - 1));
     }
 
     boolean advance(long deadline) {
@@ -108,6 +115,10 @@ final class CaptureWorldMesh {
         return faces;
     }
 
+    List<PreviewBackend.Face> context() {
+        return context;
+    }
+
     boolean sampled() {
         return sampled;
     }
@@ -128,7 +139,24 @@ final class CaptureWorldMesh {
         return null;
     }
 
+    private boolean outside(int x, int y, int z) {
+        return x < 0 || x >= sx || y < 0 || y >= sy || z < 0 || z >= sz;
+    }
+
+    private boolean inWorld(int x, int y, int z) {
+        return y0 + y >= 0 && y0 + y <= maxY && Math.abs(x0 + x) <= ToolController.Selection.LIMIT
+            && Math.abs(z0 + z) <= ToolController.Selection.LIMIT;
+    }
+
     private void collect(int x, int y, int z) {
+        if (!inWorld(x, y, z)) return;
+        boolean outer = outside(x, y, z);
+        List<PreviewBackend.Face> layer = outer ? context : faces;
+        int limit = outer ? FACE_LIMIT / 2 : FACE_LIMIT;
+        if (layer.size() >= limit) {
+            sampled = true;
+            return;
+        }
         Chunk chunk = loaded(x, z);
         if (chunk == null) return;
         int cx = (x0 + x) & 15, cy = y0 + y, cz = (z0 + z) & 15;
@@ -141,7 +169,7 @@ final class CaptureWorldMesh {
         if (appearance.resetPalette()) access = new BlockAccess(part, true);
         neighbors.put(key, appearance.state(block, metadata));
         for (ForgeDirection side : ForgeDirection.VALID_DIRECTIONS) {
-            neighbor(x + side.offsetX, y + side.offsetY, z + side.offsetZ, true);
+            neighbor(x + side.offsetX, y + side.offsetY, z + side.offsetZ, true, outer);
         }
         if (opaque.size() == 6 && solid(block)) return;
 
@@ -154,7 +182,7 @@ final class CaptureWorldMesh {
                     for (int dz = -1; dz <= 1; dz++) {
                         for (int dy = -1; dy <= 1; dy++) {
                             if (Math.abs(dx) + Math.abs(dy) + Math.abs(dz) > 1)
-                                neighbor(x + dx, y + dy, z + dz, false);
+                                neighbor(x + dx, y + dy, z + dz, false, outer);
                         }
                     }
                 }
@@ -167,23 +195,23 @@ final class CaptureWorldMesh {
         }
         if (mesh == null) mesh = cube(block, metadata);
         if (mesh == null || mesh.getQuadCount() == 0) return;
-        int before = faces.size();
+        int before = layer.size();
         for (int first = 0; first < mesh.getVertexCount(); first += 4) {
-            PreviewBackend.Face face = face(mesh, first, key);
+            PreviewBackend.Face face = face(mesh, first, key, outer ? pad : 0);
             if (occlusion.neighbor(face) != null) continue;
             if (tint != null) applyTint(face.colors, tint, block == Blocks.grass);
-            if (faces.size() == FACE_LIMIT) {
-                faces.subList(before, faces.size()).clear();
+            if (layer.size() == limit) {
+                layer.subList(before, layer.size()).clear();
                 sampled = true;
-                remaining = 0;
                 return;
             }
-            faces.add(face);
+            layer.add(face);
         }
     }
 
-    private void neighbor(int x, int y, int z, boolean adjacent) {
-        if (x < 0 || x >= sx || y < 0 || y >= sy || z < 0 || z >= sz) return;
+    private void neighbor(int x, int y, int z, boolean adjacent, boolean outer) {
+        if (x < -pad || x >= sx + pad || y < -pad || y >= sy + pad || z < -pad || z >= sz + pad) return;
+        if (outside(x, y, z) != outer || !inWorld(x, y, z)) return;
         Chunk chunk = loaded(x, z);
         if (chunk == null) return;
         int cx = (x0 + x) & 15, cy = y0 + y, cz = (z0 + z) & 15;
@@ -240,18 +268,19 @@ final class CaptureWorldMesh {
         }
     }
 
-    private PreviewBackend.Face face(AppearanceMesh mesh, int first, PreviewPart.Key key) {
+    private PreviewBackend.Face face(AppearanceMesh mesh, int first, PreviewPart.Key key, int margin) {
         double[] vertices = new double[12];
         float[] uv = new float[8], colors = new float[16];
         for (int i = 0; i < 4; i++) {
             int v = first + i;
             // 植物偏移、斜轨等允许越过本格，只在整个选区边缘收束。
-            vertices[i * 3] = Math.max(0, Math.min(sx, (double) key.x + mesh.get(v, 0)));
-            vertices[i * 3 + 1] = Math.max(0, Math.min(sy, (double) key.y + mesh.get(v, 1)));
-            vertices[i * 3 + 2] = Math.max(0, Math.min(sz, (double) key.z + mesh.get(v, 2)));
+            vertices[i * 3] = Math.max(-margin, Math.min(sx + margin, key.x + (double) mesh.get(v, 0)));
+            vertices[i * 3 + 1] = Math.max(-margin, Math.min(sy + margin, key.y + (double) mesh.get(v, 1)));
+            vertices[i * 3 + 2] = Math.max(-margin, Math.min(sz + margin, key.z + (double) mesh.get(v, 2)));
             uv[i * 2] = mesh.get(v, 3);
             uv[i * 2 + 1] = mesh.get(v, 4);
             for (int c = 0; c < 4; c++) colors[i * 4 + c] = mesh.get(v, 5 + c);
+            if (margin != 0) colors[i * 4 + 3] *= .38f;
         }
         return new PreviewBackend.Face(vertices, uv, colors, key, null);
     }
