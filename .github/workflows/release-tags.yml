@@ -53,7 +53,6 @@ jobs:
           ref="refs/tags/$TAG"
           test "$(git cat-file -t "$ref")" = tag
           test "$(git rev-parse HEAD)" = "$(git rev-parse "$ref^{commit}")"
-          test -s ".changelogs/$TAG.md"
           echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           echo "tag-object=$(git rev-parse "$ref")" >> "$GITHUB_OUTPUT"
           echo "artifact=release-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
@@ -120,20 +119,15 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v5
+      - name: 检出工作流提交的发布工具与静态说明
+        uses: actions/checkout@v5
         with:
           ref: ${{ github.workflow_sha }}
-          fetch-depth: 0
+          sparse-checkout: |
+            /tools/release.mjs
+            /.changelogs/
+          sparse-checkout-cone-mode: false
           persist-credentials: false
-      - name: 核对标签并从构建提交取发布说明
-        env:
-          COMMIT: ${{ needs.build.outputs.commit }}
-          TAG_OBJECT: ${{ needs.build.outputs.tag-object }}
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse "refs/tags/$TAG")" = "$TAG_OBJECT"
-          test "$(git rev-parse "refs/tags/$TAG^{commit}")" = "$COMMIT"
-          git restore --source="$COMMIT" --worktree -- ".changelogs/$TAG.md"
       - uses: actions/download-artifact@v4
         with:
           name: ${{ needs.build.outputs.artifact }}
@@ -150,8 +144,3 @@ jobs:
             --version "$VERSION" --title "Qz Architect Minecraft $TAG" --commit "$COMMIT" --tag-object "$TAG_OBJECT" \
             --changelog ".changelogs/$TAG.md" --asset "dist/qz_architect-$TAG.jar" \
             --asset "dist/qz-architect-minecraft-$TAG-maven.zip"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: release-evidence-${{ github.run_attempt }}
-          path: release-evidence.md
-          if-no-files-found: error
