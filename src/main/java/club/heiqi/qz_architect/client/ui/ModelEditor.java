@@ -10,6 +10,7 @@ import club.heiqi.uilib.ui.reactive.Signal;
 import club.heiqi.uilib.ui.scene.control.SceneCommand;
 import club.heiqi.uilib.ui.scene.control.SceneField;
 import club.heiqi.uilib.ui.scene.edit.SceneEditState;
+import club.heiqi.uilib.ui.scene.layout.Size;
 import club.heiqi.uilib.ui.scene.node.SceneNode;
 import club.heiqi.uilib.ui.scene.runtime.NodeBinding;
 
@@ -24,16 +25,20 @@ final class ModelEditor {
         this.model = model;
         this.ui = ui;
         this.busy = busy;
-        SceneNode tabs = ui.tabs(parent);
+        ui.heading(parent, "model_parameters");
+        SceneNode forms = ui.actions(parent);
+        SceneNode tabs = ui.tabs(forms);
         for (Form option : Form.values()) {
             ui.choice(tabs, () -> ToolText.trackedText(option.label), () -> model.form.get() == option,
                 command(() -> model.form.set(option)));
         }
-        survey(parent, pick);
+        survey(forms, parent, pick);
+        ui.separator(parent);
         directions(parent);
         options(parent, Form.WALL, model.alongZ, "model_x", "model_z");
         options(parent, Form.CYLINDER, model.hollow, "model_solid", "model_hollow");
         patterns(parent);
+        ui.separator(parent);
         SceneNode dimensions = ui.grid(8);
         parent.add(dimensions);
         for (Dimension key : Dimension.values()) {
@@ -47,8 +52,8 @@ final class ModelEditor {
         return SceneCommand.of(() -> !busy.get(), run);
     }
 
-    private void survey(SceneNode parent, Runnable pick) {
-        SceneNode row = ui.actions(parent);
+    private void survey(SceneNode forms, SceneNode parent, Runnable pick) {
+        SceneNode row = ui.actions(forms).size(Size.natural(), Size.natural());
         row.bind(NodeBinding.value(() -> model.form.get() == Form.FLOOR || model.form.get() == Form.ROAD,
             SceneNode::visible));
         ui.button(row, () -> ToolText.trackedText(model.form.get() == Form.FLOOR ? "model_pick_corner"
@@ -57,28 +62,24 @@ final class ModelEditor {
         ui.button(row, () -> ToolText.trackedText("model_undo"), PanelStyle.ActionStyle.QUIET,
             SceneCommand.of(() -> !busy.get() && model.points.get().size() > 1, model::undoPoint))
             .bind(NodeBinding.value(() -> model.form.get() == Form.ROAD, SceneNode::visible));
-        ui.text(row, () -> model.form.get() == Form.ROAD ? ToolText.trackedText("model_points", model.points.get().size())
-            : ToolText.trackedText("model_origin", model.start[0], model.start[1], model.start[2]), true);
-        ui.label(parent, "model_road_hint", true)
-            .bind(NodeBinding.value(() -> model.form.get() == Form.ROAD, SceneNode::visible));
         SceneNode paths = PanelStyle.column();
         parent.add(paths.bind(NodeBinding.value(() -> model.form.get() == Form.ROAD, SceneNode::visible)));
+        ui.text(paths, () -> ToolText.trackedText("model_points", model.points.get().size()) + "   ·   "
+            + ToolText.trackedText("model_road_hint"), true);
         PathControls.add(ui, paths, busy, model.curve, model.curve::set);
         ui.toggle(paths, () -> ToolText.trackedText("graph_port_closed"), model.closed, busy, model.closed::set);
     }
 
     private void directions(SceneNode parent) {
-        SceneNode row = ui.actions(parent);
-        row.bind(NodeBinding.value(() -> model.form.get() == Form.FLOOR || model.form.get() == Form.WALL,
-            SceneNode::visible));
+        SceneNode row = ui.options(parent, "model_layout",
+            () -> model.form.get() == Form.FLOOR || model.form.get() == Form.WALL);
         for (Anchor option : Anchor.values()) {
             ui.choice(row, option::label, () -> model.anchor.get() == option, command(() -> model.anchor.set(option)));
         }
     }
 
     private void patterns(SceneNode parent) {
-        SceneNode row = ui.actions(parent);
-        row.bind(NodeBinding.value(() -> model.form.get() == Form.FLOOR, SceneNode::visible));
+        SceneNode row = ui.options(parent, "model_pattern", () -> model.form.get() == Form.FLOOR);
         for (PavingPattern option : PavingPattern.values()) {
             ui.choice(row, () -> ModelParameters.patternName(option), () -> model.pattern.get() == option,
                 command(() -> model.pattern.set(option)));

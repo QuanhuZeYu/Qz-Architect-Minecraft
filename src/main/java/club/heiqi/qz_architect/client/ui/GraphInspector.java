@@ -21,6 +21,8 @@ import club.heiqi.uilib.ui.scene.control.SceneCommand;
 import club.heiqi.uilib.ui.scene.control.SceneField;
 import club.heiqi.uilib.ui.scene.edit.SceneEditState;
 import club.heiqi.uilib.ui.scene.host.ScenePageContext;
+import club.heiqi.uilib.ui.scene.layout.SceneLayouts;
+import club.heiqi.uilib.ui.scene.layout.Size;
 import club.heiqi.uilib.ui.scene.node.SceneNode;
 import club.heiqi.uilib.ui.scene.runtime.NodeBinding;
 
@@ -43,9 +45,10 @@ final class GraphInspector {
     private SceneNode panel(ReadableSignal<String> title, boolean back) {
         SceneNode container = PanelStyle.full(PanelStyle.column());
         SceneNode content = ui.scroll(container);
-        SceneNode heading = PanelStyle.row(content);
-        ui.ellipsis(PanelStyle.cell(heading), title, false);
+        SceneNode heading = ui.bar(content);
+        ui.strong(PanelStyle.cell(heading), title, 1.05f);
         if (back) editor.button(heading, "graph_back", editor::showSelection);
+        ui.separator(content);
         editor.show(container);
         return content;
     }
@@ -115,7 +118,7 @@ final class GraphInspector {
     private void port(SceneNode parent, Node node, Socket socket, ReadableSignal<String> title, boolean simple) {
         String key = socket.key;
         Integer source = node.inputs.get(key);
-        SceneNode row = PanelStyle.row(parent);
+        SceneNode row = ui.bar(parent);
         SceneNode cell = PanelStyle.cell(row);
         String initial = node.value(key);
         if (source != null || initial == null) {
@@ -290,14 +293,13 @@ final class GraphInspector {
     }
 
     private SceneNode pointRow(ReadableSignal<long[]> point) {
-        SceneNode row = PanelStyle.column();
         ReadableSignal<Integer> index = () -> editor.site.points.get().indexOf(point.get());
         ReadableSignal<String> label = () -> {
             long[] p = point.get();
             return "#" + (index.get() + 1) + "  X " + p[0] + "  Y " + p[1] + "  Z " + p[2];
         };
-        ui.text(row, label, false);
-        SceneNode actions = ui.actions(row);
+        SceneNode info = ui.rowText(label);
+        SceneNode actions = SceneLayouts.wrap(6).size(Size.natural(), Size.natural());
         ui.rowAction(actions, "model_replace_point", () -> text("model_replace_point") + " · " + label.get(),
             SceneCommand.of(() -> !editor.busy.get() && index.get() >= 0,
                 () -> editor.editPath(PathEdit.replace(index.get()))));
@@ -307,7 +309,9 @@ final class GraphInspector {
         ui.rowAction(actions, "model_delete_point", () -> text("model_delete_point") + " · " + label.get(),
             SceneCommand.of(() -> !editor.busy.get() && editor.site.canDeletePoint(index.get()),
                 () -> editor.site.deletePoint(index.get())));
-        return row;
+        SceneNode row = PanelStyle.column();
+        ui.separator(row);
+        return row.add(SceneLayouts.split(info, actions, () -> new SceneLayouts.SplitOptions(PanelStyle.em(page) * 16, 6)));
     }
 
     private void corner(SceneNode parent) {

@@ -54,6 +54,7 @@ final class MaterialWorkspaceView {
                     value -> { if (model.available()) model.reference(value); },
                     new SceneRadioGroup.Options().variant(SceneRadioGroup.Variant.SEGMENTED))
                 .node()
+                .padding(0)
                 .size(Size.natural(), Size.natural())
                 .bind(
                     NodeBinding.value(

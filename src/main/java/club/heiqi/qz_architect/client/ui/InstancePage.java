@@ -201,6 +201,9 @@ final class InstancePage {
         public boolean canAssist() { return current(); }
 
         @Override
+        public boolean hasWorldView() { return true; }
+
+        @Override
         public void turned(int turns) {
             client.toolMotion().play(turns > 0 ? ToolAction.TURN : ToolAction.REVERSE);
         }

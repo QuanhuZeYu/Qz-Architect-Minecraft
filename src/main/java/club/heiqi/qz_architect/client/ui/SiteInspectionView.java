@@ -22,7 +22,7 @@ final class SiteInspectionView {
 
     static SceneNode create(PanelStyle ui, PanelText text, SiteInspectionModel model) {
         SceneNode container = PanelStyle.full(PanelStyle.column());
-        SceneNode body = ui.scroll(container).padding(0);
+        SceneNode body = ui.scrollContent(container);
         SceneNode card = ui.card(body);
         SceneNode actions = ui.actions(card);
         ui.button(actions, () -> text.text("site_point"), PanelStyle.ActionStyle.PRIMARY,

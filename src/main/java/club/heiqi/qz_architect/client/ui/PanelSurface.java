@@ -25,6 +25,10 @@ import club.heiqi.uilib.ui.scene.text.SceneTextMeasurer;
 /** 建筑师共享的半透明装饰；布局、颜色过渡和圆角光栅均复用 UILib。 */
 final class PanelSurface implements SceneControl {
 
+    // 底板透出现场；正文卡片叠加一层，输入框和按钮仍由控件按主题独立绘制。
+    private static final int BASE_OPACITY = 0x9C;
+    private static final int CARD_OPACITY = 0x98;
+
     private final ReadableSignal<SceneControlMetrics> metrics;
     private final ReadableSignal<Integer> edge;
     private final List<ReadableSignal<?>> paintDependencies;
@@ -36,19 +40,20 @@ final class PanelSurface implements SceneControl {
     }
 
     static SceneNode create(ScenePageContext page, SceneNode content, ReadableSignal<SceneAppearance.Palette> colors,
-        SceneControlMetrics.Kind kind, int opacity) {
+        SceneControlMetrics.Kind kind) {
         Owner owner = page.scope()
             .child();
         ReadableSignal<SceneControlMetrics> metrics = page.domain()
             .computed(owner, () -> colors.get().source.metrics(kind));
-        ReadableSignal<Integer> fill = page.domain()
-            .computed(
-                owner,
-                () -> alpha(
-                    kind == SceneControlMetrics.Kind.PANEL ? colors.get().background : colors.get().surface,
-                    opacity));
-        ReadableSignal<Integer> edge = page.domain()
-            .computed(owner, () -> alpha(colors.get().border, 0xB0));
+        ReadableSignal<Integer> fill = page.domain().computed(owner, () -> {
+            SceneAppearance.Palette palette = colors.get();
+            if (kind == SceneControlMetrics.Kind.PANEL) {
+                return alpha(palette.dark ? palette.background : palette.surface, BASE_OPACITY);
+            }
+            return alpha(palette.dark ? palette.surface : palette.background, CARD_OPACITY);
+        });
+        ReadableSignal<Integer> edge = page.domain().computed(owner, () ->
+            kind == SceneControlMetrics.Kind.PANEL ? alpha(colors.get().border, 0xB0) : 0);
         return new SceneNode().size(Size.fill(1), Size.natural())
             .control(new PanelSurface(metrics, edge))
             .add(content)
@@ -89,6 +94,6 @@ final class PanelSurface implements SceneControl {
         // 圆角填充与独立描边保留中心 alpha；整面实心边框铺底会覆盖中心透明度。
         // 装饰绘制归自身，正文沿用矩形裁剪；子树形状裁剪会增加逐条命令求交成本。
         ScenePaintShapes.rounded(paint, entry.box, entry.clip, node.background(), radius);
-        ScenePaintShapes.roundedOutline(paint, entry.box, entry.clip, edge.get(), radius);
+        if (edge.get() != 0) ScenePaintShapes.roundedOutline(paint, entry.box, entry.clip, edge.get(), radius);
     }
 }

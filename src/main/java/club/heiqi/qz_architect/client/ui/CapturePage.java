@@ -94,7 +94,7 @@ final class CapturePage {
         private String sessionProblem = "";
 
         Surface(ScenePageContext page, ClientRuntime client, ToolController controller) {
-            ui = new PanelStyle(page, ToolText::trackedText);
+            ui = new PanelStyle(page, ToolText::trackedText, ToolMark.CAPTURE, true);
             this.client = client;
             this.controller = controller;
             session = client.session();
@@ -107,18 +107,20 @@ final class CapturePage {
             page.own(this);
             SceneNode panel = PanelStyle.full(PanelStyle.column());
             ui.surface(panel);
-            ui.header(panel, "capture", "capture_hint", this::leave);
+            ui.titleBar(panel, () -> ToolText.trackedText("capture"), null, null, this::leave);
             SceneNode body = ui.scroll(panel);
             CaptureDraftEditor editor = new CaptureDraftEditor(page, ui, controller, () -> {
                 revision.get();
                 return current() && !closing && ready;
             }, this::leave);
-            body.add(editor.node);
-            SceneNode legend = ui.section(body, "capture_legend", "capture_grid_hint");
-            ui.label(legend, "capture_legend_pending", false);
-            ui.label(legend, "capture_legend_started", false);
-            ui.label(legend, "capture_legend_completed", false);
-            ui.label(legend, "capture_processing_not_saved", true);
+            SceneNode layout = ui.grid(21);
+            body.add(layout);
+            ui.gridCard(layout).add(editor.node);
+            SceneNode overview = ui.gridCard(layout);
+            editor.overview(page, overview);
+            ui.separator(overview);
+            ui.label(overview, "capture_hint", true);
+            legend(page, overview);
             SceneNode footer = ui.footer(panel);
             // 结果区限制高度，容纳可变长度的名称与失败详情，为主操作保留空间。
             SceneNode progress = PanelStyle.column();
@@ -145,25 +147,35 @@ final class CapturePage {
                     .isEmpty() || !feedback().isEmpty();
             }, SceneNode::visible));
             // 主动作固定在页脚，长进度文本在结果区内滚动。
-            SceneNode actions = ui.actions(footer);
-            button(actions, "capture_start", PanelStyle.ActionStyle.PRIMARY, () -> ready && editor.ready(), () -> {
-                editor.requireReady();
-                problem.set("");
-                controller.captureSelection();
-            });
+            SceneNode actions = ui.bar(footer);
+            ui.ellipsis(PanelStyle.cell(actions), editor::dimensions, false);
             button(actions, "restart", PanelStyle.ActionStyle.QUIET, this::canRestart, () -> {
                 controller.restart();
                 client.toolMotion().play(ToolAction.CLEAR);
                 leave();
             });
+            button(actions, "capture_start", PanelStyle.ActionStyle.PRIMARY, () -> ready && editor.ready(), () -> {
+                editor.requireReady();
+                problem.set("");
+                controller.captureSelection();
+            });
             page.own(controller.observeCapture(() -> { if (current()) changed(); }));
-            page.mountOwned(
-                PanelStyle.frame(page, panel)
-                    .onEscape(() -> {
-                        leave();
-                        return true;
-                    }));
+            page.mountOwned(ui.window(panel, this::leave));
             poll();
+        }
+
+        private void legend(ScenePageContext page, SceneNode parent) {
+            Signal<Boolean> expanded = page.domain().signal(false);
+            ui.button(ui.actions(parent), () -> ToolText.trackedText(expanded.get() ? "capture_legend_hide"
+                : "capture_legend"), PanelStyle.ActionStyle.STANDARD,
+                SceneCommand.of(() -> !closing, () -> expanded.set(!expanded.get())));
+            SceneNode legend = PanelStyle.column().bind(NodeBinding.value(expanded, SceneNode::visible));
+            parent.add(legend);
+            ui.label(legend, "capture_grid_hint", true);
+            ui.label(legend, "capture_legend_pending", false);
+            ui.label(legend, "capture_legend_started", false);
+            ui.label(legend, "capture_legend_completed", false);
+            ui.label(legend, "capture_processing_not_saved", true);
         }
 
         private boolean current() {

@@ -5,6 +5,7 @@ import java.util.UUID;
 import java.util.function.Consumer;
 
 import club.heiqi.uilib.ui.reactive.ReadableSignal;
+import club.heiqi.uilib.ui.reactive.Signal;
 import club.heiqi.uilib.ui.scene.control.SceneAppearance;
 import club.heiqi.uilib.ui.scene.control.SceneCommand;
 import club.heiqi.uilib.ui.scene.control.SceneControlMetrics;
@@ -17,6 +18,7 @@ import club.heiqi.uilib.ui.scene.control.SceneScrollArea;
 import club.heiqi.uilib.ui.scene.control.SceneSwitch;
 import club.heiqi.uilib.ui.scene.control.SceneTabs;
 import club.heiqi.uilib.ui.scene.control.SceneTextField;
+import club.heiqi.uilib.ui.scene.control.SceneTextPolicy;
 import club.heiqi.uilib.ui.scene.control.SceneTooltip;
 import club.heiqi.uilib.ui.scene.edit.SceneEditState;
 import club.heiqi.uilib.ui.scene.host.ScenePageContext;
@@ -26,6 +28,7 @@ import club.heiqi.uilib.ui.scene.motion.EntranceOptions;
 import club.heiqi.uilib.ui.scene.motion.SceneMotion;
 import club.heiqi.uilib.ui.scene.node.SceneNode;
 import club.heiqi.uilib.ui.scene.runtime.NodeBinding;
+import club.heiqi.uilib.ui.scene.text.FontStyle;
 
 /** 页面共用的视觉层级与空间规则；输入、绘制和动效仍由 UILib 标准控件负责。 */
 final class PanelStyle {
@@ -37,12 +40,23 @@ final class PanelStyle {
         QUIET
     }
 
+    private static final FontStyle HEADING = new FontStyle(600, FontStyle.Posture.NORMAL);
     private final ScenePageContext page;
     private final SceneAppearance appearance;
     private final PanelText text;
+    private final Signal<Boolean> peeking;
+    private final ToolMark tool;
+    private final boolean sceneAvailable;
 
     PanelStyle(ScenePageContext page, PanelText text) {
+        this(page, text, null, false);
+    }
+
+    PanelStyle(ScenePageContext page, PanelText text, ToolMark tool, boolean sceneAvailable) {
         this.page = page;
+        this.tool = tool;
+        this.sceneAvailable = sceneAvailable;
+        peeking = page.domain().signal(false);
         this.text = java.util.Objects.requireNonNull(text);
         // 按舒适密度的基准字号判断，避免密度变化反过来触发自己的断点。
         page.density(() -> {
@@ -118,8 +132,7 @@ final class PanelStyle {
     }
 
     private SceneNode pane(SceneNode content) {
-        // 卡片和工作区可能嵌套，仅轻微着色，分区主要靠独立描边。
-        return PanelSurface.create(page, content, appearance.colors, SceneControlMetrics.Kind.CARD, 0x28);
+        return PanelSurface.create(page, content, appearance.colors, SceneControlMetrics.Kind.CARD);
     }
 
     SceneNode workspace(SceneNode content) {
@@ -132,22 +145,39 @@ final class PanelStyle {
             .node();
     }
 
-    /** 正常窗口固定操作栏；极短窗口保留可工作的正文高度，整页滚动保证所有操作可达。 */
+    /** 仅收起工作面，保留草稿、滚动位置和当前页；世界仍由游戏屏幕管理。 */
+    SceneNode window(SceneNode content, Runnable close) {
+        return window(content, () -> false).onEscape(() -> {
+            if (!resume()) close.run();
+            return true;
+        });
+    }
+
+    boolean resume() {
+        if (!peeking.get()) return false;
+        peeking.set(false);
+        return true;
+    }
+
+    SceneNode window(SceneNode content, ReadableSignal<Boolean> naturalHeight) {
+        SceneNode normal = frame(page, content, naturalHeight)
+            .bind(NodeBinding.value(() -> !peeking.get(), SceneNode::visible));
+        SceneNode reveal = column()
+            .bind(NodeBinding.value(() -> panelWidth(page), (node, width) -> node.size(Size.fixed(width), node.height())))
+            .bind(NodeBinding.value(() -> panelHeight(page), (node, height) -> node.size(node.width(), Size.fixed(height))));
+        SceneNode bar = bar(reveal);
+        cell(bar);
+        button(bar, () -> text.text("resume_editing"), ActionStyle.PRIMARY, SceneCommand.of(peeking::get, this::resume));
+        return SceneLayouts.overlay().add(normal).add(SceneLayouts.center(reveal)
+            .bind(NodeBinding.value(peeking, SceneNode::visible)));
+    }
+
     static SceneNode frame(ScenePageContext page, SceneNode content) {
         return frame(page, content, () -> false);
     }
 
-    static SceneNode frame(ScenePageContext page, SceneNode content, ReadableSignal<Boolean> naturalHeight) {
-        return frame(page, content, naturalHeight, 0x98);
-    }
-
-    // 节点画布与属性需要连续的底色，不让手持模型透进输入框。
-    static SceneNode editorFrame(ScenePageContext page, SceneNode content) {
-        return frame(page, content, () -> false, 0xFA);
-    }
-
-    private static SceneNode frame(ScenePageContext page, SceneNode content, ReadableSignal<Boolean> naturalHeight,
-        int opacity) {
+    /** 材料表有最小高度；极短窗口保留工作区高度，超出部分由外层滚动。 */
+    private static SceneNode frame(ScenePageContext page, SceneNode content, ReadableSignal<Boolean> naturalHeight) {
         content.bind(
             NodeBinding.value(
                 () -> {
@@ -157,8 +187,7 @@ final class PanelStyle {
                 },
                 (node, height) -> node.size(Size.fill(1), height)));
         SceneAppearance appearance = new SceneAppearance(page, page.theme());
-        // 透明度由表面颜色表达，文字、图标和控件反馈沿用各自的绘制语义。
-        SceneNode surface = PanelSurface.create(page, content, appearance.colors, SceneControlMetrics.Kind.PANEL, opacity)
+        SceneNode surface = PanelSurface.create(page, content, appearance.colors, SceneControlMetrics.Kind.PANEL)
             .padding(1)
             .own(appearance.scope);
         SceneNode viewport = SceneScrollArea.create(page, surface)
@@ -208,8 +237,7 @@ final class PanelStyle {
     }
 
     SceneNode text(SceneNode parent, ReadableSignal<String> text, boolean muted) {
-        // 背后的世界明暗不定，次要文字只缩小字号，保留正文对比度。
-        return attach(parent, nonempty(appearance.label(text, muted ? .9f : 1, false), text));
+        return attach(parent, nonempty(appearance.label(text, muted ? .9f : 1, muted), text));
     }
 
     SceneNode text(SceneNode parent, String text, boolean muted) {
@@ -218,7 +246,7 @@ final class PanelStyle {
 
     SceneNode ellipsis(SceneNode parent, ReadableSignal<String> text, boolean muted) {
         // 自然宽会把长标题铺到相邻的操作区；省略号以分配给正文的实际列宽为准。
-        return attach(parent, nonempty(appearance.ellipsis(text, muted ? .9f : 1, false), text)
+        return attach(parent, nonempty(appearance.ellipsis(text, muted ? .9f : 1, muted), text)
             .size(Size.fill(1), Size.natural()));
     }
 
@@ -227,13 +255,31 @@ final class PanelStyle {
     }
 
     SceneNode heading(SceneNode parent, String key) {
-        return attach(parent, appearance.label(() -> text.text(key), 1.1f, false));
+        return strong(parent, () -> text.text(key), 1.05f).size(Size.natural(), Size.natural());
     }
 
     SceneNode card(SceneNode parent) {
-        SceneNode content = column()
-            .bind(NodeBinding.value(() -> Math.max(6, em(page) * 3 / 4), SceneNode::padding))
-            .bind(NodeBinding.value(() -> Math.max(6, em(page) / 2), SceneNode::gap));
+        SceneNode content = inset(column()).bind(NodeBinding.value(() -> Math.max(6, em(page) / 2), SceneNode::gap));
+        attach(parent, pane(content));
+        return content;
+    }
+
+    /** 网格先测量每列内容，再让同一行的底板一起延伸到最高列。 */
+    SceneNode gridCard(SceneNode grid) {
+        SceneNode content = inset(column()).gap(12);
+        grid.add(workspace(content));
+        return content;
+    }
+
+    /** 分栏的底板共用外边线；滚动只发生在底板内，栏间不重复预留页边距。 */
+    SceneNode scrollingPane(SceneNode parent, int weight) {
+        SceneNode pane = full(column());
+        parent.add(workspace(pane).size(Size.fill(weight), Size.fill(1)));
+        return scroll(pane);
+    }
+
+    SceneNode tile(SceneNode parent) {
+        SceneNode content = column().gap(6).padding(12);
         attach(parent, pane(content));
         return content;
     }
@@ -258,30 +304,36 @@ final class PanelStyle {
 
     /** 行尾显示短动词，键盘与悬停提示包含本行目标。 */
     void rowAction(SceneNode parent, String key, ReadableSignal<String> name, SceneCommand command) {
-        SceneNode label = appearance.label(() -> text.text(key), .9f, false);
-        SceneNode action = appearance.action(name, label, command, SceneAppearance.Role.OUTLINE, () -> false);
+        SceneNode label = appearance.label(() -> text.text(key), 1, false);
+        SceneNode action = appearance.action(name, label, command, SceneAppearance.Role.OUTLINE, () -> false)
+            .bind(NodeBinding.value(() -> page.theme().get().gap, SceneNode::padding));
         SceneTooltip.attach(page, action, () -> SceneTooltip.Content.text(name.get()));
         parent.add(SceneLayouts.center(action).size(Size.natural(), Size.fill(1)));
     }
 
+    /** 分栏控件各测各的自然高度；给同排坐标和动作使用相同字号与内距。 */
+    SceneNode rowText(ReadableSignal<String> value) {
+        return appearance.label(value, 1, false)
+            .bind(NodeBinding.value(() -> page.theme().get().gap, SceneNode::padding));
+    }
+
     void toggle(SceneNode parent, ReadableSignal<String> title, ReadableSignal<Boolean> value,
         ReadableSignal<Boolean> busy, Consumer<Boolean> change) {
-        SceneNode row = row(parent);
-        row.add(SceneSwitch.create(page, value, title, page.theme(), change, false)
+        parent.add(SceneSwitch.create(page, value, title, page.theme(), change)
             .bind(NodeBinding.value(() -> !busy.get(), SceneNode::enabled)));
-        text(cell(row), title, false);
     }
 
     SceneNode projectionSwitch(ReadableSignal<Boolean> visible, ReadableSignal<Boolean> enabled, Consumer<Boolean> change) {
-        SceneNode row = row(6).size(Size.natural(), Size.natural());
-        row.add(SceneSwitch.create(page, visible, () -> text.text("view_enabled"), page.theme(), change, false)
-            .bind(NodeBinding.value(enabled, SceneNode::enabled)));
-        label(row, "view_enabled", false).size(Size.natural(), Size.natural());
-        return row;
+        return SceneSwitch.create(page, visible, () -> text.text("view_enabled"), page.theme(), change)
+            .size(Size.natural(), Size.natural())
+            .bind(NodeBinding.value(enabled, SceneNode::enabled));
     }
 
     SceneNode grid(int minColumnEm) {
-        return SceneGrid.create(page, () -> new SceneGrid.Policy(em(page) * minColumnEm, em(page), em(page) / 2));
+        return SceneGrid.create(page, () -> {
+            int gap = shortViewport(page) ? 8 : 12;
+            return new SceneGrid.Policy(em(page) * minColumnEm, gap, gap);
+        });
     }
 
     void metric(SceneNode parent, String key, ReadableSignal<Long> value, boolean problem) {
@@ -327,7 +379,24 @@ final class PanelStyle {
 
     SceneNode choice(SceneNode parent, ReadableSignal<String> label, ReadableSignal<Boolean> selected,
         SceneCommand command) {
-        return entry(parent, label, appearance.label(label, 1, false), selected, command);
+        // 选中状态只改变颜色，不额外加高按钮或使相邻控件跳动。
+        SceneNode content = SceneLabel.create(page, label, () -> {
+            SceneAppearance.Palette colors = appearance.colors.get();
+            return colors.theme(1, selected.get() ? accent() : colors.text, 0);
+        });
+        return entry(parent, label, content, selected, command);
+    }
+
+    private int accent() {
+        SceneAppearance.Palette colors = appearance.colors.get();
+        return tool == null ? colors.text : tool.accent(colors);
+    }
+
+    void check(SceneNode row, ReadableSignal<Boolean> selected) {
+        row.add(SceneIconButton.graphic(page, () -> SceneIconButton.Symbol.CHECK,
+            () -> appearance.colors.get().theme(1, accent(), 0))
+            .bind(NodeBinding.value(() -> em(page), (node, size) -> node.size(Size.fixed(size), Size.fixed(size))))
+            .bind(NodeBinding.value(selected, SceneNode::visible)));
     }
 
     SceneNode entry(SceneNode parent, ReadableSignal<String> name, SceneNode content, ReadableSignal<Boolean> selected,
@@ -350,11 +419,16 @@ final class PanelStyle {
     }
 
     SceneNode tabs(SceneNode parent) {
-        SceneNode tabs = SceneLayouts.wrap(4)
-            .size(Size.natural(), Size.natural())
-            .padding(4);
+        SceneNode tabs = SceneLayouts.wrap(2).size(Size.natural(), Size.natural());
         attach(parent, pane(tabs).size(Size.natural(), Size.natural()));
         return tabs;
+    }
+
+    SceneNode options(SceneNode parent, String key, ReadableSignal<Boolean> show) {
+        SceneNode row = bar(parent).bind(NodeBinding.value(show, SceneNode::visible));
+        label(row, key, true).bind(NodeBinding.value(() -> em(page) * 4,
+            (node, width) -> node.size(Size.natural().bounds(width, Integer.MAX_VALUE), Size.natural())));
+        return actions(row);
     }
 
     /** 操作按实际文字宽度换行，随翻译、字号与可用空间调整。 */
@@ -371,33 +445,69 @@ final class PanelStyle {
     }
 
     void header(SceneNode panel, String titleKey, String hintKey, Runnable close) {
-        SceneNode header = titleBar(panel, () -> text.text(titleKey), null, close);
-        text(header, () -> text.text(hintKey), true)
-            .bind(NodeBinding.value(() -> !shortViewport(page), SceneNode::visible));
+        titleBar(panel, () -> text.text(titleKey), () -> text.text(hintKey), null, close);
     }
 
-    SceneNode titleBar(SceneNode panel, ReadableSignal<String> title, SceneNode tools, Runnable close) {
-        SceneNode header = column().gap(4)
-            .bind(NodeBinding.value(() -> shortViewport(page) ? 6 : Math.max(6, em(page) * 3 / 4), SceneNode::padding));
+    void titleBar(SceneNode panel, ReadableSignal<String> title, ReadableSignal<String> subtitle,
+        SceneNode tools, Runnable close) {
+        SceneNode header = inset(column());
         panel.add(header);
-        SceneNode top = row(header), titles = cell(top);
-        attach(titles, appearance.label(title, 1.35f, false));
+        SceneNode top = bar(header);
+        if (tool != null) top.add(tool.node(page, appearance));
+        SceneNode titles = cell(top).gap(2);
+        strong(titles, title, 1.25f);
+        if (subtitle != null) {
+            SceneNode context = nonempty(appearance.ellipsis(subtitle, .9f, false), subtitle)
+                .size(Size.fill(1), Size.natural());
+            titles.add(context);
+        }
         if (tools != null) top.add(tools);
+        if (tool != null && sceneAvailable) {
+            button(top, () -> text.text("peek_world"), ActionStyle.QUIET,
+                SceneCommand.of(() -> !peeking.get(), () -> peeking.set(true)));
+        }
         SceneNode closeButton = appearance.action(
             () -> text.text("close"),
             appearance.icon(SceneIconButton.Symbol.CLOSE),
             close,
             SceneAppearance.Role.GHOST,
             () -> false);
-        closeButton
-            .bind(NodeBinding.value(() -> em(page) * 2, (node, size) -> node.size(Size.fixed(size), Size.fixed(size))));
+        closeButton.bind(NodeBinding.value(() -> em(page) * 2,
+            (node, size) -> node.size(Size.fixed(size), Size.fixed(size))));
+        SceneTooltip.attach(page, closeButton, () -> SceneTooltip.Content.text(text.text("close")));
         top.add(closeButton);
         panel.add(appearance.line());
-        return header;
+    }
+
+    /** 工具栏的短控件按共同中线排列；可变长信息放在可收缩的 cell 中。 */
+    SceneNode bar(SceneNode parent) {
+        return attach(parent, SceneAppearance.row(8));
+    }
+
+    SceneNode inset(SceneNode node) {
+        return node.bind(NodeBinding.value(() -> shortViewport(page) ? 7 : em(page), SceneNode::padding));
+    }
+
+    SceneNode strong(SceneNode parent, ReadableSignal<String> title, float scale) {
+        SceneNode label = SceneLabel.create(page, title, () -> {
+            SceneAppearance.Palette palette = appearance.colors.get();
+            return palette.theme(scale, palette.text, 0).withTextStyle(palette.textStyle
+                .withEm(palette.textStyle.logicalEm * scale).withColor(palette.text).withFontStyle(HEADING));
+        }, SceneTextPolicy.ELLIPSIS_SINGLE_LINE).size(Size.fill(1), Size.natural());
+        return attach(parent, label);
+    }
+
+    void separator(SceneNode parent) {
+        parent.add(appearance.line());
     }
 
     SceneNode scroll(SceneNode parent) {
-        SceneNode content = column().bind(NodeBinding.value(() -> Math.max(6, em(page) * 3 / 4), SceneNode::padding));
+        return inset(scrollContent(parent));
+    }
+
+    /** 已由页签或主从布局统一留边时，不再给滚动区叠加内边距。 */
+    SceneNode scrollContent(SceneNode parent) {
+        SceneNode content = column().gap(12);
         attach(
             parent,
             SceneScrollArea.create(page, content)
@@ -406,8 +516,8 @@ final class PanelStyle {
     }
 
     SceneNode footer(SceneNode parent) {
-        SceneNode footer = column().bind(NodeBinding.value(() -> Math.max(6, em(page) * 3 / 4), SceneNode::padding));
-        footer.add(appearance.line());
+        SceneNode footer = inset(column());
+        separator(footer);
         return attach(parent, footer);
     }
 
@@ -419,17 +529,30 @@ final class PanelStyle {
 
     SceneNode field(SceneEditState state, ReadableSignal<SceneField.Labels> labels, ReadableSignal<Boolean> readonly,
         Consumer<SceneEditState.Submission> submit) {
-        SceneNode editor = SceneTextField.create(
-            page,
-            state,
-            () -> appearance.colors.get()
-                .editorTheme(),
-            readonly,
-            submit,
-            SceneTextField.SubmitPolicy.INPUT)
+        return field(state, labels, readonly, submit, () -> "");
+    }
+
+    SceneNode field(SceneEditState state, ReadableSignal<SceneField.Labels> labels, ReadableSignal<Boolean> readonly,
+        Consumer<SceneEditState.Submission> submit, ReadableSignal<String> placeholder) {
+        SceneNode editor = editor(state, readonly, submit, SceneTextField.SubmitPolicy.INPUT, placeholder);
+        return SceneField.create(page, page.theme(), labels, new SceneField.Content(fieldBox(editor), editor, null))
             .size(Size.fill(1), Size.natural());
-        return SceneField
-            .create(page, page.theme(), labels, new SceneField.Content(appearance.field(editor), editor, null))
+    }
+
+    SceneNode fieldBox(SceneNode editor) {
+        return appearance.field(editor).size(Size.fill(1), Size.natural());
+    }
+
+    SceneNode confirmEditor(SceneEditState state, ReadableSignal<Boolean> readonly,
+        Consumer<SceneEditState.Submission> submit) {
+        return editor(state, readonly, submit, SceneTextField.SubmitPolicy.CONFIRM, () -> "");
+    }
+
+    private SceneNode editor(SceneEditState state, ReadableSignal<Boolean> readonly,
+        Consumer<SceneEditState.Submission> submit, SceneTextField.SubmitPolicy policy, ReadableSignal<String> placeholder) {
+        // 输入内核使用无框样式，外层统一绘制边框、焦点与横向滚动槽。
+        return SceneTextField.create(page, state, () -> appearance.colors.get().editorTheme(), readonly, submit,
+            policy, placeholder, false)
             .size(Size.fill(1), Size.natural());
     }
 }

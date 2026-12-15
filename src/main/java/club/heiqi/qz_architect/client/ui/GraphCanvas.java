@@ -58,7 +58,7 @@ final class GraphCanvas implements SceneControl {
     static SceneNode create(ScenePageContext page, GraphDraft draft, ReadableSignal<Boolean> busy, Actions actions) {
         SceneAppearance ui = new SceneAppearance(page, page.theme());
         GraphCanvas canvas = new GraphCanvas(page, draft, busy, actions, ui);
-        SceneNode bar = PanelStyle.row(4);
+        SceneNode bar = SceneAppearance.row(4);
         bar.add(ui.ellipsis(() -> ToolText.trackedText("graph_canvas_hint"), .9f, true)
             .size(Size.fill(1), Size.natural()));
         bar.add(ui.action(() -> ToolText.trackedText(draft.darkCanvas.get() ? "graph_canvas_light" : "graph_canvas_dark"),

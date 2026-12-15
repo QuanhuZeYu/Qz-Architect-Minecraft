@@ -25,6 +25,7 @@ import club.heiqi.uilib.host.client.image.MinecraftItemSource;
 import club.heiqi.uilib.ui.reactive.ReactiveDomain;
 import club.heiqi.uilib.ui.reactive.ReadableSignal;
 import club.heiqi.uilib.ui.reactive.Signal;
+import club.heiqi.uilib.ui.scene.control.SceneAppearance;
 import club.heiqi.uilib.ui.scene.control.SceneCommand;
 import club.heiqi.uilib.ui.scene.control.SceneImage;
 import club.heiqi.uilib.ui.scene.host.ScenePageContext;
@@ -147,17 +148,19 @@ final class ModelSamples {
         ui.button(roles, () -> ToolText.trackedText("model_swap"), PanelStyle.ActionStyle.QUIET,
             SceneCommand.of(() -> !busy.get() && trim.get() != null, this::swap));
         ui.text(section, () -> ToolText.trackedText(two.get() ? "model_surface" : "model_source"), true);
-        SceneNode grid = ui.grid(10);
+        SceneNode grid = ui.grid(8);
         section.add(grid);
         for (Sample sample : samples) {
-            SceneNode row = PanelStyle.row(6);
+            SceneNode row = SceneAppearance.row(8);
             MinecraftItemSource image = new MinecraftItemSource(sample.icon);
             row.add(SceneImage.create(page, MinecraftImageServices.shared().images(), () -> image,
                 () -> ImageOptions.defaults().size(Size.fill(1), Size.fill(1)).tooltip(true).alt(sample.name()))
                 .bind(NodeBinding.value(() -> PanelStyle.em(page) * 2,
                     (node, edge) -> node.size(Size.fixed(edge), Size.fixed(edge)))));
             ui.ellipsis(PanelStyle.cell(row), sample::name, false);
-            ui.entry(grid, sample::name, row, () -> (secondary.get() ? trim : main).get() == sample,
+            ReadableSignal<Boolean> selected = () -> (secondary.get() ? trim : main).get() == sample;
+            ui.check(row, selected);
+            ui.entry(grid, sample::name, row, selected,
                 SceneCommand.of(() -> !busy.get(), () -> choose(sample, secondary.get())));
         }
     }
@@ -175,13 +178,17 @@ final class ModelSamples {
 
     /** 客户端按本次材料和蓝图内容取地图近似色。未知或非方块内容保留示意色。 */
     void tint(int[] colors, Map<String, Integer> sources) {
-        tint(colors, 0, main.get());
-        tint(colors, 1, trim.get());
+        tintSurface(colors);
         for (int i = 0; i < numbered.size(); i++) tint(colors, i + 2, numbered.get(i));
         for (Map.Entry<String, Integer> item : sources.entrySet()) {
             Block block = (Block) Block.blockRegistry.getObject(item.getKey());
             tint(colors, item.getValue(), block, 0);
         }
+    }
+
+    void tintSurface(int[] colors) {
+        tint(colors, 0, main.get());
+        tint(colors, 1, trim.get());
     }
 
     private static void tint(int[] colors, int index, Sample sample) {

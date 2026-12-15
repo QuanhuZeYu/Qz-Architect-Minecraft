@@ -59,7 +59,7 @@ final class InstancePanel implements AutoCloseable {
         this.text = text;
         this.onLeave = onLeave;
         this.port = port;
-        ui = new PanelStyle(page, text);
+        ui = new PanelStyle(page, text, ToolMark.INSTANCE, port.hasWorldView());
         model = new InstanceInteraction(page, port, instance, text);
         inspection = new SiteInspectionModel(page, model, port);
         display = new InstanceDisplayModel(page, model, port, text);
@@ -72,7 +72,7 @@ final class InstancePanel implements AutoCloseable {
         // 页签内容会卸载重建；模型由整个实例根持有，退出意图后到真正卸载前保持可读。
         panel.own(display);
         overview(panel, close);
-        panel.add(
+        panel.add(ui.inset(
             ui.pages(
                 () -> Arrays.asList(
                     new SceneTabs.Tab<>(Section.BUILD, () -> text.text("tab_build"), this::build),
@@ -88,14 +88,14 @@ final class InstancePanel implements AutoCloseable {
                     if (!closed && !closing && !model.confirming()) {
                         select(next);
                     }
-                })
-                .bind(NodeBinding.value(() -> PanelStyle.shortViewport(page) ? 6 : 12, SceneNode::padding)));
+                })));
         footer(panel);
         root = SceneLayouts.overlay()
-            .add(PanelStyle.frame(page, panel, () -> selected.get() == Section.MATERIALS));
+            .add(ui.window(panel, () -> selected.get() == Section.MATERIALS));
         root.add(confirmation(false));
         root.add(confirmation(true));
         root.onEscape(() -> {
+            if (ui.resume()) return true;
             if (model.confirming()) model.cancelConfirm();
             else if (selected.get() != Section.MATERIALS || materialWorkspace == null || !materialWorkspace.back())
                 leave();
@@ -130,27 +130,17 @@ final class InstancePanel implements AutoCloseable {
             display::available, enabled -> {
                 if (display.available()) display.configure(display.view().enabled(enabled));
             });
-        SceneNode header = ui.titleBar(panel, () -> text.text("interaction"), toggle, () -> leave(close));
-        SceneNode metadata = ui.actions(header);
-        ui.text(metadata, () -> {
-            InstanceFacts facts = model.facts.get();
-            return facts == null ? "" : text.text("instance", PanelStyle.shortId(model.id), facts.dimension);
-        }, false).size(Size.natural(), Size.natural());
-        ui.text(metadata, () -> {
-            InstanceFacts facts = model.facts.get();
-            return facts == null ? "" : text.text("anchor", facts.transform.anchor(Axis.X),
-                facts.transform.anchor(Axis.Y), facts.transform.anchor(Axis.Z));
-        }, true).size(Size.natural(), Size.natural());
-        ui.text(metadata, () -> {
-            InstanceFacts facts = model.facts.get();
-            return facts == null ? "" : text.text("workspace_blueprint_size", facts.sizeX, facts.sizeY, facts.sizeZ);
-        }, true).size(Size.natural(), Size.natural());
-        ui.text(metadata, () -> {
-            InstanceFacts facts = model.facts.get();
-            return facts == null ? "" : text.text("workspace_tracking", text.text("tracking_"
-                + facts.construction.tracking.name().toLowerCase(Locale.ROOT) + "_short"));
-        }, true).size(Size.natural(), Size.natural())
-            .bind(NodeBinding.value(() -> !PanelStyle.shortViewport(page), SceneNode::visible));
+        ui.titleBar(panel, () -> text.text("interaction"), this::metadata, toggle, () -> leave(close));
+    }
+
+    private String metadata() {
+        InstanceFacts facts = model.facts.get();
+        if (facts == null) return "";
+        String anchor = text.text("anchor", facts.transform.anchor(Axis.X), facts.transform.anchor(Axis.Y),
+            facts.transform.anchor(Axis.Z));
+        String size = text.text("workspace_blueprint_size", facts.sizeX, facts.sizeY, facts.sizeZ);
+        String identity = text.text("instance", PanelStyle.shortId(model.id), facts.dimension);
+        return size + "   ·   " + anchor + "   ·   " + identity;
     }
 
     private void select(Section next) {
@@ -193,10 +183,9 @@ final class InstancePanel implements AutoCloseable {
     }
 
     private SceneNode position() {
-        SceneNode container = PanelStyle.full(PanelStyle.column()), body = ui.scroll(container);
-        body.padding(0);
+        SceneNode container = PanelStyle.full(PanelStyle.column()), body = ui.scrollContent(container);
         SceneNode position = ui.card(body);
-        SceneNode heading = ui.actions(position);
+        SceneNode heading = ui.bar(position);
         ui.heading(heading, "position_title");
         if (port.supportsPivot()) {
             button(heading, "position_pin", PanelStyle.ActionStyle.STANDARD, model::canPin, model::pin);
@@ -217,8 +206,7 @@ final class InstancePanel implements AutoCloseable {
     }
 
     private SceneNode manage() {
-        SceneNode container = PanelStyle.full(PanelStyle.column()), body = ui.scroll(container);
-        body.padding(0);
+        SceneNode container = PanelStyle.full(PanelStyle.column()), body = ui.scrollContent(container);
         SceneNode identity = ui.card(body);
         ui.heading(identity, "instance_detail");
         ui.text(identity, () -> {
@@ -280,7 +268,14 @@ final class InstancePanel implements AutoCloseable {
                 || !model.feedback()
                     .isEmpty();
         }, SceneNode::visible));
-        SceneNode actions = ui.actions(footer);
+        SceneNode actions = ui.bar(footer);
+        button(actions, "return_world", PanelStyle.ActionStyle.QUIET, () -> true, this::leave);
+        ui.ellipsis(PanelStyle.cell(actions), () -> {
+            InstanceFacts facts = model.facts.get();
+            if (facts == null || model.constructionBusy()) return "";
+            return text.text("workspace_tracking", text.text("tracking_"
+                + facts.construction.tracking.name().toLowerCase(Locale.ROOT) + "_short"));
+        }, true);
         button(
             actions,
             () -> text.text(model.constructionBusy() ? "state_stopping"
@@ -290,7 +285,6 @@ final class InstancePanel implements AutoCloseable {
             model::askRestore).bind(NodeBinding.value(() -> !model.running(), SceneNode::visible));
         button(actions, "restore_stop", PanelStyle.ActionStyle.STANDARD, model::canStop, model::stop)
             .bind(NodeBinding.value(model::running, SceneNode::visible));
-        button(actions, "return_world", PanelStyle.ActionStyle.QUIET, () -> true, this::leave);
     }
 
     private SceneNode confirmation(boolean remove) {

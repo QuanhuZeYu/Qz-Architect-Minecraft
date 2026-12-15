@@ -67,7 +67,7 @@ final class GraphPreview implements AutoCloseable {
         SceneAppearance appearance = new SceneAppearance(page, page.theme());
         page.domain().effect(page.scope(), () -> preview.request(geometry.get(), appearance.colors.get(), samples.palette()));
         ReadableSignal<String> label = page.domain().computed(page.scope(), () -> preview.caption.get().get());
-        SceneNode column = PanelStyle.full(PanelStyle.column()).own(appearance.scope);
+        SceneNode column = PanelStyle.full(PanelStyle.column()).padding(8).own(appearance.scope);
         column.add(SceneImage.create(page, MinecraftImageServices.shared().images(), preview.image,
             () -> ImageOptions.defaults().size(Size.fill(1), Size.fill(1)).alt(label.get()))
             .size(Size.fill(1), Size.fill(1)));

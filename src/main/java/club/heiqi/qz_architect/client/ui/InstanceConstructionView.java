@@ -24,7 +24,6 @@ import club.heiqi.uilib.ui.scene.control.SceneDataTable;
 import club.heiqi.uilib.ui.scene.control.ScenePagination;
 import club.heiqi.uilib.ui.scene.control.SceneTableAppearance;
 import club.heiqi.uilib.ui.scene.control.SceneSelect;
-import club.heiqi.uilib.ui.scene.control.SceneSwitch;
 import club.heiqi.uilib.ui.scene.host.ScenePageContext;
 import club.heiqi.uilib.ui.scene.layout.Size;
 import club.heiqi.uilib.ui.scene.node.SceneNode;
@@ -53,17 +52,16 @@ final class InstanceConstructionView {
 
     static SceneNode create(ScenePageContext page, PanelStyle ui, PanelText text, InstanceInteraction model,
         InstancePort port, Runnable showMaterials, Consumer<ConstructionReport> showMissing) {
-        SceneNode container = PanelStyle.full(PanelStyle.column()), body = ui.scroll(container);
-        body.padding(0);
+        SceneNode container = PanelStyle.full(PanelStyle.column()), body = ui.scrollContent(container);
         ConstructionOverview.add(body, ui, text, model.construction);
         ui.text(body, () -> ConstructionText.detail(text, model.construction.get()), true);
         ConstructionReportView.add(page, body, ui, text, model, showMissing);
-        SceneNode columns = ui.grid(25);
+        SceneNode columns = ui.grid(17);
         body.add(columns);
-        SceneNode preparation = PanelStyle.cell(columns);
-        preparation(ui, text, model, port, preparation, showMaterials);
-        SceneNode settings = ui.card(PanelStyle.cell(columns));
+        preparation(ui, text, model, port, ui.gridCard(columns), showMaterials);
+        SceneNode settings = ui.gridCard(columns);
         ConstructionModeView.add(page, settings, ui, text, model);
+        ui.separator(settings);
         SceneNode order = ui.section(settings, "order_title", "order_world_hint");
         List<SceneSelect.Option<Direction>> directions = new ArrayList<>();
         for (Direction value : Direction.values()) directions.add(new SceneSelect.Option<>(value, () -> text.text(value.key())));
@@ -71,13 +69,14 @@ final class InstanceConstructionView {
             next -> model.configure(next.axis, next.reverse), () -> text.text("order_title"), page.theme())
             .size(Size.fill(1), Size.natural())
             .bind(NodeBinding.value(model::canConfigure, SceneNode::enabled)));
-        SceneNode options = ui.card(PanelStyle.cell(columns));
+        SceneNode options = ui.gridCard(columns);
         SceneNode contents = ui.section(options, "contents_title", "contents_hint");
-        option(page, ui, text, model, contents, "contents_inventory", model::fillInventory, model::fillInventory);
-        option(page, ui, text, model, contents, "contents_fluids", model::fillFluids, model::fillFluids);
-        option(page, ui, text, model, contents, "contents_energy", model::fillEnergy, model::fillEnergy);
+        option(ui, text, model, contents, "contents_inventory", model::fillInventory, model::fillInventory);
+        option(ui, text, model, contents, "contents_fluids", model::fillFluids, model::fillFluids);
+        option(ui, text, model, contents, "contents_energy", model::fillEnergy, model::fillEnergy);
+        ui.separator(options);
         SceneNode links = ui.section(options, "connections_title", "connections_hint");
-        option(page, ui, text, model, links, "project_channels", model::projectChannels, model::projectChannels);
+        option(ui, text, model, links, "project_channels", model::projectChannels, model::projectChannels);
         ui.text(settings, () -> model.constructionBusy() ? text.text("order_locked") : "", true);
 
         SceneNode usage = PanelStyle.column();
@@ -90,18 +89,14 @@ final class InstanceConstructionView {
         return container;
     }
 
-    private static void option(ScenePageContext page, PanelStyle ui, PanelText text, InstanceInteraction model,
-        SceneNode parent, String key, ReadableSignal<Boolean> value, Consumer<Boolean> change) {
-        SceneNode row = ui.actions(parent);
-        row.add(SceneSwitch.create(page, value, () -> text.text(key), page.theme(), change, false)
-            .bind(NodeBinding.value(model::canConfigure, SceneNode::enabled)));
-        ui.label(row, key, false);
+    private static void option(PanelStyle ui, PanelText text, InstanceInteraction model, SceneNode parent, String key,
+        ReadableSignal<Boolean> value, Consumer<Boolean> change) {
+        ui.toggle(parent, () -> text.text(key), value, () -> !model.canConfigure(), change);
     }
 
     private static void preparation(PanelStyle ui, PanelText text, InstanceInteraction model, InstancePort port,
-        SceneNode parent, Runnable showMaterials) {
-        SceneNode card = ui.card(parent);
-        ui.text(card, () -> text.text(model.creative.get() ? "restore_title" : "survival_title"), false);
+        SceneNode card, Runnable showMaterials) {
+        ui.strong(card, () -> text.text(model.creative.get() ? "restore_title" : "survival_title"), 1.05f);
         ui.text(card, () -> InstanceExtent.range(text, model.facts.get()), false);
         ui.text(card, () -> model.hasPivot() ? model.pivotLabel() : "", true);
         SceneNode actions = ui.actions(card);
@@ -117,11 +112,14 @@ final class InstanceConstructionView {
             .bind(NodeBinding.value(port::canGrab, SceneNode::visible));
         ui.text(card, () -> text.text(!model.creative.get() ? "survival_summary"
             : model.originalOrientation() ? "restore_summary" : "restore_semantic_summary"), true);
+        ui.separator(card);
         ui.button(ui.actions(card), () -> text.text(model.creative.get()
             ? "workspace_view_materials" : "workspace_prepare_materials"), PanelStyle.ActionStyle.STANDARD,
             SceneCommand.of(model::current, showMaterials));
         ui.label(card, "restore_close_hint", true);
-        SceneNode preview = ui.card(parent);
+        SceneNode preview = PanelStyle.column();
+        card.add(preview);
+        ui.separator(preview);
         preview.bind(NodeBinding.value(() -> !port.previewProblem(model.id).isEmpty(), SceneNode::visible));
         ui.heading(preview, "preview_status");
         ui.text(preview, () -> port.previewProblem(model.id), true);

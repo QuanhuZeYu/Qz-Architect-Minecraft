@@ -41,8 +41,7 @@ final class MaterialDetailView {
         ReadableSignal<MaterialPreparation.Item> item) {
         SceneNode body = PanelStyle.column()
             .gap(4);
-        SceneNode header = PanelStyle.row(8);
-        body.add(header);
+        SceneNode header = ui.bar(body);
         header.add(
             port.materialIcon(page, () -> item.get().material)
                 .bind(
@@ -70,8 +69,7 @@ final class MaterialDetailView {
         SceneNode transfer = PanelStyle.column().gap(4)
             .bind(NodeBinding.value(() -> !model.reference.get(), SceneNode::visible));
         body.add(transfer);
-        SceneNode quantity = PanelStyle.row(6);
-        transfer.add(quantity);
+        SceneNode quantity = ui.bar(transfer);
         SceneNode quantityLabel = ui.label(quantity, "preparation_quantity", false)
             .size(Size.natural(), Size.natural());
         quantity.add(

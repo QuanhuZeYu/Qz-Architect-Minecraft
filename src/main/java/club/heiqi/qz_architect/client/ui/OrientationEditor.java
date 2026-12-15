@@ -28,10 +28,9 @@ final class OrientationEditor {
         SceneNode body = ui.card(node);
         body.bind(NodeBinding.value(() -> Math.max(8, PanelStyle.em(page)), SceneNode::padding));
         body.bind(NodeBinding.value(() -> Math.max(8, PanelStyle.em(page)), SceneNode::gap));
-        SceneNode heading = SceneLayouts.wrap(8);
-        body.add(heading);
+        SceneNode heading = ui.bar(body);
         ui.heading(heading, "transform_title");
-        ui.text(heading, () -> model.hasPivot() ? model.pivotLabel() : "", true).size(Size.natural(), Size.natural());
+        ui.ellipsis(PanelStyle.cell(heading), () -> model.hasPivot() ? model.pivotLabel() : "", true);
         ui.button(
             heading,
             () -> text.text("transform_reset"),

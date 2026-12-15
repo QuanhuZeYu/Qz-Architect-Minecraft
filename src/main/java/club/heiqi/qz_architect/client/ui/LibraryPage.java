@@ -22,6 +22,7 @@ import club.heiqi.uilib.host.client.image.MinecraftImageServices;
 import club.heiqi.uilib.ui.host.minecraft.MinecraftSceneScreen;
 import club.heiqi.uilib.ui.reactive.ReadableSignal;
 import club.heiqi.uilib.ui.reactive.Signal;
+import club.heiqi.uilib.ui.scene.control.SceneAppearance;
 import club.heiqi.uilib.ui.scene.control.SceneCommand;
 import club.heiqi.uilib.ui.scene.control.SceneDialog;
 import club.heiqi.uilib.ui.scene.control.SceneImage;
@@ -118,7 +119,7 @@ final class LibraryPage {
         Surface(ScenePageContext page, ClientRuntime client, long[] target, double[] look, boolean instances) {
             this.page = page;
             this.client = client;
-            ui = new PanelStyle(page, ToolText::trackedText);
+            ui = new PanelStyle(page, ToolText::trackedText, ToolMark.LIBRARY, true);
             model = new LibraryBrowser(page, client, target, look);
             instanceTab = page.domain()
                 .signal(instances);
@@ -130,20 +131,12 @@ final class LibraryPage {
             page.own(this);
             SceneNode panel = PanelStyle.full(PanelStyle.column());
             ui.surface(panel);
-            SceneNode header = ui.titleBar(panel, () -> ToolText.trackedText("browser"), null, this::leave);
-            SceneNode navigation = ui.actions(header);
+            SceneNode navigation = SceneAppearance.row(8).size(Size.natural(), Size.natural());
             SceneNode tabs = ui.tabs(navigation);
             tab(tabs, "library", false);
             tab(tabs, "instances", true);
-            button(
-                navigation,
-                "settings",
-                PanelStyle.ActionStyle.QUIET,
-                () -> true,
-                () -> DiagnosticsPage.open(client));
-            ui.label(navigation, "target", true, model.target[0], model.target[1], model.target[2])
-                .size(Size.natural(), Size.natural())
-                .bind(NodeBinding.value(() -> !instanceTab.get(), SceneNode::visible));
+            button(navigation, "settings", PanelStyle.ActionStyle.QUIET, () -> true, () -> DiagnosticsPage.open(client));
+            ui.titleBar(panel, () -> ToolText.trackedText("browser"), this::context, navigation, this::leave);
             library(panel);
             instances(panel);
             SceneNode footer = ui.footer(panel);
@@ -168,7 +161,7 @@ final class LibraryPage {
                     SceneNode::visible));
             ui.text(footer, model::message, true);
             SceneNode browser = SceneLayouts.overlay()
-                .add(PanelStyle.frame(page, panel));
+                .add(ui.window(panel, () -> false));
             browser.bind(
                 NodeBinding.value(
                     () -> activeInstance.get()
@@ -221,21 +214,12 @@ final class LibraryPage {
         }
 
         private void tab(SceneNode parent, String key, boolean instances) {
-            SceneNode content = PanelStyle.column()
-                .size(Size.natural(), Size.natural());
-            ui.label(content, key, false);
-            ui.entry(
-                parent,
-                () -> ToolText.trackedText(key),
-                content,
-                () -> instanceTab.get() == instances,
-                SceneCommand.of(this::interactive, () -> instanceTab.set(instances)))
-                .size(Size.natural(), Size.natural());
+            ui.choice(parent, () -> ToolText.trackedText(key), () -> instanceTab.get() == instances,
+                SceneCommand.of(this::interactive, () -> instanceTab.set(instances)));
         }
 
         private SceneNode section(SceneNode panel, boolean instances) {
-            SceneNode section = PanelStyle.full(PanelStyle.column())
-                .padding(12);
+            SceneNode section = ui.inset(PanelStyle.full(PanelStyle.column()));
             panel.add(section);
             section.bind(NodeBinding.value(() -> instanceTab.get() == instances, SceneNode::visible));
             return section;
@@ -244,7 +228,7 @@ final class LibraryPage {
         private void split(SceneNode parent, SceneNode list, SceneNode detail, ReadableSignal<Boolean> selected) {
             // 没有明确选择时让卡片铺满可用宽度，不为填充详情触发大型蓝图补绘。
             parent.add(SceneMasterDetail.create(page, list, detail,
-                () -> new SceneMasterDetail.Policy(wide(), selected.get(), 2, 3, 0, 0)).gap(6));
+                () -> new SceneMasterDetail.Policy(wide(), selected.get(), 2, 3, 0, 0)).gap(12));
         }
 
         private void library(SceneNode panel) {
@@ -252,56 +236,33 @@ final class LibraryPage {
             SceneNode list = PanelStyle.full(PanelStyle.column()), detail = PanelStyle.full(PanelStyle.column());
             split(section, list, detail, () -> model.selected.get() != null);
             // 筛选栏和卡片一起滚动，窄窗中换行的分类和操作不会挤掉结果区。
-            SceneNode results = PanelStyle.column().bind(NodeBinding.value(() -> PanelStyle.em(page) / 2, SceneNode::padding));
+            SceneNode results = PanelStyle.column().gap(12);
             SceneScrollArea.Area scroll = SceneScrollArea.create(page, results);
             list.add(scroll.node());
             SceneScrollViewport viewport = SceneScrollViewport.of(page, scroll.viewport(SceneNode.Axis.COLUMN));
-            SceneNode scope = model.filters.add(results, ui, this::interactive, () -> !model.operating.get());
+            SceneNode scope = model.filters.add(results, ui, this::interactive, () -> !model.operating.get(),
+                () -> model.selected.get() == null && PanelStyle.panelWidth(page) >= PanelStyle.em(page) * 51);
             button(scope, "refresh", PanelStyle.ActionStyle.STANDARD, () -> !model.loading.get(), () -> {
                 client.covers().refresh();
                 model.refresh();
             });
-            ui.text(scope, () -> {
-                ToolSession.LibraryPage result = model.results.get();
-                if (result.unreadable.isEmpty()) return ToolText.trackedText("library_result_count", result.cards.size());
-                return ToolText.trackedText("library_mixed_count", result.cards.size(), result.unreadable.size());
-            }, true);
             ui.text(results, () -> {
                 if (!model.ready.get()) return model.availability();
                 if (model.loading.get()) return ToolText.trackedText("loading");
-                if (!model.queryProblem.get().isEmpty()) return model.queryProblem.get();
-                ToolSession.LibraryPage result = model.results.get();
-                if (!result.cards.isEmpty() || !result.unreadable.isEmpty()) return "";
-                return ToolText.trackedText(model.filters.favoritesOnly.get() ? "library_favorites_empty" : "empty");
+                return model.queryProblem.get();
             }, true);
-            SceneNode rows = ui.grid(18);
+            model.filters.empty(results, ui, () -> {
+                ToolSession.LibraryPage result = model.results.get();
+                return model.ready.get() && !model.loading.get() && model.queryProblem.get().isEmpty()
+                    && result.cards.isEmpty() && result.unreadable.isEmpty();
+            }, this::interactive);
+            // 只有少数结果时也保持封面和操作相邻，避免独张蓝图占满宽屏。
+            SceneNode rows = ui.grid(17).bind(NodeBinding.value(() -> {
+                int count = Math.max(1, model.results.get().cards.size());
+                return Size.fill(1).bounds(1, PanelStyle.em(page) * 24 * count);
+            }, (node, width) -> node.size(width, Size.natural())));
             results.add(rows);
-            // 本页条目按蓝图身份协调，选择、加载和状态更新复用既有内容树。
-            rows.bind(NodeBinding.repeat(() -> model.results.get().cards, card -> card.identity.id, card -> {
-                SceneNode content = PanelStyle.row(8);
-                content.add(thumbnail(card));
-                SceneNode summary = PanelStyle.column();
-                content.add(SceneLayouts.center(summary));
-                SceneNode title = ui.ellipsis(summary, () -> card.get().name, false);
-                SceneTooltip.attach(page, title, () -> SceneTooltip.Content.text(card.get().name));
-                SceneNode metadata = ui.ellipsis(summary, () -> cardInfo(card.get()), true);
-                SceneTooltip.attach(page, metadata, () -> SceneTooltip.Content.text(cardInfo(card.get())));
-                SceneNode tile = PanelStyle.column();
-                SceneNode body = ui.card(tile);
-                SceneNode owner = PanelStyle.row(body).gap(6);
-                ui.entry(
-                    owner,
-                    () -> card.get().name,
-                    content,
-                    () -> model.selected.get() != null && model.selected.get().identity.equals(card.get().identity),
-                    SceneCommand.of(() -> interactive() && !model.loading.get(), () -> model.select(card.get())))
-                    .size(Size.fill(1), Size.natural());
-                ui.rowAction(owner, "library_place_now", () -> ToolText.trackedText("library_place_card", card.get().name),
-                    SceneCommand.of(() -> interactive() && !model.loading.get(), () -> place(card.get())));
-                LibraryFilters.legacy(body, ui, card);
-                editParameters(body, card);
-                return tile;
-            }));
+            rows.bind(NodeBinding.repeat(() -> model.results.get().cards, card -> card.identity.id, this::tile));
             SceneNode problems = PanelStyle.column();
             results.add(problems);
             problems.bind(NodeBinding.repeat(() -> model.results.get().unreadable, id -> id, id -> {
@@ -329,7 +290,7 @@ final class LibraryPage {
                         SceneNode::visible)));
             SceneNode identity = PanelStyle.column();
             detail.add(identity);
-            SceneNode top = PanelStyle.row(identity);
+            SceneNode top = ui.bar(identity);
             ui.heading(PanelStyle.cell(top), "blueprint_detail");
             button(top, "back_list", PanelStyle.ActionStyle.QUIET, () -> true, () -> model.select(null));
             ui.button(top, () -> ToolText.trackedText(model.selected.get() != null && model.selected.get().marks.favorite
@@ -351,17 +312,52 @@ final class LibraryPage {
                     next -> { if (interactive()) manageBlueprint.set(next); }));
             SceneNode actions = ui.footer(detail);
             actions.bind(NodeBinding.value(() -> !manageBlueprint.get(), SceneNode::visible));
-            SceneNode buttons = ui.actions(actions);
+            SceneNode buttons = ui.bar(actions);
+            PanelStyle.cell(buttons);
+            editParameters(buttons, model.selected, () -> true);
             button(
                 buttons,
                 "place",
                 PanelStyle.ActionStyle.PRIMARY,
                 () -> !model.loading.get() && model.selected.get() != null,
                 () -> place(model.selected.get()));
-            editParameters(buttons, model.selected);
         }
 
-        private void editParameters(SceneNode parent, ReadableSignal<BlueprintSummary> card) {
+        private String context() {
+            if (instanceTab.get()) return ToolText.trackedText("instance_count", model.instances.get().size());
+            String target = ToolText.trackedText("target", model.target[0], model.target[1], model.target[2]);
+            if (model.loading.get() || !model.ready.get()) return target;
+            ToolSession.LibraryPage result = model.results.get();
+            String count = result.unreadable.isEmpty() ? ToolText.trackedText("library_result_count", result.cards.size())
+                : ToolText.trackedText("library_mixed_count", result.cards.size(), result.unreadable.size());
+            return target + "   ·   " + count;
+        }
+
+        private SceneNode tile(ReadableSignal<BlueprintSummary> card) {
+            SceneNode tile = PanelStyle.column();
+            SceneNode body = ui.tile(tile);
+            SceneNode content = PanelStyle.column().gap(6);
+            content.add(thumbnail(card));
+            ReadableSignal<Boolean> selected = () -> model.selected.get() != null
+                && model.selected.get().identity.equals(card.get().identity);
+            SceneNode title = ui.bar(content);
+            ui.strong(PanelStyle.cell(title), () -> card.get().name, 1);
+            ui.check(title, selected);
+            ui.entry(body, () -> card.get().name, content, selected,
+                SceneCommand.of(() -> interactive() && !model.loading.get(), () -> model.select(card.get())))
+                .padding(0)
+                .size(Size.fill(1), Size.natural());
+            SceneNode actions = ui.bar(body);
+            SceneNode metadata = ui.ellipsis(PanelStyle.cell(actions), () -> cardInfo(card.get()), true);
+            SceneTooltip.attach(page, metadata, () -> SceneTooltip.Content.text(cardInfo(card.get())));
+            editParameters(actions, card, () -> !selected.get());
+            ui.rowAction(actions, "library_place_now", () -> ToolText.trackedText("library_place_card", card.get().name),
+                SceneCommand.of(() -> interactive() && !model.loading.get(), () -> place(card.get())));
+            LibraryFilters.legacy(body, ui, card);
+            return tile;
+        }
+
+        private void editParameters(SceneNode parent, ReadableSignal<BlueprintSummary> card, ReadableSignal<Boolean> show) {
             SceneNode content = PanelStyle.column().size(Size.natural(), Size.natural());
             ui.label(content, "library_edit_parameters", false);
             ReadableSignal<String> name = () -> card.get() == null ? ""
@@ -370,7 +366,7 @@ final class LibraryPage {
                 SceneCommand.of(() -> interactive() && !model.loading.get() && card.get() != null && card.get().editable(),
                     () -> model.editParameters(card.get())))
                 .size(Size.natural(), Size.natural())
-                .bind(NodeBinding.value(() -> card.get() != null && card.get().editable(), SceneNode::visible));
+                .bind(NodeBinding.value(() -> show.get() && card.get() != null && card.get().editable(), SceneNode::visible));
             SceneTooltip.attach(page, edit, () -> SceneTooltip.Content.text(name.get()));
         }
 
@@ -385,8 +381,11 @@ final class LibraryPage {
 
         private SceneNode thumbnail(ReadableSignal<BlueprintSummary> card) {
             SceneNode slot = imageSlot(() -> client.covers().image(card.get().identity));
-            slot.bind(NodeBinding.value(() -> PanelStyle.em(page) * (model.selected.get() == null ? 5 : 3),
-                (node, edge) -> node.size(Size.fixed(edge), Size.fixed(edge))));
+            slot.bind(NodeBinding.value(() -> {
+                int em = PanelStyle.em(page);
+                if (model.selected.get() != null || PanelStyle.shortViewport(page)) return em * 5;
+                return Math.min(em * 10, page.viewportHeight().get() / 9);
+            }, (node, height) -> node.size(Size.fill(1), Size.fixed(height))));
             return slot;
         }
 
@@ -477,14 +476,7 @@ final class LibraryPage {
             SceneNode section = section(panel, true);
             SceneNode list = PanelStyle.full(PanelStyle.column()), detail = PanelStyle.full(PanelStyle.column());
             split(section, list, detail, () -> model.selectedInstance.get() != null);
-            ui.text(
-                list,
-                () -> ToolText.trackedText(
-                    "instance_count",
-                    model.instances.get()
-                        .size()),
-                true);
-            SceneNode rows = ui.scroll(list);
+            SceneNode rows = ui.scrollContent(list);
             ui.label(rows, "instances_empty", true)
                 .bind(
                     NodeBinding.value(
@@ -521,8 +513,8 @@ final class LibraryPage {
                 SceneCommand.of(() -> interactive() && model.instancePage.get() < model.lastInstancePage(),
                     () -> model.turnInstances(1)))
                 .bind(NodeBinding.value(() -> model.lastInstancePage() > 0, SceneNode::visible)));
-            SceneNode body = ui.scroll(detail);
-            SceneNode heading = PanelStyle.row(body);
+            SceneNode body = ui.scrollContent(detail);
+            SceneNode heading = ui.bar(body);
             ui.heading(PanelStyle.cell(heading), "instance_detail");
             button(heading, "back_list", PanelStyle.ActionStyle.QUIET, () -> true, () -> {
                 model.selectedInstance.set(null);
@@ -575,17 +567,18 @@ final class LibraryPage {
                 PanelStyle.ActionStyle.DANGER,
                 model::canRemove,
                 () -> model.removeConfirm.set(model.selectedInstance.get()));
-            SceneNode actions = ui.actions(ui.footer(detail));
+            SceneNode actions = ui.bar(ui.footer(detail));
+            PanelStyle.cell(actions);
+            button(actions, "tab_materials", PanelStyle.ActionStyle.STANDARD, model::currentDimension,
+                () -> openInstance(InstancePanel.Section.MATERIALS));
+            button(actions, "tab_position", PanelStyle.ActionStyle.STANDARD, model::currentDimension,
+                () -> openInstance(InstancePanel.Section.POSITION));
             button(
                 actions,
                 "open_instance",
                 PanelStyle.ActionStyle.PRIMARY,
                 model::currentDimension,
                 () -> openInstance(InstancePanel.Section.BUILD));
-            button(actions, "tab_materials", PanelStyle.ActionStyle.STANDARD, model::currentDimension,
-                () -> openInstance(InstancePanel.Section.MATERIALS));
-            button(actions, "tab_position", PanelStyle.ActionStyle.STANDARD, model::currentDimension,
-                () -> openInstance(InstancePanel.Section.POSITION));
         }
 
         private String instanceStatus(InstanceFacts facts) {
@@ -657,6 +650,7 @@ final class LibraryPage {
         }
 
         private boolean back() {
+            if (ui.resume()) return true;
             if (enlarged.get()) {
                 enlarged.set(false);
                 return true;

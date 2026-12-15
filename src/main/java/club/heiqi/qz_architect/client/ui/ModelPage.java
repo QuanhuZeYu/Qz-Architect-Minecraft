@@ -193,7 +193,7 @@ final class ModelPage {
             busy = page.domain().signal(false);
             feedback = page.domain().signal("");
             progress = page.domain().signal(-1);
-            PanelStyle ui = new PanelStyle(page, ToolText::trackedText);
+            PanelStyle ui = new PanelStyle(page, ToolText::trackedText, ToolMark.MODEL, true);
             placement = parameters.placement(page);
             if (nodes) {
                 new GraphWorkspace(page, ui, client, draft, parameters, samples, busy, feedback, progress,
@@ -203,38 +203,42 @@ final class ModelPage {
             SceneNode panel = PanelStyle.full(PanelStyle.column());
             ui.surface(panel);
             SceneNode tools = PanelStyle.row(6).size(Size.natural(), Size.natural());
-            ui.button(tools, () -> ToolText.trackedText("graph_editor"), PanelStyle.ActionStyle.PRIMARY,
+            ui.button(tools, () -> ToolText.trackedText("graph_editor"), PanelStyle.ActionStyle.STANDARD,
                 SceneCommand.of(() -> !busy.get(), () -> switchView(true)));
-            ui.titleBar(panel, () -> ToolText.trackedText("model"), tools, this::leave);
-            SceneNode body = ui.scroll(panel);
-            SceneNode layout = PanelStyle.row(body);
+            ui.titleBar(panel, () -> ToolText.trackedText("model"),
+                () -> ToolText.trackedText("model_origin", parameters.start[0], parameters.start[1], parameters.start[2]),
+                tools, this::leave);
+            SceneNode layout = ui.inset(PanelStyle.full(PanelStyle.row(panel))).gap(12);
             layout.bind(NodeBinding.value(() -> PanelStyle.panelWidth(page) < PanelStyle.em(page) * 42
                 ? SceneNode.Axis.COLUMN : SceneNode.Axis.ROW, SceneNode::axis));
-            SceneNode edit = ui.card(PanelStyle.cell(layout, 3));
+            SceneNode edit = ui.scrollingPane(layout, 3);
             new ModelEditor(parameters, ui, edit, busy, () -> survey(parameters.form.get() == ModelParameters.Form.ROAD));
+            ui.separator(edit);
             samples.picker(page, ui, edit, busy, parameters::needsTrim);
-            SceneNode preview = ui.card(PanelStyle.cell(layout, 2));
-            preview.add(ModelDiagram.create(page, this::shape));
-            ui.text(preview, () -> {
+            SceneNode preview = ui.scrollingPane(layout, 2);
+            ui.heading(preview, "model_view");
+            preview.add(ModelDiagram.create(page, this::shape, samples)
+                .bind(NodeBinding.value(() -> shape() != null, SceneNode::visible)));
+            ui.strong(preview, () -> {
                 ModelShape shape = shape();
-                return shape == null ? "" : ToolText.trackedText("size", shape.sizeX, shape.sizeY, shape.sizeZ);
-            }, false);
-            ui.text(preview, () -> {
-                ModelShape shape = shape();
-                return shape == null ? "" : ToolText.trackedText("model_blocks", ConstructionText.count(shape.blocks));
-            }, false);
+                return shape == null ? parameters.name() : ToolText.trackedText("size", shape.sizeX, shape.sizeY, shape.sizeZ);
+            }, 1.1f);
+            ui.text(preview, () -> placement.get() == null ? "" : placement.get().bounds(), true);
+            ui.text(preview, () -> shape() == null ? problem() : "", true);
             ui.text(preview, () -> material(false), false);
             ui.text(preview, () -> material(true), false);
-            ui.text(preview, () -> placement.get() == null ? "" : placement.get().bounds(), true);
             SceneNode footer = ui.footer(panel);
-            ui.text(footer, () -> problem().isEmpty() ? feedback.get() : problem(), false);
+            ui.text(footer, () -> shape() == null || problem().isEmpty() ? feedback.get() : problem(), false);
             ui.progress(footer, progress);
-            ui.button(ui.actions(footer), () -> ToolText.trackedText("model_preview"), PanelStyle.ActionStyle.PRIMARY,
+            SceneNode actions = ui.bar(footer);
+            ui.ellipsis(PanelStyle.cell(actions), () -> {
+                ModelShape shape = shape();
+                return shape == null ? "" : parameters.name() + "   ·   "
+                    + ToolText.trackedText("model_blocks", ConstructionText.count(shape.blocks));
+            }, false);
+            ui.button(actions, () -> ToolText.trackedText("model_preview"), PanelStyle.ActionStyle.PRIMARY,
                 SceneCommand.of(() -> !busy.get() && placement.get() != null && problem().isEmpty(), this::submit));
-            page.mountOwned(PanelStyle.frame(page, panel).onEscape(() -> {
-                leave();
-                return true;
-            }));
+            page.mountOwned(ui.window(panel, this::leave));
         }
 
         private ModelShape shape() {

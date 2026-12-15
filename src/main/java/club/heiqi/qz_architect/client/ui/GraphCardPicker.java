@@ -73,14 +73,16 @@ final class GraphCardPicker implements AutoCloseable {
         SceneNode list = PanelStyle.column().bind(NodeBinding.value(() -> PanelStyle.em(page) / 2, SceneNode::padding));
         SceneScrollArea.Area scroll = SceneScrollArea.create(page, list);
         root.add(scroll.node());
-        SceneNode top = PanelStyle.row(list);
+        SceneNode top = ui.bar(list);
         ui.ellipsis(PanelStyle.cell(top), () -> ToolText.trackedText("graph_card"), false);
         ui.button(top, () -> ToolText.trackedText("graph_back"), PanelStyle.ActionStyle.STANDARD,
             SceneCommand.of(() -> !closed, cancel));
-        SceneNode scope = filters.add(list, ui, this::interactive, () -> !closed);
+        SceneNode scope = filters.add(list, ui, this::interactive, () -> !closed, () -> false);
         ui.button(scope, () -> ToolText.trackedText("refresh"), PanelStyle.ActionStyle.QUIET,
             SceneCommand.of(() -> interactive() && !loading.get(), this::first));
-        ui.text(list, this::status, true);
+        ui.text(list, () -> loading.get() ? ToolText.trackedText("loading") : problem.get(), true);
+        filters.empty(list, ui, () -> !loading.get() && problem.get().isEmpty() && results.get().cards.isEmpty()
+            && results.get().unreadable.isEmpty(), this::interactive);
         list.add(ui.grid(18).bind(NodeBinding.repeat(() -> results.get().cards, card -> card.identity.id, this::tile)));
         list.add(PanelStyle.column().bind(NodeBinding.repeat(() -> results.get().unreadable, id -> id, id -> {
             SceneNode row = PanelStyle.column();
@@ -157,13 +159,6 @@ final class GraphCardPicker implements AutoCloseable {
 
     private boolean interactive() {
         return !closed && !filters.search.snapshot().get().composing;
-    }
-
-    private String status() {
-        if (loading.get()) return ToolText.trackedText("loading");
-        if (!problem.get().isEmpty()) return problem.get();
-        if (!results.get().cards.isEmpty() || !results.get().unreadable.isEmpty()) return "";
-        return ToolText.trackedText(filters.favoritesOnly.get() ? "library_favorites_empty" : "empty");
     }
 
     private void first() {

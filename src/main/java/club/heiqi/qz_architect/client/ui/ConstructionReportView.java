@@ -42,7 +42,7 @@ final class ConstructionReportView {
     private static SceneNode content(ScenePageContext page, PanelStyle ui, PanelText text, InstanceInteraction model,
         ConstructionReport report, Consumer<ConstructionReport> showMissing) {
         SceneNode body = PanelStyle.column().gap(2);
-        SceneNode heading = PanelStyle.row(body);
+        SceneNode heading = ui.bar(body);
         ui.heading(PanelStyle.cell(heading), "construction_issues");
         // 缺料入口查询的是整个实例的当前缺口，不属于某一个问题行。
         ui.button(heading, () -> text.text("issue_missing"), PanelStyle.ActionStyle.STANDARD,

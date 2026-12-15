@@ -71,13 +71,15 @@ final class GraphWorkspace implements GraphCanvas.Actions {
         SceneNode tools = PanelStyle.row(4).size(Size.natural(), Size.natural());
         button(tools, "graph_quick", quick);
         button(tools, "graph_assets", inspector::assets);
-        ui.titleBar(panel, this::titleBar, tools, close);
-        controls(ui.actions(panel).padding(5));
-        SceneNode body = PanelStyle.full(PanelStyle.row(panel)).padding(5);
+        ui.titleBar(panel, () -> text("graph_editor"), () -> draft.name.text().get().trim(), tools, close);
+        SceneNode workspace = ui.inset(PanelStyle.full(PanelStyle.column())).gap(12);
+        panel.add(workspace);
+        controls(ui.actions(workspace));
+        SceneNode body = PanelStyle.full(PanelStyle.row(workspace)).gap(12);
         SceneNode canvas = GraphCanvas.create(page, draft, busy, this);
         body.add(canvas.bind(NodeBinding.value(() -> !parameters.get(), SceneNode::visible))
             .size(Size.fill(3), Size.fill(1)));
-        SceneNode right = PanelStyle.full(PanelStyle.column()).bind(NodeBinding.value(() -> {
+        SceneNode right = PanelStyle.full(PanelStyle.column()).gap(12).bind(NodeBinding.value(() -> {
             int width = PanelStyle.panelWidth(page);
             return parameters.get() ? Size.fill(1) : Size.fixed(Math.min(width / 2,
                 Math.max(width / 4, PanelStyle.em(page) * 21)));
@@ -94,7 +96,7 @@ final class GraphWorkspace implements GraphCanvas.Actions {
         right.add(ui.workspace(PanelStyle.full(PanelStyle.column()).bind(NodeBinding.ownedChildren(detail))));
         SceneNode footer = ui.footer(panel);
         ui.progress(footer, progress);
-        SceneNode actions = PanelStyle.row(footer);
+        SceneNode actions = ui.bar(footer);
         ui.ellipsis(PanelStyle.cell(actions), this::status, false);
         ui.button(actions, () -> text("graph_locate"), ActionStyle.STANDARD, command(() -> {
             Integer id = tasks.failedNode.get();
@@ -114,23 +116,13 @@ final class GraphWorkspace implements GraphCanvas.Actions {
         } else {
             showSelection();
         }
-        page.mountOwned(PanelStyle.editorFrame(page, panel).onEscape(() -> {
-            close.run();
-            return true;
-        }));
-    }
-
-    private String titleBar() {
-        String name = draft.name.text().get().trim();
-        String title = text("graph_editor");
-        if (name.isEmpty() || PanelStyle.panelWidth(page) < PanelStyle.em(page) * 45) return title;
-        if (name.codePointCount(0, name.length()) > 20) name = name.substring(0, name.offsetByCodePoints(0, 20)) + "…";
-        return title + "   /   " + name;
+        page.mountOwned(ui.window(panel, close));
     }
 
     private void controls(SceneNode bar) {
-        ui.choice(bar, () -> text("graph_nodes"), () -> !parameters.get(), command(() -> mode(false)));
-        ui.choice(bar, () -> text("graph_parameters"), parameters, command(() -> mode(true)));
+        SceneNode modes = ui.tabs(bar);
+        ui.choice(modes, () -> text("graph_nodes"), () -> !parameters.get(), command(() -> mode(false)));
+        ui.choice(modes, () -> text("graph_parameters"), parameters, command(() -> mode(true)));
         button(bar, "graph_add", () -> {
             mode(false);
             inspector.palette();

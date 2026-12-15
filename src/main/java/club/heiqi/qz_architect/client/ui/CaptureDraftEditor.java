@@ -6,6 +6,7 @@ import club.heiqi.qz_architect.client.ToolController;
 import club.heiqi.uilib.ui.reactive.Observation;
 import club.heiqi.uilib.ui.reactive.Owner;
 import club.heiqi.uilib.ui.reactive.ReadableSignal;
+import club.heiqi.uilib.ui.reactive.Signal;
 import club.heiqi.uilib.ui.scene.control.SceneCommand;
 import club.heiqi.uilib.ui.scene.control.SceneField;
 import club.heiqi.uilib.ui.scene.edit.SceneEditState;
@@ -21,6 +22,7 @@ final class CaptureDraftEditor {
     private final UUID identity;
     private final SceneEditState[][] coordinates = new SceneEditState[2][3];
     private final SceneEditState name;
+    private final Signal<ToolController.Selection> accepted;
     private Observation observation;
     private final ReadableSignal<Boolean> editable;
     final SceneNode node;
@@ -31,6 +33,7 @@ final class CaptureDraftEditor {
         this.controller = controller;
         this.editable = editable;
         identity = controller.draftId();
+        accepted = page.domain().signal(controller.selection());
         Owner owner = page.scope()
             .child();
         node = PanelStyle.column()
@@ -38,31 +41,16 @@ final class CaptureDraftEditor {
         for (int corner = 0; corner < 2; corner++) for (int axis = 0; axis < 3; axis++)
             coordinates[corner][axis] = new SceneEditState(page.domain(), controller.coordinate(corner, axis));
         name = new SceneEditState(page.domain(), controller.captureName());
-        SceneNode naming = PanelStyle.column();
-        node.add(naming);
-        naming.add(
-            field(
-                name,
-                () -> new SceneField.Labels(
-                    ToolText.trackedText("name"),
-                    ToolText.trackedText("name_hint"),
-                    name.snapshot()
-                        .get().composing ? ""
-                            : controller.nameProblem(
-                                name.text()
-                                    .get()))));
-        SceneNode region = ui.section(node, "capture_region", "region_hint");
-        SceneNode corners = PanelStyle.row(region);
-        corners.bind(
-            NodeBinding.value(
-                () -> PanelStyle.panelWidth(page) < PanelStyle.em(page) * 44 ? SceneNode.Axis.COLUMN
-                    : SceneNode.Axis.ROW,
-                SceneNode::axis));
+        node.gap(12).add(field(name, () -> {
+            String value = name.text().get();
+            String error = name.snapshot().get().composing || value.isEmpty() ? "" : controller.nameProblem(value);
+            return new SceneField.Labels(ToolText.trackedText("name"), ToolText.trackedText("name_hint"), error);
+        }));
         for (int corner = 0; corner < 2; corner++) {
             final int index = corner;
-            SceneNode group = ui.card(corners);
-            SceneNode title = ui.actions(group);
-            ui.label(title, index == 0 ? "corner_a" : "corner_b", false);
+            ui.separator(node);
+            SceneNode title = ui.bar(node);
+            ui.heading(PanelStyle.cell(title), index == 0 ? "corner_a" : "corner_b");
             ui.button(
                 title,
                 () -> ToolText.trackedText("reselect"),
@@ -72,7 +60,7 @@ final class CaptureDraftEditor {
                     leave.run();
                 }));
             // 窄窗通过换轴复用字段，保留组字状态和完整输入宽度。
-            SceneNode row = PanelStyle.row(group);
+            SceneNode row = PanelStyle.row(node).gap(12);
             row.bind(
                 NodeBinding.value(
                     () -> PanelStyle.panelWidth(page) < PanelStyle.em(page) * 32 ? SceneNode.Axis.COLUMN
@@ -96,10 +84,6 @@ final class CaptureDraftEditor {
                 }));
             }
         }
-        ui.text(region, () -> {
-            track();
-            return controller.captureDimensions();
-        }, false);
         ui.text(node, () -> {
             track();
             return composing() ? ToolText.trackedText("composing") : "";
@@ -113,6 +97,23 @@ final class CaptureDraftEditor {
         persist();
     }
 
+    void overview(ScenePageContext page, SceneNode parent) {
+        ui.heading(parent, "capture_overview");
+        SceneNode diagram = PanelStyle.column();
+        parent.add(diagram.bind(NodeBinding.value(() -> {
+            track();
+            return !composing() && controller.regionProblem().isEmpty();
+        }, SceneNode::visible)));
+        SelectionDiagram.add(page, diagram, ui, accepted);
+        ui.label(parent, "region_hint", true);
+    }
+
+    String dimensions() {
+        track();
+        accepted.get();
+        return composing() ? ToolText.trackedText("composing") : controller.captureDimensions();
+    }
+
     private SceneNode field(SceneEditState state, ReadableSignal<SceneField.Labels> labels) {
         return ui.field(state, labels, () -> !canEdit(), submission -> {
             persist();
@@ -120,7 +121,7 @@ final class CaptureDraftEditor {
                 : coordinateProblem(state, submission.text);
             if (error.isEmpty()) state.accept(submission, submission.text);
             else state.reject(submission, error);
-        });
+        }, () -> state == name ? ToolText.trackedText("capture_placeholder") : "");
     }
 
     private String coordinateProblem(SceneEditState state, String value) {
@@ -163,6 +164,7 @@ final class CaptureDraftEditor {
             name.text()
                 .get(),
             composing());
+        accepted.set(controller.selection());
     }
 
     String problem() {
