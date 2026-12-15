@@ -87,7 +87,10 @@ jobs:
           def check_jar(path, embedded):
               with ZipFile(path) as jar:
                   classes = [entry for entry in jar.namelist() if entry.endswith(".class")]
-                  if "club/heiqi/qz_architect/Tags.class" not in classes:
+                  # Tags 由注入任务单独生成；开发发布仅导出 main 的宿主接口。
+                  if "club/heiqi/qz_architect/platform/forge/extension/ArchitectHostExtension.class" not in classes:
+                      raise SystemExit(f"{path} 缺少扩展依赖的宿主接口")
+                  if embedded and "club/heiqi/qz_architect/Tags.class" not in classes:
                       raise SystemExit(f"{path} 缺少宿主版本类")
                   if any(name.startswith("club/heiqi/qz_architect/core/") for name in classes) != embedded:
                       raise SystemExit(f"{path} 的核心打包范围有误")
