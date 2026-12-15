@@ -7,6 +7,7 @@ import club.heiqi.qz_architect.QzArchitect;
 import club.heiqi.qz_architect.client.ClientRuntime;
 import club.heiqi.qz_architect.platform.forge.ArchitectDiagnostics;
 import club.heiqi.qz_architect.proxy.ClientProxy;
+import club.heiqi.uilib.ui.config.ConfigNumberRange;
 import club.heiqi.uilib.ui.host.minecraft.MinecraftSceneScreen;
 import club.heiqi.uilib.ui.reactive.ReadableSignal;
 import club.heiqi.uilib.ui.reactive.Signal;
@@ -20,7 +21,7 @@ import club.heiqi.uilib.ui.settings.SettingsTemplate;
 
 /**
  * 配置草稿归页面；保存独立于世界与页面，回执更新范围限于仍在前台的同一页。
- * 复用设置模板的正文、底栏和关闭行为；两个诊断选项共用同一份保存草稿。
+ * 工具选点与运行诊断共用设置模板和保存草稿。
  */
 public final class DiagnosticsPage {
 
@@ -66,6 +67,7 @@ public final class DiagnosticsPage {
         private final ClientRuntime client;
         private final GuiScreen parent;
         private final Signal<Boolean> debug, efficiency;
+        private final Signal<String> toolReach;
         private final Signal<String> message;
         private String problem = "";
         private boolean closed, leaving, edited;
@@ -80,6 +82,8 @@ public final class DiagnosticsPage {
                 .signal(ArchitectDiagnostics.debugEnabled());
             efficiency = page.domain()
                 .signal(ArchitectDiagnostics.efficiencyEnabled());
+            toolReach = page.domain()
+                .signal(Integer.toString(ArchitectDiagnostics.toolReach()));
             message = page.domain()
                 .signal("");
             // 保存中的页面可关闭并重开；新页未编辑时，在共享保存完成后接收最新事实。
@@ -89,18 +93,32 @@ public final class DiagnosticsPage {
                         .get() && !edited) {
                         debug.set(ArchitectDiagnostics.debugEnabled());
                         efficiency.set(ArchitectDiagnostics.efficiencyEnabled());
+                        toolReach.set(Integer.toString(ArchitectDiagnostics.toolReach()));
                     }
                 });
             new SettingsTemplate(() -> ToolText.trackedText("settings_title"))
                 .labels(() -> ToolText.trackedText("close"), () -> ToolText.trackedText("settings_sections"))
+                .section("picking", () -> ToolText.trackedText("settings_picking"),
+                    () -> ToolText.trackedText("settings_picking_hint"), SceneIconButton.Symbol.SLIDERS, this::picking)
                 .section("diagnostics", () -> ToolText.trackedText("settings_diagnostics"),
                     () -> ToolText.trackedText("settings_hint"), SceneIconButton.Symbol.SLIDERS, this::fields)
                 .notice(status())
                 .action(() -> ToolText.trackedText("settings_defaults"), SceneCommand.of(this::editable, this::defaults), false)
                 .action(() -> ToolText.trackedText("cancel"), SceneCommand.of(this::current, this::leave), false)
-                .action(saveLabel(), SceneCommand.of(this::editable, this::save), true)
+                .action(saveLabel(), SceneCommand.of(this::canSave, this::save), true)
                 .onClose(this::leave)
                 .build(page);
+        }
+
+        private SceneNode picking(ScenePageContext page) {
+            ConfigNumberRange range = new ConfigNumberRange(ArchitectDiagnostics.MIN_TOOL_REACH,
+                ArchitectDiagnostics.MAX_TOOL_REACH, true);
+            return new SettingsFields(page).number(() -> ToolText.trackedText("settings_tool_reach"),
+                () -> ToolText.trackedText("settings_tool_reach_hint"), toolReach, next -> edit(toolReach, next),
+                range, 1, true, this::editable, () -> ArchitectDiagnostics.parseToolReach(toolReach.get()) == null
+                    ? ToolText.trackedText("settings_tool_reach_error", ArchitectDiagnostics.MIN_TOOL_REACH,
+                        ArchitectDiagnostics.MAX_TOOL_REACH)
+                    : "");
         }
 
         private SceneNode fields(ScenePageContext page) {
@@ -132,7 +150,7 @@ public final class DiagnosticsPage {
             };
         }
 
-        private void edit(Signal<Boolean> value, boolean next) {
+        private <T> void edit(Signal<T> value, T next) {
             if (editable()) {
                 edited = true;
                 value.set(next);
@@ -155,14 +173,20 @@ public final class DiagnosticsPage {
             edited = true;
             debug.set(false);
             efficiency.set(false);
+            toolReach.set(Integer.toString(ArchitectDiagnostics.DEFAULT_TOOL_REACH));
             message.set("settings_defaults_pending");
         }
 
+        private boolean canSave() {
+            return editable() && ArchitectDiagnostics.parseToolReach(toolReach.get()) != null;
+        }
+
         private void save() {
-            if (!editable()) return;
+            Integer reach = ArchitectDiagnostics.parseToolReach(toolReach.get());
+            if (!editable() || reach == null) return;
             message.set("");
             try {
-                client.configureDiagnostics(debug.get(), efficiency.get(), result -> {
+                client.configureDiagnostics(debug.get(), efficiency.get(), reach, result -> {
                     if (!current()) return;
                     if (result.success()) {
                         edited = false;

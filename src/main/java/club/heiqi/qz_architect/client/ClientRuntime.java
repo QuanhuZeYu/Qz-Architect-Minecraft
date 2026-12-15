@@ -23,6 +23,7 @@ import net.minecraft.entity.EntityLivingBase;
 import net.minecraft.util.ChatComponentText;
 import net.minecraft.util.MovingObjectPosition;
 import net.minecraft.util.Vec3;
+import net.minecraftforge.client.event.RenderGameOverlayEvent;
 import net.minecraftforge.client.event.RenderWorldLastEvent;
 import net.minecraftforge.common.MinecraftForge;
 
@@ -203,7 +204,7 @@ public final class ClientRuntime {
     }
 
     /** 游戏级配置独立保存；后台写入配置事实源，回执在客户端域释放全局在途状态。 */
-    public void configureDiagnostics(boolean debug, boolean efficiency, Consumer<Outcome<Void>> reply) {
+    public void configureDiagnostics(boolean debug, boolean efficiency, int toolReach, Consumer<Outcome<Void>> reply) {
         java.util.Objects.requireNonNull(reply, "诊断配置回执");
         if (diagnosticsSaving.get()) throw new IllegalStateException("诊断配置正在保存，请稍后重试");
         diagnosticsSaving.set(true);
@@ -211,7 +212,7 @@ public final class ClientRuntime {
             clientWriter.execute(() -> {
                 Outcome<Void> result;
                 try {
-                    ArchitectDiagnostics.save(debug, efficiency, () -> true);
+                    ArchitectDiagnostics.save(debug, efficiency, toolReach, () -> true);
                     result = Outcome.ok(null);
                 } catch (IOException | RuntimeException error) {
                     org.apache.logging.log4j.LogManager.getLogger("Qz-Architect")
@@ -296,6 +297,11 @@ public final class ClientRuntime {
             event.setCanceled(true);
         }
         if (event.isCanceled()) return;
+        // 先于原版攻击按下处理撤回，绘制时左键不破坏世界中的方块。
+        if (event.button == 0 && event.buttonstate && toolController.undoDrawing()) {
+            event.setCanceled(true);
+            return;
+        }
         if (event.dwheel != 0 && toolController.moveScroll(event.dwheel)) {
             event.setCanceled(true);
             return;
@@ -326,6 +332,7 @@ public final class ClientRuntime {
         uiDomain.execute(() -> {
             shortcuts.screenChanged();
             if (event.gui == null) return;
+            toolController.cancelDrawing();
             toolController.cancelMove();
             placementAssist.cancel();
             workspace.clearMarker();
@@ -619,7 +626,7 @@ public final class ClientRuntime {
             worker.execute(() -> {
                 SharedContentAccess.Lease lease = null;
                 try {
-                    lease = content.acquire(acquiredSource);
+                    lease = content.acquirePreview(acquiredSource);
                     long[] size = lease.read(r -> new long[] { r.sizeX(), r.sizeY(), r.sizeZ() });
                     if (s.expectedContent != null && (!s.expectedContent.equals(lease.identity()) || size[0] != s.sx
                         || size[1] != s.sy
@@ -851,6 +858,12 @@ public final class ClientRuntime {
         if (mc.theWorld == null || mc.thePlayer == null) return;
         long deadline = System.nanoTime() + available;
         uiDomain.execute(() -> previews.advanceFrame(deadline, () -> receive(previewReturned, deadline)));
+    }
+
+    @SubscribeEvent
+    public void routeHints(RenderGameOverlayEvent.Text event) {
+        ModelSurvey survey = toolController.survey();
+        if (survey != null && Minecraft.getMinecraft().currentScreen == null) survey.hints(event.left);
     }
 
     @SubscribeEvent

@@ -319,12 +319,10 @@ final class LibraryPage {
             SceneNode buttons = ui.bar(actions);
             PanelStyle.cell(buttons);
             editParameters(buttons, model.selected, () -> true);
-            button(
-                buttons,
-                "place",
-                PanelStyle.ActionStyle.PRIMARY,
-                () -> !model.loading.get() && model.selected.get() != null,
-                () -> place(model.selected.get()));
+            ui.button(buttons, () -> ToolText.trackedText(Boolean.TRUE.equals(model.dynamic.get())
+                ? model.siteAction("site_place_", "place") : "place"), PanelStyle.ActionStyle.PRIMARY,
+                SceneCommand.of(() -> interactive() && !model.loading.get() && model.selected.get() != null,
+                    () -> place(model.selected.get())));
         }
 
         private String context() {
@@ -447,8 +445,16 @@ final class LibraryPage {
 
         private SceneNode placement() {
             SceneNode container = PanelStyle.full(PanelStyle.column()), body = ui.scroll(container);
+            SceneNode modes = ui.tabs(body);
+            modes.bind(NodeBinding.value(() -> model.dynamic.get() != null, SceneNode::visible));
+            ui.choice(modes, () -> ToolText.trackedText(model.siteAction("site_choose_", "route_draw")),
+                () -> Boolean.TRUE.equals(model.dynamic.get()),
+                SceneCommand.of(this::interactive, () -> model.dynamic.set(true)));
+            ui.choice(modes, () -> ToolText.trackedText("route_original"), () -> Boolean.FALSE.equals(model.dynamic.get()),
+                SceneCommand.of(this::interactive, () -> model.dynamic.set(false)));
+            ui.text(body, () -> ToolText.trackedText(Boolean.TRUE.equals(model.dynamic.get())
+                ? model.siteAction("site_hint_", "placement_hint") : "placement_hint"), true);
             coverDetail(body);
-            ui.label(body, "placement_hint", true);
             return container;
         }
 

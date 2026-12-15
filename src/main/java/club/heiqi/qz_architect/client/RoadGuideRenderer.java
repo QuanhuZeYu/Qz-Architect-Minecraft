@@ -6,7 +6,7 @@ import club.heiqi.qz_architect.client.RegionOverlayRenderer.Geometry;
 import club.heiqi.qz_architect.client.RegionOverlayRenderer.Style;
 import club.heiqi.qz_architect.client.RegionOverlayRenderer.Vertices;
 
-/** 方框仅标记控制点，线段显示实际路线。普通续画只更新末端的待选段。 */
+/** 沿曲线显示实际走向，圆点与准星标出已落笔和待选位置。 */
 final class RoadGuideRenderer {
 
     private final Geometry confirmed = new Geometry(new Style(.25f, .9f, 1f, 0, (short) 0xFFFF));
@@ -36,11 +36,8 @@ final class RoadGuideRenderer {
         if (changed) {
             overlay.origin(origin[0], origin[1], origin[2]);
             confirmed.clear(true);
-            for (int i = 0; i < next.size(); i++) {
-                long[] point = next.get(i);
-                long x = point[0] - origin[0], y = point[1] - origin[1], z = point[2] - origin[2];
-                RegionOverlayRenderer.edges(confirmed.edges, x - .004, y - .004, z - .004,
-                    x + 1.004, y + 1.004, z + 1.004);
+            for (long[] point : next) {
+                if (point != aim) marker(confirmed.edges, origin, point, false);
             }
             for (int i = 1; i < line.size(); i++) {
                 segment(confirmed.edges, origin, line.get(i - 1), line.get(i));
@@ -56,9 +53,34 @@ final class RoadGuideRenderer {
             aimX = aim[0];
             aimY = aim[1];
             aimZ = aim[2];
-            segment(pending.edges, origin, next.get(next.size() - 1), aim);
+            long[] last = next.get(next.size() - 1);
+            marker(pending.edges, origin, aim, true);
+            // 动态输入的引导线已包含候选曲线，只有普通续画才补末段。
+            if (last != aim) segment(pending.edges, origin, last, aim);
         }
         pending.finish(true);
+    }
+
+    /** 落在路线上的扁平圆点。外圈标示待选位置，已确认点以十字标出中心。 */
+    private static void marker(Vertices edges, long[] origin, long[] point, boolean pending) {
+        double x = point[0] - origin[0] + .5;
+        double y = point[1] - origin[1] + 1.015;
+        double z = point[2] - origin[2] + .5;
+        double radius = pending ? .42 : .32;
+        double previousX = x + radius;
+        double previousZ = z;
+        for (int i = 1; i <= 16; i++) {
+            double angle = i * Math.PI / 8;
+            edges.put(previousX, y, previousZ);
+            previousX = x + radius * Math.cos(angle);
+            previousZ = z + radius * Math.sin(angle);
+            edges.put(previousX, y, previousZ);
+        }
+        if (pending) return;
+        edges.put(x - .14, y, z);
+        edges.put(x + .14, y, z);
+        edges.put(x, y, z - .14);
+        edges.put(x, y, z + .14);
     }
 
     /** 连接路点所在方块的顶面中心，略抬高以免与地表重合。 */

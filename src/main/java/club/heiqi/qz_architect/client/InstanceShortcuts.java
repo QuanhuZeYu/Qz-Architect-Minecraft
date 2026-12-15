@@ -72,7 +72,7 @@ final class InstanceShortcuts {
 
     private boolean inWorld(Minecraft mc) {
         return mc.currentScreen == null && mc.theWorld != null && mc.thePlayer != null && mc.playerController != null
-            && !mc.thePlayer.isUsingItem() && !client.toolController().moving()
+            && !mc.thePlayer.isUsingItem() && !client.toolController().moving() && !client.toolController().drawing()
             && client.workspace().current(client.session(), mc.theWorld, mc.thePlayer, mc.thePlayer.dimension);
     }
 

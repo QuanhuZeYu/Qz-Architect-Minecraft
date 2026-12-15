@@ -602,39 +602,45 @@ public final class PreviewBackend {
         drawCommands.set(root, value);
     }
 
+    private static void projectionState() {
+        GL13.glActiveTexture(GL13.GL_TEXTURE0);
+        GL11.glEnable(GL11.GL_DEPTH_TEST);
+        GL11.glDepthFunc(GL11.GL_LEQUAL);
+        GL11.glDepthMask(false);
+        GL11.glEnable(GL11.GL_BLEND);
+        GL14.glBlendEquation(GL14.GL_FUNC_ADD);
+        GL14.glBlendFuncSeparate(
+            GL11.GL_SRC_ALPHA,
+            GL11.GL_ONE_MINUS_SRC_ALPHA,
+            GL11.GL_ONE,
+            GL11.GL_ONE_MINUS_SRC_ALPHA);
+        GL11.glDisable(GL11.GL_LIGHTING);
+        GL11.glEnable(GL11.GL_CULL_FACE);
+        GL11.glCullFace(GL11.GL_BACK);
+        GL11.glFrontFace(GL11.GL_CCW);
+        GL11.glEnable(GL11.GL_ALPHA_TEST);
+        GL11.glAlphaFunc(GL11.GL_GREATER, 0);
+        Minecraft.getMinecraft()
+            .getTextureManager()
+            .bindTexture(TextureMap.locationBlocksTexture);
+        // 投影共面偏移只影响片元深度，保持世界遮挡。
+        GL11.glEnable(GL11.GL_POLYGON_OFFSET_FILL);
+        GL11.glPolygonOffset(-1f, -1f);
+    }
+
     private void drawScene() {
         GL11.glMatrixMode(GL11.GL_MODELVIEW);
         GL11.glPushMatrix();
         try {
-            GL13.glActiveTexture(GL13.GL_TEXTURE0);
-            GL11.glEnable(GL11.GL_DEPTH_TEST);
-            GL11.glDepthFunc(GL11.GL_LEQUAL);
-            GL11.glDepthMask(false);
-            GL11.glEnable(GL11.GL_BLEND);
-            GL14.glBlendEquation(GL14.GL_FUNC_ADD);
-            GL14.glBlendFuncSeparate(
-                GL11.GL_SRC_ALPHA,
-                GL11.GL_ONE_MINUS_SRC_ALPHA,
-                GL11.GL_ONE,
-                GL11.GL_ONE_MINUS_SRC_ALPHA);
-            GL11.glDisable(GL11.GL_LIGHTING);
-            GL11.glEnable(GL11.GL_CULL_FACE);
-            GL11.glCullFace(GL11.GL_BACK);
-            GL11.glFrontFace(GL11.GL_CCW);
-            GL11.glEnable(GL11.GL_ALPHA_TEST);
-            GL11.glAlphaFunc(GL11.GL_GREATER, 0);
-            Minecraft.getMinecraft()
-                .getTextureManager()
-                .bindTexture(TextureMap.locationBlocksTexture);
-            // 投影共面偏移只影响片元深度，保持世界遮挡。
-            GL11.glEnable(GL11.GL_POLYGON_OFFSET_FILL);
-            GL11.glPolygonOffset(-1f, -1f);
+            projectionState();
             if (!commands.isEmpty()) batch.run(sectionDraw);
             GL20.glUseProgram(0);
             GL11.glDisable(GL11.GL_POLYGON_OFFSET_FILL);
             GL11.glDisable(GL11.GL_TEXTURE_2D);
-            // 差异已有独立描边，整图外框会把筛掉的格和已满足项再次染色。
-            for (PreviewSession s : renderingSessions) if (displayed(s) && s.projection == null) {
+            // 路径只显示实际几何，不能把跨越的大片空地也染色。取点期间让出已有投影的方框。
+            if (roadGuide.renderer() != null) return;
+            for (PreviewSession s : renderingSessions) {
+                if (!displayed(s) || s.projection != null || s.lease == null || s.lease.pathBased()) continue;
                 s.bounds.overlay
                     .camera(cameraX, cameraY, cameraZ, Math.max(1f, Minecraft.getMinecraft().displayHeight / 720f));
                 s.bounds.overlay.run();
@@ -673,11 +679,17 @@ public final class PreviewBackend {
 
     private final CaptureSelectionRenderer captureSelection = new CaptureSelectionRenderer();
     private final RoadGuideRenderer roadGuide = new RoadGuideRenderer();
+    private final RoutePreviewRenderer route = new RoutePreviewRenderer(batch, VERTICES, appearance);
+
+    void routePreview(RoutePreviewMesh mesh) {
+        route.set(mesh);
+    }
 
     /** tick 准备 CPU 几何，GL 回放归 render 阶段。 */
     void prepareSelection(ToolController.Selection selection,
         club.heiqi.qz_architect.core.capture.CaptureProgress progress, double cx, double cy, double cz, int distance) {
         roadGuide.clear();
+        routePreview(null);
         captureSelection.prepare(selection, progress, cx, cy, cz, distance);
     }
 
@@ -689,6 +701,19 @@ public final class PreviewBackend {
     void clearSelection() {
         captureSelection.clear();
         roadGuide.clear();
+        routePreview(null);
+    }
+
+    private void drawRoute(double cx, double cy, double cz) {
+        GL11.glMatrixMode(GL11.GL_MODELVIEW);
+        GL11.glPushMatrix();
+        try {
+            projectionState();
+            route.translate(cx, cy, cz);
+            batch.run(route);
+        } finally {
+            GL11.glPopMatrix();
+        }
     }
 
     /** 几何批次由自身 backend 回放，并沿用预览的完整状态隔离。 */
@@ -697,6 +722,10 @@ public final class PreviewBackend {
         if (road == null && !captureSelection.prepared()) return;
         float scale = Math.max(1f, Minecraft.getMinecraft().displayHeight / 720f);
         if (road != null) {
+            if (route.present()) {
+                route.prepare(appearanceRevision(), new TimeSlice(System.nanoTime() + 1_500_000L));
+                state.run(() -> drawRoute(cx, cy, cz));
+            }
             road.camera(cx, cy, cz, scale);
             state.run(road);
         } else {

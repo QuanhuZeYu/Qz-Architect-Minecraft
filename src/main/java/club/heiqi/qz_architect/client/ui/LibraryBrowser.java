@@ -1,5 +1,6 @@
 package club.heiqi.qz_architect.client.ui;
 
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -24,6 +25,7 @@ import club.heiqi.qz_architect.core.instance.InstanceSnapshot;
 import club.heiqi.qz_architect.core.library.BlueprintFileName;
 import club.heiqi.qz_architect.core.library.BlueprintMarks;
 import club.heiqi.qz_architect.core.library.BlueprintSummary;
+import club.heiqi.qz_architect.core.model.ModelRecipe;
 import club.heiqi.qz_architect.core.space.SpatialTransform;
 import club.heiqi.qz_architect.core.tool.ToolSession;
 import club.heiqi.qz_architect.platform.forge.ToolAction;
@@ -46,6 +48,8 @@ final class LibraryBrowser implements AutoCloseable {
     private final ReadableSignal<List<InstanceFacts>> matches;
     private final Signal<Map<UUID, ConstructionStatus>> constructions;
     final Signal<BlueprintSummary> selected;
+    final Signal<Boolean> dynamic;
+    private SiteChoice selectedSite;
     final Signal<UUID> selectedInstance, removeConfirm;
     final Signal<Boolean> ready, loading, operating;
     final Signal<String> queryProblem, actionProblem, notice;
@@ -90,6 +94,7 @@ final class LibraryBrowser implements AutoCloseable {
             .signal(Collections.emptyMap());
         selected = page.domain()
             .signal(null);
+        dynamic = page.domain().signal(null);
         selectedInstance = page.domain()
             .signal(client.workspace().selected().get());
         removeConfirm = page.domain()
@@ -191,7 +196,7 @@ final class LibraryBrowser implements AutoCloseable {
         deleteConfirm.set(null);
         if (!preserveSelection) {
             cardPage.set(index);
-            selected.set(null);
+            showCard(null, false);
             notice.set("");
             actionProblem.set("");
             results.set(EMPTY);
@@ -261,6 +266,9 @@ final class LibraryBrowser implements AutoCloseable {
     /** 筛选变化可暂时隐藏选中卡片。只保留最后一张卡的草稿，不把它带到其他身份上。 */
     private void showCard(BlueprintSummary card, boolean saved) {
         selected.set(card);
+        dynamic.set(null);
+        selectedSite = card != null && card.editable() ? new SiteChoice(card) : null;
+        if (selectedSite != null) selectedSite.read();
         if (card == null) return;
         boolean changed = editing == null || !editing.identity.equals(card.identity);
         if (changed || saved || !editing.name.equals(card.name) && name.text().get().equals(editing.name))
@@ -410,7 +418,7 @@ final class LibraryBrowser implements AutoCloseable {
                 operating.set(false);
                 if (result.success()) {
                     deleteConfirm.set(null);
-                    selected.set(null);
+                    showCard(null, false);
                     editing = null;
                     name.reset("");
                     tags.reset("");
@@ -545,13 +553,86 @@ final class LibraryBrowser implements AutoCloseable {
         });
     }
 
+    String siteAction(String action, String fallback) {
+        if (dynamic.get() == null || selectedSite == null || selectedSite.recipe == null) return fallback;
+        return action + SiteSample.gesture(selectedSite.recipe.graph.site());
+    }
+
     void place(BlueprintSummary card, Runnable onPlaced) {
         if (!actionable() || loading.get() || card == null || !results.get().cards.contains(card)) return;
-        // 行尾放置不切换详情，上传进度也只追踪这次提交的卡，不覆盖另一张卡的编辑草稿。
-        placing = card;
         operating.set(true);
         actionProblem.set("");
         upload.set(-1);
+        if (!card.editable()) {
+            placeOriginal(card, onPlaced);
+            return;
+        }
+        notice.set("loading");
+        SiteChoice choice = selected.get() == card ? selectedSite : new SiteChoice(card);
+        choice.place(onPlaced);
+    }
+
+    /** 只为当前详情保留一份源图。行尾直接放置也读同一配方，不借用其他卡的覆盖设置。 */
+    private final class SiteChoice {
+        private final BlueprintSummary card;
+        private ModelRecipe recipe;
+        private List<Path> archives;
+        private String error;
+        private Runnable pending;
+
+        SiteChoice(BlueprintSummary card) {
+            this.card = card;
+        }
+
+        void read() {
+            client.loadModel(session, card.identity, (loaded, files) -> {
+                if (!current()) return;
+                recipe = loaded;
+                archives = files;
+                if (selectedSite == this && recipe.graph.site().supported()) dynamic.set(recipe.dynamic);
+                resume();
+            }, reason -> {
+                if (!current()) return;
+                error = reason;
+                resume();
+            });
+        }
+
+        private void resume() {
+            Runnable action = pending;
+            pending = null;
+            if (action != null) place(action);
+        }
+
+        void place(Runnable onPlaced) {
+            if (error != null) {
+                failRoute(error);
+            } else if (recipe == null) {
+                pending = onPlaced;
+                if (selectedSite != this) read();
+            } else if (selectedSite == this ? Boolean.TRUE.equals(dynamic.get()) : recipe.dynamic) {
+                try {
+                    ModelSamples bindings = new ModelSamples(client.uiDomain(), player, null);
+                    bindings.restore(recipe.materials);
+                    SitePlacement.begin(client, card.name, recipe, archives, bindings.palette(), null,
+                        LibraryBrowser.this::failRoute);
+                } catch (RuntimeException invalid) {
+                    failRoute(invalid.getMessage());
+                }
+            } else {
+                placeOriginal(card, onPlaced);
+            }
+        }
+    }
+
+    private void failRoute(String error) {
+        operating.set(false);
+        notice.set("");
+        actionProblem.set(error == null ? ToolText.text("graph_preview_failed") : error);
+    }
+
+    private void placeOriginal(BlueprintSummary card, Runnable onPlaced) {
+        placing = card;
         notice.set("placing");
         try {
             session.place(card.identity, dimension, target, look, result -> client.post(() -> {

@@ -27,7 +27,9 @@ final class GraphDraft {
     private static final int HISTORY = 48;
     final Signal<ModelGraph> graph;
     final Signal<Boolean> darkCanvas;
+    final Signal<Boolean> dynamic;
     final Signal<ModelSurface> surface;
+    final Signal<String> surfaceProblem;
     final Signal<Integer> selected;
     final Signal<Boolean> undoable, redoable;
     final SceneEditState name;
@@ -43,7 +45,9 @@ final class GraphDraft {
     GraphDraft(ReactiveDomain domain, ModelGraph initial, String title) {
         graph = domain.signal(initial);
         darkCanvas = domain.signal(true);
+        dynamic = domain.signal(true);
         surface = domain.signal(null);
+        surfaceProblem = domain.signal("");
         selected = domain.signal(focus(initial));
         name = new SceneEditState(domain, title);
         undoable = domain.signal(false);
@@ -58,11 +62,25 @@ final class GraphDraft {
     }
 
     static List<long[]> relative(ModelParameters model) {
-        List<long[]> result = new ArrayList<>();
-        for (long[] point : model.points.get()) {
-            result.add(new long[] { point[0] - model.start[0], point[1] - model.start[1], point[2] - model.start[2] });
+        return relative(model.points.get(), model.start);
+    }
+
+    static List<long[]> relative(List<long[]> points, long[] start) {
+        List<long[]> result = new ArrayList<>(points.size());
+        for (long[] point : points) {
+            result.add(new long[] { point[0] - start[0], point[1] - start[1], point[2] - start[2] });
         }
         return result;
+    }
+
+    void sampleSurface(long[] origin) {
+        try {
+            surface.set(SurfaceSample.read(origin, cornerX, cornerZ));
+            surfaceProblem.set("");
+        } catch (IllegalArgumentException unavailable) {
+            surface.set(null);
+            surfaceProblem.set(unavailable.getMessage());
+        }
     }
 
     List<Path> dependencies() {

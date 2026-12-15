@@ -50,7 +50,7 @@ final class GraphWorkspace implements GraphCanvas.Actions {
     GraphWorkspace(ScenePageContext page, PanelStyle ui, ClientRuntime client, GraphDraft draft,
         ModelParameters site, ModelSamples samples, Signal<Boolean> busy, Signal<String> feedback,
         Signal<Integer> progress, int height, BiConsumer<Geometry, String> publish, Consumer<Boolean> survey,
-        Consumer<ModelSurvey.PathEdit> editPath, SceneNode panel) {
+        Consumer<ModelSurvey.PathEdit> editPath, Runnable sample, SceneNode panel) {
         this.page = page;
         this.ui = ui;
         this.client = client;
@@ -99,7 +99,17 @@ final class GraphWorkspace implements GraphCanvas.Actions {
                 mode(false);
             }
         })).bind(NodeBinding.value(() -> tasks.failedNode.get() != null, SceneNode::visible));
-        ui.button(actions, () -> text(draft.variant ? "graph_save_variant" : "model_preview"), ActionStyle.PRIMARY,
+        ui.button(actions, () -> text("site_try"), ActionStyle.STANDARD,
+            SceneCommand.of(() -> !busy.get() && valid(), sample))
+            .bind(NodeBinding.value(() -> draft.graph.get().site().supported(), SceneNode::visible));
+        ui.button(actions, () -> {
+            if (draft.dynamic.get() && draft.graph.get().site().supported()) {
+                boolean road = draft.graph.get().site().path;
+                if (draft.variant) return text(road ? "graph_save_route_copy" : "site_save_copy");
+                return text(road ? "graph_save_route" : "site_save");
+            }
+            return text(draft.variant ? "graph_save_variant" : "model_preview");
+        }, ActionStyle.PRIMARY,
             SceneCommand.of(() -> !busy.get() && valid(), () -> {
                 String name = draft.name.text().get().trim();
                 publish.accept(tasks.geometry.get(), name.isEmpty() ? text("graph_editor") : name);
@@ -152,6 +162,9 @@ final class GraphWorkspace implements GraphCanvas.Actions {
     }
 
     private String status() {
+        if (draft.graph.get().site().surface && !draft.surfaceProblem.get().isEmpty()) {
+            return draft.surfaceProblem.get();
+        }
         if (!tasks.problem.get().isEmpty()) return tasks.problem.get();
         if (!feedback.get().isEmpty()) return feedback.get();
         if (!tasks.previewError.get().isEmpty()) return tasks.previewError.get();
@@ -165,7 +178,7 @@ final class GraphWorkspace implements GraphCanvas.Actions {
             return size + "   ·   " + text("graph_instances", output.candidates, output.instances);
         }
         int path = site.points.get().size();
-        return path > 1 ? size + "   ·   " + text("model_points", path) : size;
+        return draft.graph.get().site().path && path > 1 ? size + "   ·   " + text("model_points", path) : size;
     }
 
     static String text(String key, Object... args) {
@@ -280,6 +293,21 @@ final class GraphWorkspace implements GraphCanvas.Actions {
         marked.clear();
         draft.change(result, result.output);
         showSelection();
+    }
+
+    void installSite(ModelGraph graph, String name) {
+        // 给未选过对角的新草稿提供一个可直接预览的样例。已选的点、材料和地形沿用草稿。
+        if (draft.cornerX == 0 && draft.cornerZ == 0 && !graph.site().points && !graph.site().path) {
+            draft.cornerX = 8;
+            draft.cornerZ = 6;
+            draft.surface.set(null);
+        }
+        draft.dynamic.set(true);
+        install(graph, name);
+        if (graph.site().surface && draft.surface.get() == null) {
+            draft.sampleSurface(site.start);
+        }
+        mode(true);
     }
 
     void install(ModelGraph graph, String name) {

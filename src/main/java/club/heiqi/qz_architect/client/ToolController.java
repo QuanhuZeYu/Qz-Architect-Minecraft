@@ -8,6 +8,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.util.MovingObjectPosition;
 import net.minecraft.util.Vec3;
 
+import club.heiqi.qz_architect.client.ui.SitePlacement;
 import club.heiqi.qz_architect.client.ui.ToolPanels;
 import club.heiqi.qz_architect.client.ui.ToolText;
 import club.heiqi.qz_architect.core.instance.InstanceFacts;
@@ -27,7 +28,36 @@ public final class ToolController {
     }
 
     public void beginSurvey(ModelSurvey.PathEdit edit, List<long[]> points, Consumer<List<long[]>> finish) {
+        stopSurvey();
         survey = new ModelSurvey(runtime.session(), edit, points, finish);
+    }
+
+    public void beginDrawing(SitePlacement route) {
+        stopSurvey();
+        survey = new ModelSurvey(runtime.session(), route);
+    }
+
+    private void stopSurvey() {
+        if (survey != null) survey.close();
+        survey = null;
+    }
+
+    boolean drawing() {
+        return survey != null && survey.drawing();
+    }
+
+    void cancelDrawing() {
+        if (drawing()) stopSurvey();
+    }
+
+    boolean undoDrawing() {
+        Minecraft mc = Minecraft.getMinecraft();
+        if (!drawing() || mc.currentScreen != null || !survey.current(mc, runtime.session())) return false;
+        if (mc.thePlayer.isSneaking()) {
+            survey.cancel();
+            stopSurvey();
+        } else survey.undo();
+        return true;
     }
 
     ModelSurvey survey() {
@@ -305,7 +335,7 @@ public final class ToolController {
 
     public void disconnected() {
         runtime.toolMotion().resetLocal();
-        survey = null;
+        stopSurvey();
         movement.cancel();
         dimension = Integer.MIN_VALUE;
         draftWorld = null;
@@ -316,10 +346,10 @@ public final class ToolController {
     public void tick() {
         movement.tick();
         Minecraft mc = Minecraft.getMinecraft();
-        if (survey != null && !survey.current(mc, runtime.session())) survey = null;
+        if (survey != null && !survey.current(mc, runtime.session())) stopSurvey();
         if (mc.theWorld != draftWorld || mc.thePlayer != draftPlayer
             || mc.thePlayer != null && mc.thePlayer.dimension != dimension) {
-            survey = null;
+            stopSurvey();
             runtime.toolMotion().resetLocal();
             restart();
             draftWorld = mc.theWorld;
@@ -346,6 +376,11 @@ public final class ToolController {
             ClientRuntime.tell(sessionProblem(session));
             return;
         }
+        if (survey != null) {
+            MovingObjectPosition hit = ToolReach.hit(mc);
+            if (survey.use(mc, hit)) stopSurvey();
+            return;
+        }
         if (kind == ArchitectTools.Kind.CAPTURE) {
             select(mc);
             return;
@@ -354,10 +389,8 @@ public final class ToolController {
             interact(mc, session);
             return;
         }
-        if (kind == ArchitectTools.Kind.MODEL || kind == ArchitectTools.Kind.LIBRARY && survey != null) {
-            MovingObjectPosition hit = mc.thePlayer.rayTrace(mc.playerController.getBlockReachDistance(), 1);
-            if (survey == null) ToolPanels.openModel(runtime, hit);
-            else if (survey.use(mc, hit)) survey = null;
+        if (kind == ArchitectTools.Kind.MODEL) {
+            ToolPanels.openModel(runtime, ToolReach.hit(mc));
             return;
         }
         ToolPanels.openLibrary(runtime, placementTarget(), look());
@@ -388,14 +421,7 @@ public final class ToolController {
     }
 
     public long[] placementTarget() {
-        Minecraft mc = Minecraft.getMinecraft();
-        Vec3 eye = mc.thePlayer.getPosition(1), look = mc.thePlayer.getLook(1);
-        MovingObjectPosition hit = mc.thePlayer.rayTrace(mc.playerController.getBlockReachDistance(), 1);
-        // 命中方块本身作为蓝图基准格，包含地面或地基的蓝图沿目标格对齐。
-        if (hit != null && hit.typeOfHit == MovingObjectPosition.MovingObjectType.BLOCK)
-            return new long[] { hit.blockX, hit.blockY, hit.blockZ };
-        return new long[] { (long) Math.floor(eye.xCoord + look.xCoord * 5),
-            (long) Math.floor(eye.yCoord + look.yCoord * 5), (long) Math.floor(eye.zCoord + look.zCoord * 5) };
+        return aim();
     }
 
     public double[] look() {
@@ -427,13 +453,7 @@ public final class ToolController {
     }
 
     private long[] aim() {
-        Minecraft mc = Minecraft.getMinecraft();
-        Vec3 eye = mc.thePlayer.getPosition(1), look = mc.thePlayer.getLook(1);
-        MovingObjectPosition hit = mc.thePlayer.rayTrace(mc.playerController.getBlockReachDistance(), 1);
-        if (hit != null && hit.typeOfHit == MovingObjectPosition.MovingObjectType.BLOCK)
-            return new long[] { hit.blockX, hit.blockY, hit.blockZ };
-        return new long[] { (long) Math.floor(eye.xCoord + look.xCoord * 3),
-            (long) Math.floor(eye.yCoord + look.yCoord * 3), (long) Math.floor(eye.zCoord + look.zCoord * 3) };
+        return ToolReach.target(Minecraft.getMinecraft());
     }
 
     public Selection previewSelection() {

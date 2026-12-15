@@ -15,6 +15,7 @@ import club.heiqi.qz_architect.core.model.ModelGraph.Node;
 import club.heiqi.qz_architect.core.model.ModelGraph.Pin;
 import club.heiqi.qz_architect.core.model.ModelOp;
 import club.heiqi.qz_architect.core.model.ModelOp.Socket;
+import club.heiqi.qz_architect.core.model.ModelSite;
 import club.heiqi.qz_architect.core.model.PavingPattern;
 import club.heiqi.uilib.ui.reactive.ReadableSignal;
 import club.heiqi.uilib.ui.scene.control.SceneAppearance;
@@ -62,9 +63,10 @@ final class GraphInspector {
         int id = node.id;
         SceneNode root = panel(() -> "#" + id + "   " + editor.title(node), false);
         if (node.op == ModelOp.BLUEPRINT) card(root, node);
-        if (node.op == ModelOp.PATH) path(root);
-        if (node.op == ModelOp.REGION) corner(root);
-        if (node.op == ModelOp.SURFACE) terrain(root);
+        if (ModelSite.input(node.op) || node.op == ModelOp.OUTPUT || node.group != null) binding(root);
+        if (node.op == ModelOp.PATH || node.op == ModelOp.SITE_POINTS) path(root);
+        else if (ModelSite.input(node.op)) corner(root);
+        if (node.op == ModelOp.SURFACE || node.op == ModelOp.DRAPE) terrain(root);
         if (node.op == ModelOp.OUTPUT) ui.label(root, "graph_output_hint", true);
         for (Socket socket : node.sockets()) port(root, node, socket, () -> editor.port(node, socket), false);
         SceneNode actions = ui.actions(root);
@@ -236,13 +238,15 @@ final class GraphInspector {
     void parameters() {
         SceneNode root = panel(() -> text("graph_parameters"), false);
         ModelGraph graph = draft.graph.get();
+        ModelSite site = graph.site();
+        binding(root);
+        if (site.path || site.points) path(root);
+        if (site.usesEndpoints()) corner(root);
+        if (site.surface) terrain(root);
         for (Node node : graph.nodes) {
             if (node.op == ModelOp.BLUEPRINT) card(root, node);
-            if (node.op == ModelOp.PATH) path(root);
-            if (node.op == ModelOp.REGION) corner(root);
-            if (node.op == ModelOp.SURFACE) terrain(root);
         }
-        if (graph.exposed.isEmpty()) ui.label(root, "graph_empty_parameters", true);
+        if (graph.exposed.isEmpty() && !site.supported()) ui.label(root, "graph_empty_parameters", true);
         for (Pin pin : graph.exposed) {
             Node node = graph.node(pin.node);
             if (node.inputs.containsKey(pin.port)) continue;
@@ -261,6 +265,7 @@ final class GraphInspector {
         SceneNode root = panel("graph_site");
         long[] start = editor.site.start;
         ui.label(root, "model_origin", true, start[0], start[1], start[2]);
+        binding(root);
         path(root);
         pathOptions(root, draft.pathNode());
         corner(root);
@@ -270,8 +275,8 @@ final class GraphInspector {
     private void terrain(SceneNode parent) {
         ui.text(parent, () -> text(draft.surface.get() == null ? "graph_ground_hint" : "graph_ground_ready"), true);
         editor.button(ui.actions(parent), "graph_ground", () -> {
-            draft.surface.set(SurfaceSample.read(editor.site.start, draft.cornerX, draft.cornerZ));
-            editor.feedback.set(text("graph_ground_ready"));
+            draft.sampleSurface(editor.site.start);
+            if (draft.surface.get() != null) editor.feedback.set(text("graph_ground_ready"));
         });
     }
 
@@ -284,12 +289,36 @@ final class GraphInspector {
         }
     }
 
+    private void binding(SceneNode parent) {
+        ModelSite site = draft.graph.get().site();
+        if (!site.supported()) return;
+        ui.toggle(parent, () -> text(site.path ? "graph_draw_path" : "graph_bind_site"),
+            draft.dynamic, editor.busy, draft.dynamic::set);
+        ui.text(parent, () -> text(draft.dynamic.get() ? "site_hint_" + SiteSample.gesture(site)
+            : "graph_path_fixed"), true);
+        if ((site.path || site.points) && site.usesEndpoints()) ui.label(parent, "site_combined", true);
+    }
+
+    private boolean individual() {
+        ModelSite site = draft.graph.get().site();
+        return site.points && !site.path;
+    }
+
+    private String pointCount() {
+        return text(individual() ? "site_count" : "model_points", editor.site.points.get().size());
+    }
+
+    private void redraw(SceneNode actions) {
+        editor.button(actions, individual() ? "site_redraw" : "model_redraw_path",
+            () -> editor.editPath(PathEdit.REDRAW));
+    }
+
     private void path(SceneNode parent) {
-        ui.text(parent, () -> text("model_points", editor.site.points.get().size()), true);
+        ui.text(parent, this::pointCount, true);
         SceneNode actions = ui.actions(parent);
-        editor.button(actions, "model_edit_points", this::editPoints);
-        editor.button(actions, "model_redraw_path", () -> editor.editPath(PathEdit.REDRAW));
-        ui.button(actions, () -> text("model_add_points"), ActionStyle.STANDARD,
+        editor.button(actions, individual() ? "site_edit" : "model_edit_points", this::editPoints);
+        redraw(actions);
+        ui.button(actions, () -> text(individual() ? "site_more" : "model_add_points"), ActionStyle.STANDARD,
             SceneCommand.of(this::canInsert, () -> editor.survey.accept(true)));
         ui.button(actions, () -> text("model_undo"), ActionStyle.QUIET,
             SceneCommand.of(() -> !editor.busy.get()
@@ -299,16 +328,16 @@ final class GraphInspector {
     }
 
     private boolean canInsert() {
-        Node path = draft.pathNode();
+        Node path = individual() ? null : draft.pathNode();
         ModelCurve.Form form = path == null ? ModelCurve.Form.POLYLINE : PathControls.form(path.value("curve"));
         return !editor.busy.get() && editor.site.points.get().size() < ModelSurvey.limit(form);
     }
 
     void editPoints() {
-        SceneNode root = panel("model_edit_points");
-        editor.button(ui.actions(root), "model_redraw_path", () -> editor.editPath(PathEdit.REDRAW));
-        pathOptions(root, draft.pathNode());
-        ui.text(root, () -> text("model_points", editor.site.points.get().size()), true);
+        SceneNode root = panel(individual() ? "site_edit" : "model_edit_points");
+        redraw(ui.actions(root));
+        if (!individual()) pathOptions(root, draft.pathNode());
+        ui.text(root, this::pointCount, true);
         // 以点对象而非坐标为行键，闭合路径允许首尾同坐标。删除后保留滚动容器。
         root.add(PanelStyle.column().bind(NodeBinding.repeat(editor.site.points, point -> point, this::pointRow)));
     }
@@ -336,14 +365,26 @@ final class GraphInspector {
     }
 
     private void corner(SceneNode parent) {
-        ui.label(parent, "size", true, Math.abs(draft.cornerX) + 1, 1, Math.abs(draft.cornerZ) + 1);
-        editor.button(ui.actions(parent), "model_pick_corner", () -> editor.survey.accept(false));
+        ModelSite site = draft.graph.get().site();
+        ui.text(parent, () -> {
+            ToolText.track();
+            return SiteSample.measure(site, draft.cornerX, draft.cornerZ);
+        }, true);
+        String key = site.radius ? "site_pick_radius" : site.axis ? "site_pick_axis" : "model_pick_corner";
+        editor.button(ui.actions(parent), key, () -> editor.survey.accept(false));
     }
 
     void presets() {
         SceneNode root = panel("graph_presets");
+        ui.heading(root, "site_presets");
+        editor.button(root, "site_paving", () -> editor.installSite(GraphPresets.paving(), text("site_paving")));
+        editor.button(root, "site_terrain", () -> editor.installSite(GraphPresets.terrain(), text("site_terrain")));
+        editor.button(root, "site_span", () -> editor.installSite(GraphPresets.span(), text("site_span")));
+        editor.button(root, "site_circle", () -> editor.installSite(GraphPresets.circle(), text("site_circle")));
+        editor.button(root, "site_posts", () -> editor.installSite(GraphPresets.posts(), text("site_posts")));
+        editor.button(root, "graph_avenue", () -> editor.installSite(GraphPresets.avenue(), text("graph_avenue")));
+        ui.separator(root);
         editor.button(root, "graph_from_quick", () -> editor.install(GraphPresets.from(editor.site), editor.site.name()));
-        editor.button(root, "graph_avenue", () -> editor.install(GraphPresets.avenue(), text("graph_avenue")));
         editor.button(root, "graph_checker", () -> editor.install(GraphPresets.checker(), text("graph_checker")));
         editor.button(root, "graph_blank", () -> editor.install(GraphDraft.empty(), text("graph_blank")));
     }
@@ -365,10 +406,15 @@ final class GraphInspector {
         SceneNode root = panel("graph_add");
         SceneEditState search = new SceneEditState(page.domain(), "");
         field(root, search, () -> text("graph_search"), input -> {});
-        SceneNode options = ui.grid(7);
-        root.add(options);
+        ui.heading(root, "site_inputs");
+        SceneNode inputs = ui.grid(7);
+        root.add(inputs);
+        ui.heading(root, "site_operations");
+        SceneNode operations = ui.grid(7);
+        root.add(operations);
         for (ModelOp op : ModelOp.values()) {
             if (op == ModelOp.GROUP) continue;
+            SceneNode options = ModelSite.input(op) ? inputs : operations;
             ui.button(options, () -> GraphWorkspace.operation(op), ActionStyle.STANDARD,
                 editor.command(() -> editor.add(op, null, "")))
                 .bind(NodeBinding.value(() -> {

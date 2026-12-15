@@ -2,7 +2,6 @@ package club.heiqi.qz_architect.client.ui;
 
 import java.util.Collections;
 import java.util.List;
-import java.util.concurrent.RejectedExecutionException;
 import java.util.function.Consumer;
 
 import net.minecraft.client.Minecraft;
@@ -11,12 +10,10 @@ import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.util.MovingObjectPosition;
 import net.minecraft.world.World;
 
-import club.heiqi.qz_architect.QzArchitect;
 import club.heiqi.qz_architect.client.ClientRuntime;
 import club.heiqi.qz_architect.client.ModelSurvey;
+import club.heiqi.qz_architect.client.ToolReach;
 import club.heiqi.qz_architect.core.construction.ConstructionData.Interpretation;
-import club.heiqi.qz_architect.core.instance.InstanceFacts;
-import club.heiqi.qz_architect.core.library.BlueprintIdentity;
 import club.heiqi.qz_architect.core.library.BlueprintSummary;
 import club.heiqi.qz_architect.core.model.Geometry;
 import club.heiqi.qz_architect.core.model.ModelBlueprint;
@@ -25,9 +22,9 @@ import club.heiqi.qz_architect.core.model.ModelForms;
 import club.heiqi.qz_architect.core.model.ModelGraph;
 import club.heiqi.qz_architect.core.model.ModelRecipe;
 import club.heiqi.qz_architect.core.model.ModelShape;
+import club.heiqi.qz_architect.core.model.ModelSite;
 import club.heiqi.qz_architect.core.tool.ToolSession;
 import club.heiqi.qz_architect.platform.forge.LocalCards.Destination;
-import club.heiqi.qz_architect.platform.forge.ToolAction;
 import club.heiqi.uilib.ui.host.minecraft.MinecraftSceneScreen;
 import club.heiqi.uilib.ui.reactive.ReadableSignal;
 import club.heiqi.uilib.ui.reactive.Signal;
@@ -73,7 +70,7 @@ final class ModelPage {
     static void edit(ClientRuntime client, BlueprintSummary card, long[] target, Consumer<String> failure) {
         Minecraft mc = Minecraft.getMinecraft();
         GuiScreen origin = mc.currentScreen;
-        MovingObjectPosition hit = mc.thePlayer.rayTrace(mc.playerController.getBlockReachDistance(), 1);
+        MovingObjectPosition hit = ToolReach.hit(mc);
         long[] outside = ModelSurvey.outside(hit);
         if (outside != null && hit.blockX == target[0] && hit.blockY == target[1] && hit.blockZ == target[2]) {
             target = outside;
@@ -92,6 +89,7 @@ final class ModelPage {
                 draft.cornerX = recipe.cornerX;
                 draft.cornerZ = recipe.cornerZ;
                 draft.surface.set(recipe.surface);
+                draft.dynamic.set(!recipe.graph.site().supported() || recipe.dynamic);
                 draft.parameters = true;
                 draft.variant = true;
                 model.draft = draft;
@@ -105,6 +103,8 @@ final class ModelPage {
 
     private ModelSurvey.PathEdit route(ModelSurvey.PathEdit edit) {
         if (!nodes.get()) return edit.onPath(parameters.curve.get(), parameters.closed.get());
+        ModelSite site = draft.graph.get().site();
+        if (site.points && !site.path) return edit.atPoints();
         ModelGraph.Node path = draft.pathNode();
         if (path == null) return edit;
         return edit.onPath(PathControls.form(path.value("curve")), "1".equals(path.value("closed")));
@@ -113,6 +113,10 @@ final class ModelPage {
     private void pick(boolean road) {
         List<long[]> points = road ? parameters.points.get() : Collections.singletonList(parameters.start);
         ModelSurvey.PathEdit edit = road ? route(ModelSurvey.PathEdit.APPEND) : ModelSurvey.PathEdit.CORNER;
+        if (!road && nodes.get()) {
+            ModelSite site = draft.graph.get().site();
+            if (site.axis || site.radius) edit = ModelSurvey.PathEdit.ENDPOINT;
+        }
         client.toolController().beginSurvey(edit, points, result -> {
             if (!current()) return;
             if (road) parameters.points.set(result);
@@ -125,10 +129,36 @@ final class ModelPage {
                     draft.cornerX = cornerX;
                     draft.cornerZ = cornerZ;
                     draft.surface.set(null);
+                    draft.surfaceProblem.set("");
+                    if (nodes.get() && draft.graph.get().site().surface) draft.sampleSurface(parameters.start);
                 }
             }
             show();
         });
+    }
+
+    private ModelRecipe recipe(Interpretation[] palette) {
+        return new ModelRecipe(draft.graph.get(), GraphDraft.relative(parameters), draft.cornerX,
+            draft.cornerZ, draft.surface.get(), palette, draft.dynamic.get());
+    }
+
+    private void applySample(SiteSample input) {
+        if (!current()) return;
+        if (input != null) {
+            parameters.start = input.origin;
+            ModelSite inputTypes = draft.graph.get().site();
+            parameters.points.set(inputTypes.path || inputTypes.points ? input.points
+                : Collections.singletonList(input.origin));
+            if (inputTypes.usesEndpoints()) {
+                cornerX = input.dx;
+                cornerZ = input.dz;
+                draft.cornerX = input.dx;
+                draft.cornerZ = input.dz;
+            }
+            draft.surface.set(input.surface);
+            draft.surfaceProblem.set("");
+        }
+        show();
     }
 
     private void show() {
@@ -188,10 +218,7 @@ final class ModelPage {
         private final Signal<Boolean> busy;
         private final Signal<String> feedback;
         private final Signal<Integer> progress;
-        private ModelBlueprint generating;
-        private Destination destination;
-        private BlueprintIdentity placing;
-        private long[] target;
+        private ModelDelivery delivery;
         private boolean closed;
 
         Surface(ScenePageContext page) {
@@ -319,7 +346,7 @@ final class ModelPage {
             }
             SceneNode panel = PanelStyle.full(PanelStyle.column()).gap(0);
             new GraphWorkspace(page, ui, client, draft, parameters, samples, busy, feedback, progress,
-                world.getHeight(), this::publish, this::survey, this::editPath, panel);
+                world.getHeight(), this::publish, this::survey, this::editPath, this::sample, panel);
             graph.set(Collections.singletonList(panel));
         }
 
@@ -331,9 +358,17 @@ final class ModelPage {
                 samples.main.get().name());
             // 直接消费右栏已核对的截面与落点，不再另编一张节点图重新计算坐标。
             Geometry geometry = ModelForms.shape(shape, 0, 0, 0, (x, y, z, i) -> 0, (x, y, z, i) -> 1);
-            target = plan.target();
-            generate(new ModelBlueprint(player.getUniqueID(), name, geometry, samples.palette(), session::cardFile,
-                Collections.emptyList(), GraphDraft.PRESERVE, GraphDraft::transparent), Destination.PLACEMENT);
+            ModelBlueprint model = new ModelBlueprint(player.getUniqueID(), name, geometry, samples.palette(),
+                session::cardFile, Collections.emptyList(), GraphDraft.PRESERVE, GraphDraft::transparent);
+            begin("model_preparing");
+            delivery.place(model, Destination.PLACEMENT, plan.target());
+        }
+
+        private void sample() {
+            if (closed || !current() || busy.get()) return;
+            Interpretation[] palette = samples.palette();
+            SitePlacement.begin(client, draft.name.text().get(), recipe(palette), draft.dependencies(), palette,
+                ModelPage.this::applySample, feedback::set);
         }
 
         private void publish(Geometry geometry, String name) {
@@ -342,60 +377,29 @@ final class ModelPage {
                 feedback.set(ToolText.text("bounds"));
                 return;
             }
-            target = GraphDraft.target(geometry.bounds, parameters.start);
             Interpretation[] palette = samples.palette();
-            ModelRecipe recipe = new ModelRecipe(draft.graph.get(), GraphDraft.relative(parameters), draft.cornerX,
-                draft.cornerZ, draft.surface.get(), palette);
-            generate(new ModelBlueprint(player.getUniqueID(), name, geometry, palette, session::cardFile,
-                draft.dependencies(), GraphDraft.PRESERVE, GraphDraft::transparent, recipe), Destination.LIBRARY);
+            ModelRecipe recipe = recipe(palette);
+            ModelBlueprint model = new ModelBlueprint(player.getUniqueID(), name, geometry, palette, session::cardFile,
+                draft.dependencies(), GraphDraft.PRESERVE, GraphDraft::transparent, recipe);
+            begin("model_saving");
+            if (recipe.dynamic) {
+                delivery.template(model, () -> SitePlacement.begin(client, name, recipe, draft.dependencies(),
+                    palette, null, this::failed));
+            } else {
+                delivery.place(model, Destination.LIBRARY, GraphDraft.target(geometry.bounds, parameters.start));
+            }
         }
 
-        private void generate(ModelBlueprint model, Destination output) {
-            generating = model;
-            destination = output;
+        private void begin(String message) {
             busy.set(true);
-            feedback.set(ToolText.text(output == Destination.PLACEMENT ? "model_preparing" : "model_saving"));
-            try {
-                QzArchitect.proxy.publishModel(session, model, output, result -> client.post(() -> saved(result)));
-                client.toolMotion().play(ToolAction.MODEL);
-            } catch (IllegalArgumentException | IllegalStateException | RejectedExecutionException error) {
-                failed(error.getMessage());
-            }
-        }
-
-        private void saved(ToolSession.Outcome<BlueprintIdentity> result) {
-            if (closed || !current()) return;
-            generating = null;
-            if (!result.success()) {
-                failed(result.error);
-                return;
-            }
-            placing = result.value;
-            feedback.set(ToolText.text("placing"));
-            progress.set(-1);
-            try {
-                // 沿用放置协议的正 Y 对齐：目标格为底面中心，不让玩家俯仰影响建模尺寸。
-                session.place(placing, dimension, target, new double[] { 0, 1, 0 },
-                    outcome -> client.post(() -> placed(outcome)));
-            } catch (IllegalArgumentException | IllegalStateException error) {
-                failed(error.getMessage());
-            }
-        }
-
-        private void placed(ToolSession.Outcome<InstanceFacts> result) {
-            if (closed || !current()) return;
-            if (!result.success()) {
-                failed(result.error);
-                return;
-            }
-            if (destination == Destination.LIBRARY) client.covers().captured(session, placing);
-            ToolPanels.openInstance(client, result.value.id, "");
+            feedback.set(ToolText.text(message));
+            delivery = new ModelDelivery(client, ModelPage.this::current, this::failed);
         }
 
         private void failed(String reason) {
-            feedback.set(placing != null && destination == Destination.LIBRARY ? ToolText.text("model_saved_error", reason) : reason);
-            generating = null;
-            placing = null;
+            feedback.set(reason);
+            delivery.close();
+            delivery = null;
             progress.set(-1);
             busy.set(false);
         }
@@ -406,8 +410,10 @@ final class ModelPage {
                 leave();
                 return;
             }
-            if (generating != null) progress.set(generating.percent());
-            else if (placing != null && client.remote() != null) progress.set(client.remote().uploadProgress(placing));
+            if (delivery != null) {
+                progress.set(delivery.progress());
+                if (delivery.placing()) feedback.set(ToolText.text("placing"));
+            }
         }
 
         private void leave() {
@@ -422,7 +428,7 @@ final class ModelPage {
         @Override
         public void close() {
             closed = true;
-            if (generating != null) generating.cancel();
+            if (delivery != null) delivery.close();
         }
     }
 }

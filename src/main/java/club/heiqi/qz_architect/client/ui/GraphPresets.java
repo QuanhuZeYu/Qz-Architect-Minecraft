@@ -102,6 +102,62 @@ final class GraphPresets {
         return graph.output(joined);
     }
 
+    static ModelGraph paving() {
+        GraphPresets graph = new GraphPresets();
+        // 在区域局部坐标里折返斜纹，反向拉取对角也能完整铺到两端。
+        Node z = graph.add(graph.node(ModelOp.Z, 0, 180));
+        Node cycle = graph.add(graph.node(ModelOp.MODULO, 1, 180).link("a", z.id).value("b", "6"));
+        Node centered = graph.add(graph.node(ModelOp.SUBTRACT_VALUE, 2, 180).link("a", cycle.id).value("b", "3"));
+        Node fold = graph.add(graph.node(ModelOp.ABS, 3, 180).link("value", centered.id));
+        Node x = graph.add(graph.node(ModelOp.X, 3, 0));
+        Node diagonal = graph.add(graph.node(ModelOp.ADD, 4, 0).link("a", x.id).link("b", fold.id));
+        Node stripe = graph.add(graph.node(ModelOp.MODULO, 5, 0).link("a", diagonal.id).value("b", "4"), "b");
+        Node accent = graph.add(graph.node(ModelOp.EQUAL, 6, 0).link("a", stripe.id));
+        Node palette = graph.add(graph.node(ModelOp.SWITCH_MATERIAL, 7, 0).link("selection", accent.id),
+            "no", "yes");
+        Node paving = graph.add(graph.node(ModelOp.REGION, 8, 0).link("material", palette.id), "height");
+        return graph.output(paving);
+    }
+
+    static ModelGraph terrain() {
+        GraphPresets graph = new GraphPresets();
+        Node region = graph.add(graph.node(ModelOp.REGION, 0, 0), "height", "material");
+        Node draped = graph.add(graph.after(region, ModelOp.DRAPE));
+        return graph.output(graph.add(graph.after(draped, ModelOp.TRANSFORM), "y"));
+    }
+
+    static ModelGraph span() {
+        GraphPresets graph = new GraphPresets();
+        Node axis = graph.add(graph.node(ModelOp.SITE_AXIS, 0, 0));
+        Node deck = graph.add(graph.node(ModelOp.ROAD, 1, 0).link("path", axis.id),
+            "width", "thickness", "border", "material", "trim");
+        return graph.output(graph.add(graph.after(deck, ModelOp.TRANSFORM), "y"));
+    }
+
+    static ModelGraph circle() {
+        GraphPresets graph = new GraphPresets();
+        Node radius = graph.add(graph.node(ModelOp.SITE_RADIUS, 0, 0));
+        Node ring = graph.add(graph.node(ModelOp.CYLINDER, 1, 0).link("radius", radius.id)
+            .value("height", "1").value("shell", "1"), "shell", "height", "material");
+        return graph.output(ring);
+    }
+
+    static ModelGraph posts() {
+        GraphPresets graph = new GraphPresets();
+        Node points = graph.add(graph.node(ModelOp.SITE_POINTS, 2, 0));
+        // 柱高同时决定灯帽底面的位置。
+        Node height = graph.add(graph.node(ModelOp.VALUE, 0, 120).value("value", "4"), "value");
+        Node shaft = graph.add(graph.node(ModelOp.BOX, 1, 120).link("height", height.id)
+            .value("width", "1").value("depth", "1"), "material");
+        Node cap = graph.add(graph.node(ModelOp.CYLINDER, 0, 340).value("radius", "1")
+            .value("height", "1").value("material", "1"), "radius", "height", "material");
+        Node raised = graph.add(graph.after(cap, ModelOp.TRANSFORM).link("y", height.id));
+        Node post = graph.add(graph.node(ModelOp.JOIN, 2, 180).link("a", shaft.id).link("b", raised.id));
+        Node posts = graph.add(graph.node(ModelOp.INSTANCE, 3, 0).link("points", points.id)
+            .link("geometry", post.id));
+        return graph.output(posts);
+    }
+
     static ModelGraph checker() {
         GraphPresets graph = new GraphPresets();
         Node size = graph.add(graph.node(ModelOp.VALUE, 0, 460).value("value", "2"), "value");

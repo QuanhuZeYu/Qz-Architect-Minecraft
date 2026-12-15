@@ -90,7 +90,7 @@ final class ModelParameters {
     final Signal<ModelCurve.Form> curve;
     final Signal<Boolean> closed;
     final Signal<List<long[]>> points;
-    final long[] start;
+    long[] start;
 
     ModelParameters(ReactiveDomain domain, long[] start) {
         this.start = start;
