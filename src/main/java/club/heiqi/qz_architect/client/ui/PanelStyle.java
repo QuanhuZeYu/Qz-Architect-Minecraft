@@ -8,7 +8,6 @@ import club.heiqi.uilib.ui.reactive.ReadableSignal;
 import club.heiqi.uilib.ui.reactive.Signal;
 import club.heiqi.uilib.ui.scene.control.SceneAppearance;
 import club.heiqi.uilib.ui.scene.control.SceneCommand;
-import club.heiqi.uilib.ui.scene.control.SceneControlMetrics;
 import club.heiqi.uilib.ui.scene.control.SceneDensity;
 import club.heiqi.uilib.ui.scene.control.SceneField;
 import club.heiqi.uilib.ui.scene.control.SceneGrid;
@@ -132,7 +131,7 @@ final class PanelStyle {
     }
 
     private SceneNode pane(SceneNode content) {
-        return PanelSurface.create(page, content, appearance.colors, SceneControlMetrics.Kind.CARD);
+        return PanelSurface.card(appearance, content);
     }
 
     SceneNode workspace(SceneNode content) {
@@ -187,7 +186,7 @@ final class PanelStyle {
                 },
                 (node, height) -> node.size(Size.fill(1), height)));
         SceneAppearance appearance = new SceneAppearance(page, page.theme());
-        SceneNode surface = PanelSurface.create(page, content, appearance.colors, SceneControlMetrics.Kind.PANEL)
+        SceneNode surface = PanelSurface.panel(appearance, content)
             .padding(1)
             .own(appearance.scope);
         SceneNode viewport = SceneScrollArea.create(page, surface)
@@ -346,22 +345,9 @@ final class PanelStyle {
         parent.add(cell);
     }
 
-    void progress(SceneNode parent, ReadableSignal<Integer> percent) {
-        SceneNode track = row(0)
-            .bind(NodeBinding.value(() -> Math.max(3, em(page) / 3),
-                (node, height) -> node.size(Size.fill(1), Size.fixed(height))))
-            .bind(SceneMotion.background(() -> appearance.colors.get().border, () -> page.theme().get().feedbackMotion));
-        // 由布局按权重分配可用宽度，端点使用零宽而不是伪造最小进度。
-        track.add(new SceneNode()
-            .bind(SceneMotion.background(() -> appearance.colors.get().primary, () -> page.theme().get().feedbackMotion))
-            .bind(NodeBinding.value(percent, (node, value) -> node.size(share(value), Size.fill(1)))));
-        track.add(new SceneNode()
-            .bind(NodeBinding.value(percent, (node, value) -> node.size(share(100 - value), Size.fill(1)))));
-        parent.add(track.bind(NodeBinding.value(() -> percent.get() >= 0, SceneNode::visible)));
-    }
-
-    private static Size share(int value) {
-        return value > 0 ? Size.fill(value) : Size.fixed(0);
+    void progress(SceneNode parent, String nameKey, ReadableSignal<Integer> percent) {
+        parent.add(appearance.progress(() -> text.text(nameKey), percent)
+            .bind(NodeBinding.value(() -> percent.get() >= 0, SceneNode::visible)));
     }
 
     SceneNode retainedButton(SceneNode parent, ReadableSignal<String> label, ActionStyle style,
@@ -517,7 +503,7 @@ final class PanelStyle {
 
     SceneNode footer(SceneNode parent) {
         SceneNode footer = inset(column());
-        attach(parent, PanelSurface.bar(page, footer, appearance.colors));
+        attach(parent, PanelSurface.bar(appearance, footer));
         return footer;
     }
 

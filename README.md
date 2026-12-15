@@ -4,9 +4,9 @@ Minecraft 1.7.10 Forge／GTNH 蓝图工具，支持未开放局域网的单人�
 
 ## 安装
 
-把 `qz_architect` 主模组放进 `mods`。它已内置建筑师核心。GTNH 2.9.0 另装 [Compat 1.0.0-beta3](https://github.com/QuanhuZeYu/Qz-UILib-Compat/releases/download/1.0.0-beta3/qz_uilib_compat-1.0.0-beta3.jar)。
+把 `qz_architect` 主模组放进 `mods`。它已内置建筑师核心。首个 Beta 配套 UILib `5.0.0-beta6`，GTNH 2.9.0 另装 Compat `1.0.0-beta4`。联调时使用与构建声明一致的整套开发制品。
 
-移除旧版 UILib 组件。解压 [UILib 5.0.0-beta5 的 Forge 1.7.10 完整包](https://github.com/QuanhuZeYu/Qz-UILib/releases/download/5.0.0-beta5/qz-uilib-minecraft-5.0.0-beta5-1.7.10.zip)，把里面的全部 JAR 放进 `mods`，不要直接放 ZIP。保留一份 [UniMixins 0.3.1](https://github.com/LegacyModdingMC/UniMixins/releases/tag/0.3.1) 的 `+unimixins-all` 包。
+移除旧版 UILib 组件，解压 UILib `5.0.0-beta6` 的 Forge 1.7.10 完整包，把包内全部 JAR 放进 `mods`。保留一份 [UniMixins 0.3.1](https://github.com/LegacyModdingMC/UniMixins/releases/tag/0.3.1) 的 `+unimixins-all` 包。
 
 按内容选装 `qz_architect_gtnh`（工业设备与管线）或 `qz_architect_building`（建材与装饰），也可同时安装。两端保持同一套组合。首次使用建议新建存档。
 

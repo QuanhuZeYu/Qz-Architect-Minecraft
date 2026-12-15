@@ -282,7 +282,7 @@ final class ModelPage {
             ui.text(preview, () -> material(true), false);
             SceneNode footer = ui.footer(panel);
             ui.text(footer, () -> shape() == null || problem().isEmpty() ? feedback.get() : problem(), false);
-            ui.progress(footer, progress);
+            ui.progress(footer, "blueprint_upload", progress);
             SceneNode actions = ui.bar(footer);
             ui.ellipsis(PanelStyle.cell(actions), () -> {
                 ModelShape shape = shape();

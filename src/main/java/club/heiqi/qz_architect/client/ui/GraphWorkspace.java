@@ -92,7 +92,7 @@ final class GraphWorkspace implements GraphCanvas.Actions {
         }, (node, size) -> node.size(Size.fill(1), size))));
         right.add(ui.workspace(PanelStyle.full(PanelStyle.column()).bind(NodeBinding.ownedChildren(detail))));
         SceneNode footer = ui.footer(panel);
-        ui.progress(footer, progress);
+        ui.progress(footer, "blueprint_upload", progress);
         SceneNode actions = ui.bar(footer);
         ui.ellipsis(PanelStyle.cell(actions), this::status, false);
         ui.button(actions, () -> text("site_try"), ActionStyle.STANDARD,

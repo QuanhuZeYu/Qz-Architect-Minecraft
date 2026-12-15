@@ -19,7 +19,7 @@ final class ConstructionOverview {
         ui.text(header, () -> ConstructionText.title(text, source.get()), false).size(Size.natural(), Size.natural());
         ui.text(header, () -> ConstructionText.stage(text, source.get()), true).size(Size.natural(), Size.natural());
         ui.text(card, () -> ConstructionText.progress(text, source.get()), false);
-        ui.progress(card, () -> ConstructionText.percent(source.get()));
+        ui.progress(card, "job_progress", () -> ConstructionText.percent(source.get()));
         SceneNode counts = ui.grid(6);
         card.add(counts);
         counts.bind(NodeBinding.value(() -> {

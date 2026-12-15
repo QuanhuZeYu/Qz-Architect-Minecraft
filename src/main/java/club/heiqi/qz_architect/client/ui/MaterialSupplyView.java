@@ -7,9 +7,12 @@ import club.heiqi.qz_architect.core.material.MaterialDemand;
 import club.heiqi.uilib.ui.reactive.Owner;
 import club.heiqi.uilib.ui.reactive.ReadableSignal;
 import club.heiqi.uilib.ui.scene.control.SceneCommand;
+import club.heiqi.uilib.ui.scene.control.SceneGrid;
 import club.heiqi.uilib.ui.scene.control.ScenePagination;
 import club.heiqi.uilib.ui.scene.control.SceneScrollArea;
+import club.heiqi.uilib.ui.scene.control.SceneScrollbar;
 import club.heiqi.uilib.ui.scene.control.SceneTooltip;
+import club.heiqi.uilib.ui.scene.control.SceneVirtualList;
 import club.heiqi.uilib.ui.scene.host.ScenePageContext;
 import club.heiqi.uilib.ui.scene.layout.Size;
 import club.heiqi.uilib.ui.scene.node.SceneNode;
@@ -78,8 +81,15 @@ final class MaterialSupplyView {
             () -> model.snapshot.get() != null && model.rows.get()
                 .isEmpty() ? text.text("supply_inventory_empty") : "",
             true);
-        MaterialGridView<Materials.Row, String> grid = new MaterialGridView<>(page, model.rows, row -> row.key);
-        container.add(grid.create(row -> stored(page, ui, text, model, port, row, grid)));
+        SceneNode grid = SceneVirtualList.create(page, model.rows, row -> row.key,
+            row -> stored(page, ui, text, model, port, row), () -> {
+                int em = PanelStyle.em(page);
+                int gap = gridGap(page);
+                return new SceneVirtualList.Options().grid(new SceneGrid.Policy(em * 18, gap, gap * 2))
+                    .estimatedRowHeight(em * 14)
+                    .overscan(em * 3);
+            }).node().bind(NodeBinding.value(() -> gridGap(page), SceneNode::padding));
+        container.add(PanelStyle.full(PanelStyle.row(0)).add(grid).add(SceneScrollbar.create(page, grid)));
         container.add(
             ScenePagination.create(
                 page,
@@ -93,8 +103,12 @@ final class MaterialSupplyView {
         return container;
     }
 
+    private static int gridGap(ScenePageContext page) {
+        return Math.max(6, PanelStyle.em(page) / 2);
+    }
+
     private static SceneNode stored(ScenePageContext page, PanelStyle ui, PanelText text, MaterialSupplyModel model,
-        InstancePort port, ReadableSignal<Materials.Row> row, MaterialGridView<Materials.Row, String> grid) {
+        InstancePort port, ReadableSignal<Materials.Row> row) {
         Owner owner = page.scope()
             .child();
         ReadableSignal<MaterialDemand.Row> display = page.domain()
@@ -138,7 +152,6 @@ final class MaterialSupplyView {
                 () -> row.get().stored > 0,
                 SceneCommand.of(() -> model.canTransfer() && row.get().stored > 0, () -> model.withdraw(row.get())))
             .size(Size.fill(1), Size.natural());
-        grid.track(row.get().key, "detail", action);
         SceneTooltip.attach(
             page,
             action,

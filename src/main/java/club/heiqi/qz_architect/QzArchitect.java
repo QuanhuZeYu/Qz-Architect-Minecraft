@@ -11,7 +11,7 @@ import cpw.mods.fml.common.event.FMLServerStoppingEvent;
     modid = QzArchitect.MOD_ID,
     name = "Qz Architect",
     version = Tags.VERSION,
-    dependencies = "required-after:qz_uilib@[5.0.0-beta3-miner-ui-r23.2,6.0.0)",
+    dependencies = UilibRuntimeDependency.VALUE,
     guiFactory = "club.heiqi.qz_architect.client.ui.ArchitectConfigGuiFactory")
 public final class QzArchitect {
 

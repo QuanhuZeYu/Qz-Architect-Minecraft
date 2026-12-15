@@ -5,6 +5,7 @@ plugins {
 
 group = "asia.quanhuzeyu.architect"
 apply(from = "gradle/git-version.gradle")
+apply(from = "gradle/uilib-runtime.gradle.kts")
 val architectCoreVersion = project.property("architectCoreVersion").toString()
 val architectCoreRuntime by configurations.creating { isTransitive = false }
 dependencies {
