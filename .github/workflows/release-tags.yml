@@ -1,64 +1,148 @@
-# 发布渠道尚未配置；共用 verify action 先验证精确 annotated tag，再构建。
-name: Release (not configured)
+name: 建筑师 Minecraft 发布
 
 on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 目标 release tag（如 0.1.0）
+        description: 既存附注标签（如 0.1.0-beta1）
         required: true
         type: string
-      confirmation:
-        description: 键入 `PUBLISH <tag>` 确认发布
+      confirm:
+        description: 输入 PUBLISH <tag> 确认发布
         required: true
         type: string
 
-# 只读：本 workflow 当前不创建/更新 Release，也不向任何渠道推送制品。
 permissions:
   contents: read
 
+concurrency:
+  group: release-${{ inputs.tag }}
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ inputs.tag }}
+
 jobs:
-  release:
-    name: Verify ${{ inputs.tag }}（发布渠道未配置）
+  build:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
-    env:
-      TAG: ${{ inputs.tag }}
+    outputs:
+      commit: ${{ steps.source.outputs.commit }}
+      tag-object: ${{ steps.source.outputs.tag-object }}
+      version: ${{ steps.verify.outputs.version }}
+      artifact: ${{ steps.source.outputs.artifact }}
     steps:
-      - name: 校验确认短语
-        shell: bash
+      - name: 校验发布输入
         env:
-          CONFIRMATION: ${{ inputs.confirmation }}
+          CONFIRM: ${{ inputs.confirm }}
         run: |
           set -euo pipefail
-          test "${CONFIRMATION}" = "PUBLISH ${TAG}"
+          [[ "$TAG" =~ ^[0-9]+[.][0-9]+[.][0-9]+(-(alpha|beta|rc)[.-]?[0-9]+)?$ ]]
+          test "$CONFIRM" = "PUBLISH $TAG"
 
-      - name: Checkout 指定 tag 的不可变代码
-        uses: actions/checkout@v5
+      - uses: actions/checkout@v5
         with:
           ref: refs/tags/${{ inputs.tag }}
           fetch-depth: 0
-          submodules: recursive
+          persist-credentials: false
 
-      - name: Verify
+      - name: 记录附注标签和构建提交
+        id: source
+        run: |
+          set -euo pipefail
+          ref="refs/tags/$TAG"
+          test "$(git cat-file -t "$ref")" = tag
+          test "$(git rev-parse HEAD)" = "$(git rev-parse "$ref^{commit}")"
+          test -s ".changelogs/$TAG.md"
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "tag-object=$(git rev-parse "$ref")" >> "$GITHUB_OUTPUT"
+          echo "artifact=release-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+
+      - name: 校验标签、执行完整构建并检查主 JAR 版本
+        id: verify
         uses: ./.github/actions/verify
         with:
           release-tag: ${{ inputs.tag }}
-          architect-repository: ${{ vars.ARCHITECT_REPOSITORY }}
-          uilib-repository: ${{ vars.UILIB_REPOSITORY }}
-          uilib-host-repository: ${{ vars.UILIB_HOST_REPOSITORY }}
 
-      - name: 发布渠道未配置（守卫步骤）
-        # 刻意失败：本 run 只产出「该 tag 提交可构建」的验证证据，不代表已发布；
-        # 以失败收尾是为了避免把未发布的 run 读成发布成功。渠道确认后删除本步骤并补真实发布步骤。
-        shell: bash
+      - name: 收集 reobf 游戏包与宿主开发接口
         run: |
           set -euo pipefail
-          cat >&2 <<'MSG'
-          发布渠道与仓库所有权尚未确认，本 workflow 不执行任何发布动作：
-          - 不创建 / 不更新 Release
-          - 不向任何分发渠道推送任何制品（渠道与凭据均未配置）
-          上面的 Verify 步骤已对 tag 指向的提交完成 setupCIWorkspace / test / check / build 与实际版本校验，
-          该证据只能证明「该提交可构建」。
-          MSG
-          exit 1
+          test "$GIT_VERSION" = "$TAG"
+          ./gradlew --stacktrace verifyReleaseVersion "-PreleaseTag=$TAG" reobfJar publishWorkspace
+          mkdir -p build/release
+          cp "build/libs/qz_architect-$TAG.jar" build/release/
+          python3 <<'PY'
+          import os
+          from pathlib import Path
+          from zipfile import ZipFile
+
+          version = os.environ["TAG"]
+          root = Path("build/maven")
+          release = Path("build/release")
+          module = root / "asia/quanhuzeyu/architect/minecraft-host"
+          base = module / version / f"minecraft-host-{version}"
+          if not Path(f"{base}.pom").is_file():
+              raise SystemExit(f"缺少宿主 POM：{base}.pom")
+
+          def check_jar(path, embedded):
+              with ZipFile(path) as jar:
+                  classes = [entry for entry in jar.namelist() if entry.endswith(".class")]
+                  if "club/heiqi/qz_architect/Tags.class" not in classes:
+                      raise SystemExit(f"{path} 缺少宿主版本类")
+                  if any(name.startswith("club/heiqi/qz_architect/core/") for name in classes) != embedded:
+                      raise SystemExit(f"{path} 的核心打包范围有误")
+                  for name in classes:
+                      if int.from_bytes(jar.read(name)[6:8], "big") > 52:
+                          raise SystemExit(f"{path} 中的 {name} 不兼容 Java 8")
+
+          check_jar(release / f"qz_architect-{version}.jar", True)
+          check_jar(f"{base}-development-java8.jar", False)
+          with ZipFile(release / f"qz-architect-minecraft-{version}-maven.zip", "w") as archive:
+              for path in sorted(module.rglob("*")):
+                  if path.is_file():
+                      archive.write(path, path.relative_to(root))
+          PY
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.source.outputs.artifact }}
+          path: build/release/
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.build.outputs.commit }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.build.outputs.artifact }}
+          path: dist
+      - name: 从已验证提交创建或更新 GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ needs.build.outputs.commit }}
+          TAG_OBJECT: ${{ needs.build.outputs.tag-object }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$COMMIT"
+          test "$(git rev-parse "refs/tags/$TAG")" = "$TAG_OBJECT"
+          test "$(git rev-parse "refs/tags/$TAG^{commit}")" = "$COMMIT"
+          node tools/release.mjs --repo "$GITHUB_REPOSITORY" --tag "$TAG" \
+            --version "$VERSION" --title "Qz Architect Minecraft $TAG" --commit "$COMMIT" --tag-object "$TAG_OBJECT" \
+            --changelog ".changelogs/$TAG.md" --asset "dist/qz_architect-$TAG.jar" \
+            --asset "dist/qz-architect-minecraft-$TAG-maven.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-evidence-${{ github.run_attempt }}
+          path: release-evidence.md
+          if-no-files-found: error

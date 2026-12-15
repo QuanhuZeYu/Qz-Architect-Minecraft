@@ -3,11 +3,11 @@ description: 读取 Gradle 实际版本，预检正式发布并验证构建产�
 
 inputs:
   architect-repository:
-    description: 包含固定 Architect 核心版本的 Maven URI
-    required: true
+    description: Architect 核心 Maven URI，缺省下载对应版本发布资产
+    required: false
   uilib-repository:
-    description: 包含属性声明的 UILib 未发布制品的 Maven URI
-    required: true
+    description: UILib Maven URI，缺省下载各模块对应版本发布资产
+    required: false
   uilib-host-repository:
     description: 独立 UILib Minecraft 宿主 Maven URI，缺省与 UILib 共仓
     required: false
@@ -25,7 +25,7 @@ outputs:
 runs:
   using: composite
   steps:
-    - name: 配置明确的上游仓库
+    - name: 按消费坐标配置上游 Maven 仓库
       shell: bash
       env:
         UILIB_REPOSITORY: ${{ inputs.uilib-repository }}
@@ -33,16 +33,36 @@ runs:
         UILIB_HOST_REPOSITORY: ${{ inputs.uilib-host-repository }}
       run: |
         set -euo pipefail
-        if [[ -z "${UILIB_REPOSITORY}" ]]; then
-          echo "当前 UILib 版本尚未发布；请为 verify 提供 uilib-repository，工作流使用仓库变量 UILIB_REPOSITORY。" >&2
-          exit 1
+        property() {
+          awk -F '[[:space:]]*=[[:space:]]*' -v key="$1" '$1 == key { print $2 }' gradle.properties
+        }
+        fetch() {
+          local repo="$1" module="$2" version="$3"
+          [[ "$version" =~ ^[0-9][0-9A-Za-z.-]*$ ]]
+          local asset="qz-$module-$version-maven.zip"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$asset" \
+            "https://github.com/QuanhuZeYu/$repo/releases/download/$version/$asset"
+          unzip -q "$RUNNER_TEMP/$asset" -d "$RUNNER_TEMP/upstream"
+        }
+
+        if [[ -z "$UILIB_REPOSITORY" ]]; then
+          common=$(property uilibVersion)
+          core=$(property uilibCoreVersion)
+          platform=$(property uilibPlatformVersion)
+          fetch Qz-UILib-Core uilib-core "${core:-$common}"
+          fetch Qz-UILib-Platform uilib-platform "${platform:-$common}"
+          if [[ -z "$UILIB_HOST_REPOSITORY" ]]; then
+            host=$(property uilibHostVersion)
+            fetch Qz-UILib uilib-minecraft "${host:-$common}"
+          fi
+          UILIB_REPOSITORY="file://$RUNNER_TEMP/upstream"
         fi
-        printf 'UILIB_REPOSITORY=%s\n' "${UILIB_REPOSITORY}" >> "${GITHUB_ENV}"
-        if [[ -z "${ARCHITECT_REPOSITORY}" ]]; then
-          echo "请为 verify 提供 architect-repository，工作流使用仓库变量 ARCHITECT_REPOSITORY，仓库须包含固定核心版本。" >&2
-          exit 1
+        if [[ -z "$ARCHITECT_REPOSITORY" ]]; then
+          fetch Qz-Architect architect-core "$(property architectCoreVersion)"
+          ARCHITECT_REPOSITORY="file://$RUNNER_TEMP/upstream"
         fi
-        printf 'ARCHITECT_REPOSITORY=%s\n' "${ARCHITECT_REPOSITORY}" >> "${GITHUB_ENV}"
+        echo "UILIB_REPOSITORY=$UILIB_REPOSITORY" >> "$GITHUB_ENV"
+        echo "ARCHITECT_REPOSITORY=$ARCHITECT_REPOSITORY" >> "$GITHUB_ENV"
         if [[ -n "${UILIB_HOST_REPOSITORY}" ]]; then
           printf 'UILIB_HOST_REPOSITORY=%s\n' "${UILIB_HOST_REPOSITORY}" >> "${GITHUB_ENV}"
         fi

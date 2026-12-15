@@ -2,7 +2,7 @@
 
 把建筑保存成一张带预览图的 PNG，带到另一个存档，先对照投影，再决定怎么建。也可以直接画道路、铺地板，或用几何节点做可重复编辑的模型。
 
-**Minecraft 1.7.10 · Forge · GTNH 2.9.0**　|　[0.1.0-beta1 更新说明](.changelogs/0.1.0-beta1.md)
+**Minecraft 1.7.10 · Forge · GTNH 2.9.0**　|　[0.1.0-beta1 更新说明](.changelogs/0.1.0-beta1.md) · [下载主模组](https://github.com/QuanhuZeYu/Qz-Architect-Minecraft/releases) · [选装扩展](https://github.com/QuanhuZeYu/Qz-Architect-GTNH)
 
 [安装](#安装) · [第一次使用](#第一次使用) · [材料与施工](#材料与施工) · [参数建模](#参数建模) · [蓝图文件](#蓝图文件) · [独立服务器](#独立服务器)
 
