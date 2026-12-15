@@ -21,6 +21,8 @@ public final class RoutePreviewMesh {
     static final int CELLS = 16384;
     static final int MATERIALS = 512;
     private static final int STATE_BYTES = 8192;
+    // 稀疏道路穿过的空气不应占用网格额度；限制总探查量和实际驻留格数。
+    private static final int PROBES = CELLS * 8;
 
     public final boolean clipped;
     public final int blocks;
@@ -42,7 +44,16 @@ public final class RoutePreviewMesh {
     /** origin 和 focus 均为世界格；大结构只平移裁窗，不缩放、跳格或压平高度。 */
     public static RoutePreviewMesh build(Geometry geometry, ModelSources sources, long[] origin, long[] focus,
         BooleanSupplier active) throws IOException {
-        Bounds window = window(geometry.bounds, origin, focus);
+        Bounds bounds = geometry.bounds;
+        if (bounds.volume() > CELLS && bounds.volume() <= PROBES) {
+            RoutePreviewMesh whole = collect(geometry, sources, origin, bounds, active);
+            if (whole != null || !active.getAsBoolean() || Thread.currentThread().isInterrupted()) return whole;
+        }
+        return collect(geometry, sources, origin, window(bounds, origin, focus), active);
+    }
+
+    private static RoutePreviewMesh collect(Geometry geometry, ModelSources sources, long[] origin, Bounds window,
+        BooleanSupplier active) throws IOException {
         List<PreviewPart.Cell> cells = new ArrayList<>();
         Map<PreviewPart.Key, ContentRecord> neighbors = new HashMap<>();
         Map<Object, ContentRecord> palette = new HashMap<>();
@@ -55,6 +66,7 @@ public final class RoutePreviewMesh {
             int z = i % plane / width;
             Voxel voxel = geometry.at(window.minX + x, window.minY + y, window.minZ + z, sources);
             if (voxel == null) continue;
+            if (cells.size() == CELLS) return null;
             ModelSources.Appearance value = sources.appearance(voxel);
             // 超额状态只保留身份，避免大字段参与哈希和长期驻留。
             boolean precise = value.state != null && value.state.memoryBytes() <= STATE_BYTES;

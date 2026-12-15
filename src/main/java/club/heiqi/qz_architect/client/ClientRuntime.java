@@ -23,7 +23,7 @@ import net.minecraft.entity.EntityLivingBase;
 import net.minecraft.util.ChatComponentText;
 import net.minecraft.util.MovingObjectPosition;
 import net.minecraft.util.Vec3;
-import net.minecraftforge.client.event.RenderGameOverlayEvent;
+import net.minecraftforge.client.event.RenderHandEvent;
 import net.minecraftforge.client.event.RenderWorldLastEvent;
 import net.minecraftforge.common.MinecraftForge;
 
@@ -62,6 +62,7 @@ public final class ClientRuntime {
     private PreviewCoordinator previews;
     private ClientInstanceWorkspace workspace;
     private SiteProjection projection;
+    private SiteHud siteHud;
     private PlacementAssist placementAssist;
     private BlueprintCovers covers;
 
@@ -562,6 +563,7 @@ public final class ClientRuntime {
             previewRevision = uiDomain.signal(0);
             diagnosticsSaving = uiDomain.signal(false);
             projection = new SiteProjection(this);
+            siteHud = new SiteHud(uiDomain, toolController);
             workspace = new ClientInstanceWorkspace(uiDomain, () -> {
                 pivotCell = null;
                 previews.changed();
@@ -788,6 +790,7 @@ public final class ClientRuntime {
         shortcuts.tick();
         placementAssist.tick();
         prepareToolSelection(mc);
+        siteHud.tick();
         if (mc.theWorld == null || mc.thePlayer == null) {
             pivotCell = null;
             projection.stop();
@@ -869,9 +872,12 @@ public final class ClientRuntime {
     }
 
     @SubscribeEvent
-    public void routeHints(RenderGameOverlayEvent.Text event) {
+    public void renderHand(RenderHandEvent event) {
         ModelSurvey survey = toolController.survey();
-        if (survey != null && Minecraft.getMinecraft().currentScreen == null) survey.hints(event.left);
+        if (survey != null && survey.drawing()
+            && (survey.owns(Minecraft.getMinecraft().currentScreen) || survey.viewing())) {
+            event.setCanceled(true);
+        }
     }
 
     @SubscribeEvent

@@ -192,11 +192,14 @@ public final class ModelSurvey {
         drawing.undo();
     }
 
-    void hints(List<String> lines) {
-        if (drawing == null) return;
+    boolean viewing() {
+        return drawing != null && drawing.viewing();
+    }
+
+    void hints(SiteHud hud) {
         int count = drawing.model().points.size();
-        lines.add(drawing.status(count, previewAim != null));
-        if (!drawing.submitting()) lines.add(drawing.controls(count));
+        hud.update(drawing.hudMode(), drawing.hudSummary(count, previewAim != null),
+            drawing.submitting() ? "" : drawing.controls(count), drawing.hudProblem());
     }
 
     private void previewPlacement(Minecraft mc, PreviewBackend backend, long[] aim) {

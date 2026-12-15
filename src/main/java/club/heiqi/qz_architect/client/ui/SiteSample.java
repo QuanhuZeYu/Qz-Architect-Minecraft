@@ -28,6 +28,16 @@ final class SiteSample {
         surface = graph.site().surface ? SurfaceSample.read(origin, dx, dz) : null;
     }
 
+    String elevation() {
+        long lowest = Long.MAX_VALUE;
+        long highest = Long.MIN_VALUE;
+        for (long[] point : points) {
+            lowest = Math.min(lowest, point[1]);
+            highest = Math.max(highest, point[1]);
+        }
+        return highest > lowest ? ToolText.text("site_elevation", highest - lowest) : "";
+    }
+
     long[] end() {
         return points.get(points.size() - 1);
     }

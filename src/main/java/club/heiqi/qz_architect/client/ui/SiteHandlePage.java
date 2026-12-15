@@ -11,6 +11,7 @@ import club.heiqi.uilib.ui.reactive.ReadableSignal;
 import club.heiqi.uilib.ui.reactive.Signal;
 import club.heiqi.uilib.ui.scene.control.SceneCommand;
 import club.heiqi.uilib.ui.scene.control.SceneField;
+import club.heiqi.uilib.ui.scene.control.SceneTooltip;
 import club.heiqi.uilib.ui.scene.edit.SceneEditState;
 import club.heiqi.uilib.ui.scene.host.ScenePageContext;
 import club.heiqi.uilib.ui.scene.layout.Size;
@@ -138,6 +139,15 @@ final class SiteHandlePage extends MinecraftSceneScreen {
             ui.choice(modes, () -> text("site_one"), () -> !all.get(),
                 SceneCommand.of(() -> true, () -> all.set(false)));
             ui.choice(modes, () -> text("site_all"), all, SceneCommand.of(many, () -> all.set(true)));
+            if (model.get().graph.site().path) {
+                Signal<Boolean> height = page.domain().signal(placement.pickHeight);
+                SceneNode pick = ui.button(tools, () -> text(height.get() ? "site_pick_y" : "site_flat_y"),
+                    ActionStyle.STANDARD, SceneCommand.of(canDraw, () -> {
+                        placement.pickHeight = !height.get();
+                        height.set(placement.pickHeight);
+                    })).bind(NodeBinding.value(canDraw, SceneNode::visible));
+                SceneTooltip.attach(page, pick, () -> SceneTooltip.Content.text(text("site_height_hint")));
+            }
             button(tools, "site_turn", ActionStyle.STANDARD, many,
                 () -> change(() -> apply(model.get().rotate(active.get(), 1))));
             button(tools, "site_smaller", ActionStyle.STANDARD, many,

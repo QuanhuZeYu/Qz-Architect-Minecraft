@@ -58,6 +58,7 @@ public final class SitePlacement implements AutoCloseable {
     private volatile long revision;
     private boolean ready, arc, submitting, updating;
     private boolean viewing;
+    boolean pickHeight;
     private String problem = "";
     private String measurement = "";
     private List<long[]> line;
@@ -209,7 +210,7 @@ public final class SitePlacement implements AutoCloseable {
     }
 
     public boolean preserveHeight() {
-        return !site.path && (site.points || site.surface);
+        return site.path ? pickHeight : site.points || site.surface;
     }
 
     public boolean sameCell() {
@@ -286,7 +287,8 @@ public final class SitePlacement implements AutoCloseable {
         SiteSample input;
         try {
             input = new SiteSample(snapshot.graph, points, firstOffset);
-            if (site.usesEndpoints()) measurement = SiteSample.measure(site, input.dx, input.dz);
+            if (site.path) measurement = input.elevation();
+            else if (site.usesEndpoints()) measurement = SiteSample.measure(site, input.dx, input.dz);
         } catch (RuntimeException error) {
             fail(reason(error));
             return;
@@ -364,23 +366,40 @@ public final class SitePlacement implements AutoCloseable {
         problem = reason;
     }
 
-    public String status(int points, boolean candidate) {
-        String state = next(points);
+    public boolean hudProblem() {
+        return !problem.isEmpty();
+    }
+
+    public String hudMode() {
+        return next(model().points.size());
+    }
+
+    public String hudSummary(int points, boolean candidate) {
+        return status(points, candidate, false);
+    }
+
+    String status(int points, boolean candidate) {
+        return status(points, candidate, true);
+    }
+
+    private String status(int points, boolean candidate, boolean includeMode) {
+        String title = sample == null ? name : ToolText.text("site_sample", name);
+        String state = title;
+        if (includeMode) state += "  ·  " + next(points);
         if (arc) state += "  ·  " + ToolText.text("route_arc", points);
         else if (site.path || site.points) state += "  ·  " + ToolText.text("site_count", points);
-        else if (!measurement.isEmpty()) state += "  ·  " + measurement;
-        if (!problem.isEmpty()) state = problem;
-        else if (!ready) state = ToolText.text("loading");
-        else if (submitting) {
-            state = ToolText.text(delivery != null && delivery.placing() ? "placing" : "model_preparing");
-            if (delivery != null && delivery.progress() >= 0) state += " " + delivery.progress() + "%";
-        } else if (updating) state += "  ·  " + ToolText.text("graph_preview_loading");
-        else if (mesh != null) {
-            String label = candidate ? "site_candidate" : "model_blocks";
-            state += "  ·  " + ToolText.text(mesh.clipped ? "route_local" : label, mesh.blocks);
+        if (!measurement.isEmpty()) state += "  ·  " + measurement;
+        if (!problem.isEmpty()) return title + "  ·  " + problem;
+        if (!ready) return title + "  ·  " + ToolText.text("loading");
+        if (submitting) {
+            String progress = ToolText.text(delivery != null && delivery.placing() ? "placing" : "model_preparing");
+            if (delivery != null && delivery.progress() >= 0) progress += " " + delivery.progress() + "%";
+            return title + "  ·  " + progress;
         }
-        String title = sample == null ? name : ToolText.text("site_sample", name);
-        return title + "  ·  " + state;
+        if (updating) return state + "  ·  " + ToolText.text("graph_preview_loading");
+        if (mesh == null) return state;
+        String label = candidate ? "site_candidate" : "model_blocks";
+        return state + "  ·  " + ToolText.text(mesh.clipped ? "route_local" : label, mesh.blocks);
     }
 
     @Override
