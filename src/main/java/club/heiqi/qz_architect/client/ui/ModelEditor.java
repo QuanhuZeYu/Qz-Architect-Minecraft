@@ -33,6 +33,8 @@ final class ModelEditor {
                 command(() -> model.form.set(option)));
         }
         survey(forms, parent, pick);
+        ui.label(parent, "model_hint", true)
+            .bind(NodeBinding.value(() -> model.form.get() == Form.FLOOR, SceneNode::visible));
         ui.separator(parent);
         directions(parent);
         options(parent, Form.WALL, model.alongZ, "model_x", "model_z");

@@ -8,6 +8,8 @@ import net.minecraft.server.MinecraftServer;
 
 import club.heiqi.qz_architect.core.construction.SiteInspection;
 import club.heiqi.qz_architect.core.library.BlueprintIdentity;
+import club.heiqi.qz_architect.core.library.BlueprintIndex;
+import club.heiqi.qz_architect.platform.forge.LocalCards;
 import club.heiqi.qz_architect.core.material.MaterialDemand;
 import club.heiqi.qz_architect.core.tool.ToolSession;
 import club.heiqi.qz_architect.platform.forge.DedicatedHost;
@@ -78,17 +80,30 @@ public class CommonProxy {
 
     public void blueprintCaptured(ToolSession session, BlueprintIdentity content) {}
 
-    /** 生成只写玩家自己的图库；专服仍经标准放置命令校验、按需上传。 */
-    public void publishModel(ToolSession expected, ModelBlueprint model,
+    /** 快速铺设只生成当前实例的来源。两种输出仍经同一放置命令校验、按需上传。 */
+    public void publishModel(ToolSession expected, ModelBlueprint model, LocalCards.Destination destination,
         java.util.function.Consumer<ToolSession.Outcome<BlueprintIdentity>> reply) {
         ClientPeer peer = remote(expected);
         if (peer != null) {
-            peer.publishModel(model, reply);
+            peer.publishModel(model, destination, reply);
             return;
         }
         ServerRuntime current = runtime;
-        if (current == null || current.session() != expected) throw new IllegalStateException("蓝图库会话已变化");
-        current.publishModel(expected, model, reply);
+        if (current == null || current.session() != expected) throw new IllegalStateException("建模会话已变化");
+        current.publishModel(expected, model, destination, reply);
+    }
+
+    /** 查询只读索引，不在渲染线程开卡，也不依赖蓝图库的当前页。 */
+    public String instanceName(ToolSession expected, BlueprintIdentity content) {
+        ClientPeer peer = remote(expected);
+        if (peer != null) return peer.instanceName(content);
+        BlueprintIndex.Entry entry = localSource(expected, content);
+        return entry == null ? "" : entry.name;
+    }
+
+    public BlueprintIndex.Entry localSource(ToolSession expected, BlueprintIdentity content) {
+        ServerRuntime current = runtime;
+        return current != null && expected != null && current.session() == expected ? current.sourceEntry(content) : null;
     }
 
     /** 整份像素所有权随提交交给现有服务器命令通道。 */

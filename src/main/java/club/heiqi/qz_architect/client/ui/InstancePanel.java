@@ -138,9 +138,10 @@ final class InstancePanel implements AutoCloseable {
         if (facts == null) return "";
         String anchor = text.text("anchor", facts.transform.anchor(Axis.X), facts.transform.anchor(Axis.Y),
             facts.transform.anchor(Axis.Z));
-        String size = text.text("workspace_blueprint_size", facts.sizeX, facts.sizeY, facts.sizeZ);
+        String title = port.instanceName(facts);
+        if (title.isEmpty()) title = text.text("size", facts.sizeX, facts.sizeY, facts.sizeZ);
         String identity = text.text("instance", PanelStyle.shortId(model.id), facts.dimension);
-        return size + "   ·   " + anchor + "   ·   " + identity;
+        return title + "   ·   " + anchor + "   ·   " + identity;
     }
 
     private void select(Section next) {

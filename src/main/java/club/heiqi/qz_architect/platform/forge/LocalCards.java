@@ -28,6 +28,8 @@ import club.heiqi.qz_architect.storage.png.PngCardRewriter;
 /** 会话持有本地目录的发布权。宿主完成首次索引扫描后开放业务，后台分片只处理文件。 */
 public final class LocalCards implements AutoCloseable {
 
+    public enum Destination { LIBRARY, PLACEMENT }
+
     private static final int MAX_MUTATIONS = 16;
     private final BlueprintIndex index;
     private final Consumer<Runnable> post;
@@ -117,12 +119,18 @@ public final class LocalCards implements AutoCloseable {
         mutate(new CardRewrite(content, () -> management.beginRename(content, fixed), reply));
     }
 
-    public void publishModel(ModelBlueprint model, Consumer<Outcome<BlueprintIdentity>> reply) {
+    public void publishModel(ModelBlueprint model, BlueprintIndex destination, Consumer<Outcome<BlueprintIdentity>> reply) {
         requireReady();
         mutate(new Operation<BlueprintIdentity>(reply, true) {
+            private boolean prepared;
+
             @Override
             BlueprintIdentity advance(long deadline) throws IOException {
-                return model.advance(index, deadline, () -> !closed && !model.cancelled());
+                if (!prepared) {
+                    java.nio.file.Files.createDirectories(destination.directory());
+                    prepared = true;
+                }
+                return model.advance(destination, deadline, () -> !closed && !model.cancelled());
             }
 
             @Override

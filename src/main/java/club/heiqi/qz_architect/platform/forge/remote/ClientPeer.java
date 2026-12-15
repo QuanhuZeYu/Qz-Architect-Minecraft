@@ -75,8 +75,16 @@ public final class ClientPeer extends SessionPeer {
         return commands;
     }
 
-    public void publishModel(ModelBlueprint model, Consumer<Outcome<BlueprintIdentity>> reply) {
-        local.publishModel(model, reply);
+    public void publishModel(ModelBlueprint model, LocalCards.Destination destination,
+        Consumer<Outcome<BlueprintIdentity>> reply) {
+        local.publishModel(model, destination == LocalCards.Destination.PLACEMENT ? projections : cards, reply);
+    }
+
+    public String instanceName(BlueprintIdentity identity) {
+        BlueprintIndex.Entry entry = cards.find(identity.id);
+        if (entry != null && identity.equals(entry.identity)) return entry.name;
+        entry = projections == null ? null : projections.find(identity.id);
+        return entry != null && identity.equals(entry.identity) ? entry.name : "";
     }
 
     public void publishCover(BlueprintIdentity content, int side, byte[] rgba, Consumer<Outcome<BlueprintIdentity>> reply) {
@@ -124,7 +132,11 @@ public final class ClientPeer extends SessionPeer {
     private void open() {
         local = new LocalCards(cards, post, this::session);
         transfer = new CardTransfer(false, cards, this, post);
-        commands = new RemoteCommands.Client(this, local, transfer::upload);
+        commands = new RemoteCommands.Client(this, local, (identity, reply) -> {
+            BlueprintIndex.Entry source = projections == null ? null : projections.find(identity.id);
+            BlueprintIndex store = source != null && identity.equals(source.identity) ? projections : cards;
+            transfer.upload(store, identity, reply);
+        });
         session = new ToolSession(cards, post, post, commands);
         local.open(outcome -> {
             if (closed) return;

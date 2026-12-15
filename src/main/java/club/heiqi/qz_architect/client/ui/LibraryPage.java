@@ -30,7 +30,9 @@ import club.heiqi.uilib.ui.scene.control.SceneMasterDetail;
 import club.heiqi.uilib.ui.scene.control.ScenePagination;
 import club.heiqi.uilib.ui.scene.control.SceneScrollArea;
 import club.heiqi.uilib.ui.scene.control.SceneScrollViewport;
+import club.heiqi.uilib.ui.scene.control.SceneSearchField;
 import club.heiqi.uilib.ui.scene.control.SceneTabs;
+import club.heiqi.uilib.ui.scene.control.SceneTextField;
 import club.heiqi.uilib.ui.scene.control.SceneTooltip;
 import club.heiqi.uilib.ui.scene.host.ScenePageContext;
 import club.heiqi.uilib.ui.scene.image.ImageOptions;
@@ -39,6 +41,7 @@ import club.heiqi.uilib.ui.scene.layout.SceneLayouts;
 import club.heiqi.uilib.ui.scene.layout.Size;
 import club.heiqi.uilib.ui.scene.node.SceneNode;
 import club.heiqi.uilib.ui.scene.runtime.NodeBinding;
+import club.heiqi.uilib.ui.scene.semantics.SceneSemantics;
 
 /** 浏览与实例管理各有独立内容区；选择更新详情，输入、分页与页面节点持续复用。 */
 final class LibraryPage {
@@ -61,7 +64,6 @@ final class LibraryPage {
                 || !player.isEntityAlive()
                 || player.dimension != dimension
                 || client.session() != session) return;
-            mc.displayGuiScreen(null);
             Screen screen = new Screen(client, point, direction, instances);
             mc.displayGuiScreen(screen);
             if (!instances && mc.currentScreen == screen && session != null && session.ready()) {
@@ -205,6 +207,7 @@ final class LibraryPage {
             return !closing && !closed
                 && model.actionable()
                 && !model.deleting()
+                && !model.instanceSearch.snapshot().get().composing
                 && !model.filters.search.snapshot()
                     .get().composing
                 && !model.name.snapshot()
@@ -219,7 +222,7 @@ final class LibraryPage {
         }
 
         private SceneNode section(SceneNode panel, boolean instances) {
-            SceneNode section = ui.inset(PanelStyle.full(PanelStyle.column()));
+            SceneNode section = ui.inset(PanelStyle.full(PanelStyle.column())).gap(12);
             panel.add(section);
             section.bind(NodeBinding.value(() -> instanceTab.get() == instances, SceneNode::visible));
             return section;
@@ -228,27 +231,28 @@ final class LibraryPage {
         private void split(SceneNode parent, SceneNode list, SceneNode detail, ReadableSignal<Boolean> selected) {
             // 没有明确选择时让卡片铺满可用宽度，不为填充详情触发大型蓝图补绘。
             parent.add(SceneMasterDetail.create(page, list, detail,
-                () -> new SceneMasterDetail.Policy(wide(), selected.get(), 2, 3, 0, 0)).gap(12));
+                () -> new SceneMasterDetail.Policy(wide(), selected.get(),
+                    PanelStyle.panelWidth(page) >= PanelStyle.em(page) * 72 ? 3 : 2, 2, 0, 0)).gap(12));
         }
 
         private void library(SceneNode panel) {
             SceneNode section = section(panel, false);
-            SceneNode list = PanelStyle.full(PanelStyle.column()), detail = PanelStyle.full(PanelStyle.column());
-            split(section, list, detail, () -> model.selected.get() != null);
-            // 筛选栏和卡片一起滚动，窄窗中换行的分类和操作不会挤掉结果区。
-            SceneNode results = PanelStyle.column().gap(12);
-            SceneScrollArea.Area scroll = SceneScrollArea.create(page, results);
-            list.add(scroll.node());
-            SceneScrollViewport viewport = SceneScrollViewport.of(page, scroll.viewport(SceneNode.Axis.COLUMN));
-            SceneNode scope = model.filters.add(results, ui, this::interactive, () -> !model.operating.get(),
-                () -> model.selected.get() == null && PanelStyle.panelWidth(page) >= PanelStyle.em(page) * 51);
+            // 工具栏只按窗口宽度排布；展开详情、筛选或滚动结果都不改变搜索与收藏的位置。
+            SceneNode scope = model.filters.add(section, ui, this::interactive, () -> !model.operating.get(),
+                () -> PanelStyle.panelWidth(page) >= PanelStyle.em(page) * 51);
             button(scope, "refresh", PanelStyle.ActionStyle.STANDARD, () -> !model.loading.get(), () -> {
                 client.covers().refresh();
                 model.refresh();
             });
+            SceneNode list = PanelStyle.full(PanelStyle.column()), detail = PanelStyle.full(PanelStyle.column());
+            split(section, list, detail, () -> model.selected.get() != null);
+            SceneNode results = PanelStyle.column().gap(12);
+            SceneScrollArea.Area scroll = SceneScrollArea.create(page, results);
+            list.add(scroll.node());
+            SceneScrollViewport viewport = SceneScrollViewport.of(page, scroll.viewport(SceneNode.Axis.COLUMN));
             ui.text(results, () -> {
                 if (!model.ready.get()) return model.availability();
-                if (model.loading.get()) return ToolText.trackedText("loading");
+                if (model.loading.get() && model.results.get().cards.isEmpty()) return ToolText.trackedText("loading");
                 return model.queryProblem.get();
             }, true);
             model.filters.empty(results, ui, () -> {
@@ -383,7 +387,7 @@ final class LibraryPage {
             SceneNode slot = imageSlot(() -> client.covers().image(card.get().identity));
             slot.bind(NodeBinding.value(() -> {
                 int em = PanelStyle.em(page);
-                if (model.selected.get() != null || PanelStyle.shortViewport(page)) return em * 5;
+                if (PanelStyle.shortViewport(page)) return em * 5;
                 return Math.min(em * 10, page.viewportHeight().get() / 9);
             }, (node, height) -> node.size(Size.fill(1), Size.fixed(height))));
             return slot;
@@ -475,45 +479,38 @@ final class LibraryPage {
         private void instances(SceneNode panel) {
             SceneNode section = section(panel, true);
             SceneNode list = PanelStyle.full(PanelStyle.column()), detail = PanelStyle.full(PanelStyle.column());
+            SceneNode rows = PanelStyle.column();
+            SceneScrollArea.Area scroll = SceneScrollArea.create(page, rows);
+            SceneScrollViewport viewport = SceneScrollViewport.of(page, scroll.viewport(SceneNode.Axis.COLUMN));
+            // 筛选栏在主从布局之外，开关详情不让编辑框换行或挪位。
+            instanceFilters(section, viewport);
             split(section, list, detail, () -> model.selectedInstance.get() != null);
-            SceneNode rows = ui.scrollContent(list);
-            ui.label(rows, "instances_empty", true)
-                .bind(
-                    NodeBinding.value(
-                        () -> model.instances.get()
-                            .isEmpty(),
-                        SceneNode::visible));
-            SceneNode entries = ui.grid(18);
+            list.add(scroll.node());
+            ui.text(rows, () -> {
+                if (!model.visibleInstances().isEmpty()) return "";
+                return ToolText.trackedText(model.instances.get().isEmpty() ? "instances_empty" : "instance_no_results");
+            }, true);
+            SceneNode entries = ui.grid(21).bind(NodeBinding.value(() -> {
+                int count = Math.max(1, model.visibleInstances().size());
+                return Size.fill(1).bounds(1, PanelStyle.em(page) * 29 * count);
+            }, (node, width) -> node.size(width, Size.natural())));
             rows.add(entries);
-            entries.bind(NodeBinding.repeat(model::visibleInstances, facts -> facts.id, facts -> {
-                SceneNode content = PanelStyle.column().gap(3);
-                ui.ellipsis(content, () -> model.blueprintName(facts.get()), false);
-                ui.ellipsis(content, () -> instanceTitle(facts.get()), false);
-                ui.ellipsis(content, () -> anchor(facts.get()), true);
-                ui.text(content, () -> instanceStatus(facts.get()), true);
-                SceneNode tile = PanelStyle.column();
-                SceneNode owner = ui.card(tile).gap(6).axis(SceneNode.Axis.ROW);
-                ui.entry(owner, () -> instanceTitle(facts.get()), content,
-                    () -> facts.get().id.equals(model.selectedInstance.get()),
-                    SceneCommand.of(this::interactive, () -> model.selectInstance(facts.get().id)))
-                    .size(Size.fill(1), Size.natural());
-                ui.rowAction(owner, "instance_open_now",
-                    () -> ToolText.trackedText("instance_open_named", instanceTitle(facts.get())),
-                    SceneCommand.of(() -> interactive() && model.local(facts.get()), () -> {
-                        model.selectInstance(facts.get().id);
-                        openInstance(InstancePanel.Section.BUILD);
-                    }));
-                return tile;
-            }));
+            entries.bind(NodeBinding.repeat(model::visibleInstances, facts -> facts.id, this::instanceTile));
             list.add(ScenePagination.create(page, page.theme(),
                 () -> ToolText.trackedText("instance_pages", model.instancePage.get() + 1, model.lastInstancePage() + 1),
                 () -> ToolText.trackedText("previous_page"),
-                SceneCommand.of(() -> interactive() && model.instancePage.get() > 0, () -> model.turnInstances(-1)),
+                SceneCommand.of(() -> interactive() && model.instancePage.get() > 0, () -> {
+                    viewport.moveToPixels(0);
+                    model.turnInstances(-1);
+                }),
                 () -> ToolText.trackedText("next_page"),
                 SceneCommand.of(() -> interactive() && model.instancePage.get() < model.lastInstancePage(),
-                    () -> model.turnInstances(1)))
+                    () -> {
+                        viewport.moveToPixels(0);
+                        model.turnInstances(1);
+                    }))
                 .bind(NodeBinding.value(() -> model.lastInstancePage() > 0, SceneNode::visible)));
-            SceneNode body = ui.scrollContent(detail);
+            SceneNode body = ui.scrollingPane(detail, 1);
             SceneNode heading = ui.bar(body);
             ui.heading(PanelStyle.cell(heading), "instance_detail");
             button(heading, "back_list", PanelStyle.ActionStyle.QUIET, () -> true, () -> {
@@ -523,13 +520,27 @@ final class LibraryPage {
             heading.add(ui.projectionSwitch(() -> {
                 InstanceView view = model.projection(model.instance());
                 return view != null && view.enabled;
-            }, () -> interactive() && model.projection(model.instance()) != null, model::showProjection)
+            }, () -> interactive() && model.projection(model.instance()) != null,
+                enabled -> model.showProjection(model.instance(), enabled))
                 .bind(NodeBinding.value(model::currentDimension, SceneNode::visible)));
-            ui.ellipsis(body, () -> model.blueprintName(model.instance()), false);
-            ui.text(body, () -> model.instance() == null ? "" : instanceTitle(model.instance()), false);
-            ui.text(body, () -> model.instance() == null ? "" : anchor(model.instance()), true);
-            ui.text(body, () -> model.instance() == null ? "" : size(model.instance()), true);
-            ui.text(body, () -> InstanceExtent.range(ToolText::trackedText, model.instance()), true);
+            SceneNode summary = PanelStyle.column().gap(3);
+            body.add(summary);
+            ui.strong(summary, () -> model.instance() == null ? "" : instanceTitle(model.instance()), 1.05f);
+            ui.text(summary, () -> model.instance() == null || model.blueprintName(model.instance()).isEmpty()
+                ? "" : size(model.instance()), false);
+            ui.text(summary, () -> model.instance() == null ? ""
+                : anchor(model.instance()) + (model.currentDimension() ? " · " + instanceLocation(model.instance()) : ""), true);
+            ui.text(summary, () -> InstanceExtent.range(ToolText::trackedText, model.instance()), true);
+            ui.text(summary, () -> model.instance() == null ? ""
+                : ToolText.trackedText("instance", model.instance().id, model.instance().dimension), true);
+            SceneNode actions = ui.actions(body);
+            actions.bind(NodeBinding.value(model::currentDimension, SceneNode::visible));
+            button(actions, "tab_materials", PanelStyle.ActionStyle.STANDARD, model::currentDimension,
+                () -> openInstance(InstancePanel.Section.MATERIALS));
+            button(actions, "tab_position", PanelStyle.ActionStyle.STANDARD, model::currentDimension,
+                () -> openInstance(InstancePanel.Section.POSITION));
+            button(actions, "open_instance", PanelStyle.ActionStyle.PRIMARY, model::currentDimension,
+                () -> openInstance(InstancePanel.Section.BUILD));
             ConstructionOverview.add(body, ui, ToolText::trackedText, () -> model.construction(model.instance()));
             ui.text(
                 body,
@@ -553,6 +564,7 @@ final class LibraryPage {
                     ? ToolText.trackedText("instance_other_dimension", model.instance().dimension)
                     : "",
                 true);
+            ui.separator(body);
             SceneNode management = ui.section(body, "interaction_remove_title", "interaction_remove_hint");
             management.bind(NodeBinding.value(model::currentDimension, SceneNode::visible));
             ui.text(
@@ -567,18 +579,80 @@ final class LibraryPage {
                 PanelStyle.ActionStyle.DANGER,
                 model::canRemove,
                 () -> model.removeConfirm.set(model.selectedInstance.get()));
-            SceneNode actions = ui.bar(ui.footer(detail));
-            PanelStyle.cell(actions);
-            button(actions, "tab_materials", PanelStyle.ActionStyle.STANDARD, model::currentDimension,
-                () -> openInstance(InstancePanel.Section.MATERIALS));
-            button(actions, "tab_position", PanelStyle.ActionStyle.STANDARD, model::currentDimension,
-                () -> openInstance(InstancePanel.Section.POSITION));
-            button(
-                actions,
-                "open_instance",
-                PanelStyle.ActionStyle.PRIMARY,
-                model::currentDimension,
-                () -> openInstance(InstancePanel.Section.BUILD));
+        }
+
+        private void instanceFilters(SceneNode section, SceneScrollViewport viewport) {
+            SceneNode tools = PanelStyle.row(section).bind(NodeBinding.value(() -> PanelStyle.panelWidth(page)
+                >= PanelStyle.em(page) * 32 ? SceneNode.Axis.ROW : SceneNode.Axis.COLUMN, SceneNode::axis));
+            Runnable restart = () -> {
+                viewport.moveToPixels(0);
+                model.restartInstances();
+            };
+            SceneSearchField.View field = SceneSearchField.create(page, model.instanceSearch, page.theme(), submission -> {
+                if (model.instanceSearch.accept(submission, submission.text)) restart.run();
+            }, SceneTextField.SubmitPolicy.INPUT, () -> ToolText.trackedText("instance_search"),
+                () -> ToolText.trackedText("search_clear"), () -> {
+                    model.instanceSearch.reset("");
+                    restart.run();
+                });
+            field.editor.bind(NodeBinding.semantics(() -> SceneSemantics.builder()
+                .name(ToolText.trackedText("instance_search")).build()));
+            tools.add(field.node.size(Size.fill(1), Size.natural())
+                .bind(NodeBinding.value(() -> !model.operating.get(), SceneNode::enabled)));
+            SceneNode tabs = ui.tabs(tools);
+            instanceScope(tabs, "library_all", false, restart);
+            instanceScope(tabs, "instance_local", true, restart);
+        }
+
+        private void instanceScope(SceneNode tabs, String key, boolean local, Runnable restart) {
+            ui.choice(tabs, () -> ToolText.trackedText(key), () -> model.localOnly.get() == local,
+                SceneCommand.of(this::interactive, () -> {
+                    if (model.localOnly.get() == local) return;
+                    model.localOnly.set(local);
+                    restart.run();
+                }));
+        }
+
+        private SceneNode instanceTile(ReadableSignal<InstanceFacts> facts) {
+            SceneNode tile = PanelStyle.column();
+            SceneNode owner = ui.bar(ui.tile(tile));
+            SceneNode content = PanelStyle.column().gap(3);
+            ui.strong(content, () -> instanceTitle(facts.get()), 1);
+            ui.ellipsis(content, () -> anchor(facts.get()), false);
+            ui.ellipsis(content, () -> {
+                String status = instanceStatus(facts.get());
+                return instanceLocation(facts.get()) + (status.isEmpty() ? "" : " · " + status);
+            }, true);
+            ReadableSignal<String> name = () -> instanceTitle(facts.get()) + " · " + anchor(facts.get());
+            SceneNode entry = ui.entry(owner, name, content, () -> facts.get().id.equals(model.selectedInstance.get()),
+                SceneCommand.of(this::interactive, () -> model.selectInstance(facts.get().id)))
+                .padding(3)
+                .size(Size.fill(1), Size.natural());
+            SceneTooltip.attach(page, entry, () -> SceneTooltip.Content.text(name.get()));
+            ReadableSignal<Boolean> local = () -> model.local(facts.get());
+            ReadableSignal<Boolean> shown = () -> {
+                InstanceView view = model.projection(facts.get());
+                return view != null && view.enabled;
+            };
+            // 同一行按图标和按钮本身的宽度保留操作区，剩余宽度交给可收缩的名称。
+            owner.add(VisibilityButton.create(page, shown,
+                () -> ToolText.trackedText(shown.get() ? "instance_hide" : "instance_show") + " · " + name.get(),
+                SceneCommand.of(() -> interactive() && model.projection(facts.get()) != null,
+                    () -> model.showProjection(facts.get(), !shown.get())))
+                .bind(NodeBinding.value(local, SceneNode::visible)));
+            SceneNode open = ui.button(owner, () -> ToolText.trackedText("instance_open_now"),
+                PanelStyle.ActionStyle.STANDARD, SceneCommand.of(() -> interactive() && local.get(), () -> {
+                    model.selectInstance(facts.get().id);
+                    openInstance(InstancePanel.Section.BUILD);
+                })).bind(NodeBinding.value(local, SceneNode::visible));
+            SceneTooltip.attach(page, open, () -> SceneTooltip.Content.text(
+                ToolText.trackedText("instance_open_named", name.get())));
+            return tile;
+        }
+
+        private String instanceLocation(InstanceFacts facts) {
+            if (!model.local(facts)) return ToolText.trackedText("instance_dimension", facts.dimension);
+            return ToolText.trackedText("instance_distance", model.distance(facts));
         }
 
         private String instanceStatus(InstanceFacts facts) {
@@ -599,6 +673,8 @@ final class LibraryPage {
             SceneNode body = PanelStyle.full(PanelStyle.column())
                 .scrollable(true)
                 .clip(true);
+            ui.text(body, () -> model.instance() == null ? ""
+                : instanceTitle(model.instance()) + " · " + anchor(model.instance()), false);
             ui.text(
                 body,
                 () -> model.selectedInstance.get() == null ? ""
@@ -699,7 +775,8 @@ final class LibraryPage {
         }
 
         private String instanceTitle(InstanceFacts facts) {
-            return ToolText.trackedText("instance", PanelStyle.shortId(facts.id), facts.dimension);
+            String name = model.blueprintName(facts);
+            return name.isEmpty() ? size(facts) : name;
         }
 
         private String anchor(InstanceFacts facts) {

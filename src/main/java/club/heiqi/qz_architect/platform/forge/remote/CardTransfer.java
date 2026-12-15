@@ -95,8 +95,8 @@ public final class CardTransfer {
         this.storageLimit = maxStorageBytes;
     }
 
-    public void upload(BlueprintIdentity id, Consumer<Outcome<BlueprintIdentity>> reply) {
-        enqueue(true, index, id, reply);
+    void upload(BlueprintIndex source, BlueprintIdentity id, Consumer<Outcome<BlueprintIdentity>> reply) {
+        enqueue(true, source, id, reply);
     }
 
     void download(BlueprintIndex destination, BlueprintIdentity id, Consumer<Outcome<BlueprintIdentity>> reply) {

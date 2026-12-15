@@ -50,7 +50,7 @@ final class GraphWorkspace implements GraphCanvas.Actions {
     GraphWorkspace(ScenePageContext page, PanelStyle ui, ClientRuntime client, GraphDraft draft,
         ModelParameters site, ModelSamples samples, Signal<Boolean> busy, Signal<String> feedback,
         Signal<Integer> progress, int height, BiConsumer<Geometry, String> publish, Consumer<Boolean> survey,
-        Consumer<ModelSurvey.PathEdit> editPath, Runnable quick, Runnable close) {
+        Consumer<ModelSurvey.PathEdit> editPath, SceneNode panel) {
         this.page = page;
         this.ui = ui;
         this.client = client;
@@ -66,12 +66,6 @@ final class GraphWorkspace implements GraphCanvas.Actions {
         inspector = new GraphInspector(this);
         detail = page.domain().signal(Collections.emptyList());
         parameters = page.domain().signal(draft.parameters);
-        SceneNode panel = PanelStyle.full(PanelStyle.column());
-        ui.surface(panel);
-        SceneNode tools = PanelStyle.row(4).size(Size.natural(), Size.natural());
-        button(tools, "graph_quick", quick);
-        button(tools, "graph_assets", inspector::assets);
-        ui.titleBar(panel, () -> text("graph_editor"), () -> draft.name.text().get().trim(), tools, close);
         SceneNode workspace = ui.inset(PanelStyle.full(PanelStyle.column())).gap(12);
         panel.add(workspace);
         controls(ui.actions(workspace));
@@ -116,7 +110,6 @@ final class GraphWorkspace implements GraphCanvas.Actions {
         } else {
             showSelection();
         }
-        page.mountOwned(ui.window(panel, close));
     }
 
     private void controls(SceneNode bar) {
@@ -129,6 +122,7 @@ final class GraphWorkspace implements GraphCanvas.Actions {
         });
         button(bar, "graph_outline", inspector::outline);
         button(bar, "graph_presets", inspector::presets);
+        button(bar, "graph_assets", inspector::assets);
         button(bar, "model_material", inspector::materials);
         button(bar, "graph_site", inspector::site);
         commandButton(bar, "graph_undo", draft.undoable, () -> history(false));

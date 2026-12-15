@@ -21,7 +21,12 @@ final class PathControls {
 
     static void add(PanelStyle ui, SceneNode parent, ReadableSignal<Boolean> busy, ReadableSignal<Form> current,
         Consumer<Form> select) {
-        SceneNode row = ui.actions(parent);
+        add(ui, parent, parent, busy, current, select);
+    }
+
+    static void add(PanelStyle ui, SceneNode parent, SceneNode controls, ReadableSignal<Boolean> busy,
+        ReadableSignal<Form> current, Consumer<Form> select) {
+        SceneNode row = ui.actions(controls);
         for (Form form : Form.values()) {
             String key = "model_curve_" + form.name().toLowerCase(Locale.ROOT);
             ui.choice(row, () -> ToolText.trackedText(key), () -> current.get() == form,

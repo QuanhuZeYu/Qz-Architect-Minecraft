@@ -1,14 +1,20 @@
 package club.heiqi.qz_architect.client.ui;
 
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.entity.player.EntityPlayer;
+import net.minecraft.util.ChunkCoordinates;
+import net.minecraft.util.MathHelper;
 import net.minecraft.world.World;
 
+import club.heiqi.qz_architect.QzArchitect;
 import club.heiqi.qz_architect.client.ClientRuntime;
 import club.heiqi.qz_architect.client.InstanceView;
 import club.heiqi.qz_architect.client.ToolController;
@@ -18,8 +24,10 @@ import club.heiqi.qz_architect.core.instance.InstanceSnapshot;
 import club.heiqi.qz_architect.core.library.BlueprintFileName;
 import club.heiqi.qz_architect.core.library.BlueprintMarks;
 import club.heiqi.qz_architect.core.library.BlueprintSummary;
+import club.heiqi.qz_architect.core.space.SpatialTransform;
 import club.heiqi.qz_architect.core.tool.ToolSession;
 import club.heiqi.qz_architect.platform.forge.ToolAction;
+import club.heiqi.uilib.ui.reactive.ReadableSignal;
 import club.heiqi.uilib.ui.reactive.Signal;
 import club.heiqi.uilib.ui.scene.edit.SceneEditState;
 import club.heiqi.uilib.ui.scene.host.ScenePageContext;
@@ -32,6 +40,10 @@ final class LibraryBrowser implements AutoCloseable {
         Collections.emptyList(), Collections.emptyList(), null);
     final Signal<ToolSession.LibraryPage> results;
     final Signal<InstanceSnapshot> instances;
+    final SceneEditState instanceSearch;
+    final Signal<Boolean> localOnly;
+    private final Signal<ChunkCoordinates> origin;
+    private final ReadableSignal<List<InstanceFacts>> matches;
     private final Signal<Map<UUID, ConstructionStatus>> constructions;
     final Signal<BlueprintSummary> selected;
     final Signal<UUID> selectedInstance, removeConfirm;
@@ -70,6 +82,10 @@ final class LibraryBrowser implements AutoCloseable {
         session = client.session();
         results = page.domain().signal(EMPTY);
         instances = page.domain().signal(InstanceSnapshot.empty());
+        instanceSearch = new SceneEditState(page.domain(), "");
+        localOnly = page.domain().signal(false);
+        origin = page.domain().signal(playerCell());
+        matches = page.domain().computed(page.scope(), this::matchingInstances);
         constructions = page.domain()
             .signal(Collections.emptyMap());
         selected = page.domain()
@@ -135,16 +151,11 @@ final class LibraryBrowser implements AutoCloseable {
         ready.set(session != null && session.ready());
         sessionProblem.set(session == null ? "" : session.problem());
         InstanceSnapshot snapshot = session == null ? InstanceSnapshot.empty() : session.instances();
-        if (snapshot != instances.get()) {
+        ChunkCoordinates cell = playerCell();
+        if (snapshot != instances.get() || !cell.equals(origin.get())) {
+            origin.set(cell);
             instances.set(snapshot);
-            InstanceFacts current = instance();
-            if (current != null) {
-                reveal(current);
-            } else {
-                if (instancePage.get() > lastInstancePage()) instancePage.set(lastInstancePage());
-                selectedInstance.set(null);
-                removeConfirm.set(null);
-            }
+            reconcileInstances();
         }
         if (!wasReady && ready.get()) pending = true;
         // 把同一次轮询前的多次输入合并成一次读取。
@@ -233,6 +244,7 @@ final class LibraryBrowser implements AutoCloseable {
             }
         }
         results.set(reply.value);
+        if (!instanceSearch.text().get().isEmpty()) reconcileInstances();
         cardPage.set(requestedPage);
         showCard(replacement, saved);
     }
@@ -438,18 +450,73 @@ final class LibraryBrowser implements AutoCloseable {
         return id == null ? null : instances.get().find(id);
     }
 
-    private void reveal(InstanceFacts facts) {
-        instancePage.set(instances.get().indexOf(facts) / INSTANCE_PAGE_SIZE);
+    private ChunkCoordinates playerCell() {
+        return new ChunkCoordinates(MathHelper.floor_double(player.posX), MathHelper.floor_double(player.boundingBox.minY),
+            MathHelper.floor_double(player.posZ));
+    }
+
+    long distance(InstanceFacts facts) {
+        return Math.round(Math.sqrt(distanceSquared(facts, origin.get())));
+    }
+
+    private double distanceSquared(InstanceFacts facts, ChunkCoordinates cell) {
+        if (!local(facts)) return Double.POSITIVE_INFINITY;
+        double x = (double) facts.transform.anchor(SpatialTransform.Axis.X) - cell.posX;
+        double y = (double) facts.transform.anchor(SpatialTransform.Axis.Y) - cell.posY;
+        double z = (double) facts.transform.anchor(SpatialTransform.Axis.Z) - cell.posZ;
+        return x * x + y * y + z * z;
+    }
+
+    private List<InstanceFacts> matchingInstances() {
+        boolean currentOnly = localOnly.get();
+        String query = instanceSearch.text().get().trim().toLowerCase(Locale.ROOT);
+        String position = query.replaceAll("[,， ]+", " ").trim();
+        List<InstanceFacts> rows = new ArrayList<>();
+        for (InstanceFacts facts : instances.get()) {
+            if (currentOnly && !local(facts)) continue;
+            if (!query.isEmpty() && !matchesInstance(facts, query, position)) continue;
+            rows.add(facts);
+        }
+        // 同距离及异维度沿用快照顺序，不拿不同世界的坐标比较远近。
+        ChunkCoordinates cell = origin.get();
+        rows.sort(Comparator.comparingDouble(facts -> distanceSquared(facts, cell)));
+        return rows;
+    }
+
+    private boolean matchesInstance(InstanceFacts facts, String query, String position) {
+        if (blueprintName(facts).toLowerCase(Locale.ROOT).contains(query)
+            || facts.id.toString().contains(query) || facts.content.id.toString().contains(query)) return true;
+        String coordinates = facts.transform.anchor(SpatialTransform.Axis.X) + " "
+            + facts.transform.anchor(SpatialTransform.Axis.Y) + " " + facts.transform.anchor(SpatialTransform.Axis.Z);
+        return !position.isEmpty() && coordinates.contains(position);
+    }
+
+    void restartInstances() {
+        instancePage.set(0);
+        selectedInstance.set(null);
+        removeConfirm.set(null);
+    }
+
+    private void reconcileInstances() {
+        InstanceFacts current = instance();
+        int index = current == null ? -1 : matches.get().indexOf(current);
+        if (index >= 0) {
+            instancePage.set(index / INSTANCE_PAGE_SIZE);
+        } else {
+            instancePage.set(Math.min(instancePage.get(), lastInstancePage()));
+            selectedInstance.set(null);
+            removeConfirm.set(null);
+        }
     }
 
     List<InstanceFacts> visibleInstances() {
-        List<InstanceFacts> values = instances.get();
+        List<InstanceFacts> values = matches.get();
         int start = Math.min(instancePage.get() * INSTANCE_PAGE_SIZE, values.size());
         return values.subList(start, start + Math.min(INSTANCE_PAGE_SIZE, values.size() - start));
     }
 
     int lastInstancePage() {
-        return Math.max(0, instances.get().size() - 1) / INSTANCE_PAGE_SIZE;
+        return Math.max(0, matches.get().size() - 1) / INSTANCE_PAGE_SIZE;
     }
 
     void turnInstances(int direction) {
@@ -499,7 +566,8 @@ final class LibraryBrowser implements AutoCloseable {
                     client.toolMotion().play(ToolAction.PLACE);
                     selectInstance(placedId, false);
                     if (currentDimension()) {
-                        reveal(instance());
+                        instanceSearch.reset("");
+                        reconcileInstances();
                         onPlaced.run();
                     }
                 } else {
@@ -515,13 +583,10 @@ final class LibraryBrowser implements AutoCloseable {
         }
     }
 
-    /** 仅用本次图库查询已核验的身份；远端独有或本页未命中时仍按实例编号辨认。 */
+    /** 改名和重扫后随图库回执重取名称，不受当前图库分页或分类限制。 */
     String blueprintName(InstanceFacts facts) {
-        if (facts == null) return "";
-        for (BlueprintSummary card : results.get().cards) {
-            if (card.identity.equals(facts.content)) return card.name;
-        }
-        return "";
+        results.get();
+        return facts == null ? "" : QzArchitect.proxy.instanceName(session, facts.content);
     }
 
     ConstructionStatus construction(InstanceFacts facts) {
@@ -540,10 +605,11 @@ final class LibraryBrowser implements AutoCloseable {
         return local(facts) ? client.workspace().view(facts.id) : null;
     }
 
-    void showProjection(boolean enabled) {
-        InstanceFacts facts = instance();
+    void showProjection(InstanceFacts facts, boolean enabled) {
         InstanceView view = projection(facts);
-        if (actionable() && view != null) client.workspace().configure(facts.id, view.enabled(enabled));
+        if (actionable() && view != null && session.instances().find(facts.id) == facts) {
+            client.workspace().configure(facts.id, view.enabled(enabled));
+        }
     }
 
     boolean canRemove() {

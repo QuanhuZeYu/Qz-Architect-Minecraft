@@ -15,6 +15,7 @@ import club.heiqi.uilib.ui.scene.control.SceneTextField;
 import club.heiqi.uilib.ui.scene.control.SceneTooltip;
 import club.heiqi.uilib.ui.scene.edit.SceneEditState;
 import club.heiqi.uilib.ui.scene.host.ScenePageContext;
+import club.heiqi.uilib.ui.scene.layout.SceneLayouts;
 import club.heiqi.uilib.ui.scene.layout.Size;
 import club.heiqi.uilib.ui.scene.node.SceneNode;
 import club.heiqi.uilib.ui.scene.runtime.NodeBinding;
@@ -56,9 +57,11 @@ final class LibraryFilters {
             });
         field.editor.bind(NodeBinding.semantics(() -> SceneSemantics.builder()
             .name(ToolText.trackedText("search")).build()));
-        tools.add(field.node.size(Size.fill(1), Size.natural()).bind(NodeBinding.value(enabled, SceneNode::enabled)));
+        field.node.size(Size.fill(1), Size.natural()).bind(NodeBinding.value(enabled, SceneNode::enabled));
         SceneTooltip.attach(page, field.node, () -> SceneTooltip.Content.text(ToolText.trackedText("library_search_hint")));
-        SceneNode scope = ui.actions(tools).size(Size.natural(), Size.natural());
+        // 分类可以独占一行，搜索与筛选只在连最小搜索宽度也放不下时才分行。
+        SceneNode scope = SceneLayouts.wrap(8).size(Size.natural(), Size.natural());
+        tools.add(SceneLayouts.split(field.node, scope, () -> new SceneLayouts.SplitOptions(PanelStyle.em(page) * 10, 8)));
         SceneNode filter = ui.tabs(scope);
         ui.choice(filter, () -> ToolText.trackedText("library_all"), () -> !favoritesOnly.get(),
             SceneCommand.of(interactive::get, () -> filter(false)));

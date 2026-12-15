@@ -20,12 +20,13 @@ import club.heiqi.qz_architect.core.library.BlueprintIdentity;
 import club.heiqi.qz_architect.core.library.BlueprintSummary;
 import club.heiqi.qz_architect.core.model.Geometry;
 import club.heiqi.qz_architect.core.model.ModelBlueprint;
-import club.heiqi.qz_architect.core.model.ModelCompiler;
 import club.heiqi.qz_architect.core.model.ModelCurve;
+import club.heiqi.qz_architect.core.model.ModelForms;
 import club.heiqi.qz_architect.core.model.ModelGraph;
 import club.heiqi.qz_architect.core.model.ModelRecipe;
 import club.heiqi.qz_architect.core.model.ModelShape;
 import club.heiqi.qz_architect.core.tool.ToolSession;
+import club.heiqi.qz_architect.platform.forge.LocalCards.Destination;
 import club.heiqi.qz_architect.platform.forge.ToolAction;
 import club.heiqi.uilib.ui.host.minecraft.MinecraftSceneScreen;
 import club.heiqi.uilib.ui.reactive.ReadableSignal;
@@ -36,7 +37,7 @@ import club.heiqi.uilib.ui.scene.layout.Size;
 import club.heiqi.uilib.ui.scene.node.SceneNode;
 import club.heiqi.uilib.ui.scene.runtime.NodeBinding;
 
-/** 几何卡同时保存可编辑的定义和本次求值的成品。修改后另发新卡，既有投影保持不变。 */
+/** 快速铺设直接投影选定形体；几何节点显式保存可编辑的蓝图。两者共用现场坐标与建材。 */
 final class ModelPage {
 
     private final ClientRuntime client;
@@ -47,7 +48,7 @@ final class ModelPage {
     private final ModelParameters parameters;
     private final ModelSamples samples;
     private GraphDraft draft;
-    private boolean nodes;
+    private final Signal<Boolean> nodes;
     private int cornerX, cornerZ;
 
     private ModelPage(ClientRuntime client, Minecraft mc, MovingObjectPosition hit, long[] target) {
@@ -56,6 +57,7 @@ final class ModelPage {
         world = mc.theWorld;
         player = mc.thePlayer;
         dimension = player.dimension;
+        nodes = client.uiDomain().signal(false);
         samples = new ModelSamples(client.uiDomain(), player, hit);
         parameters = new ModelParameters(client.uiDomain(), target);
     }
@@ -93,7 +95,7 @@ final class ModelPage {
                 draft.parameters = true;
                 draft.variant = true;
                 model.draft = draft;
-                model.nodes = true;
+                model.nodes.set(true);
                 model.show(origin);
             } catch (RuntimeException error) {
                 failure.accept(error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage());
@@ -102,7 +104,7 @@ final class ModelPage {
     }
 
     private ModelSurvey.PathEdit route(ModelSurvey.PathEdit edit) {
-        if (!nodes) return edit.onPath(parameters.curve.get(), parameters.closed.get());
+        if (!nodes.get()) return edit.onPath(parameters.curve.get(), parameters.closed.get());
         ModelGraph.Node path = draft.pathNode();
         if (path == null) return edit;
         return edit.onPath(PathControls.form(path.value("curve")), "1".equals(path.value("closed")));
@@ -179,11 +181,15 @@ final class ModelPage {
 
     private final class Surface implements AutoCloseable {
 
+        private final ScenePageContext page;
+        private final PanelStyle ui;
+        private final Signal<List<SceneNode>> graph;
         private final ReadableSignal<ModelPlacement> placement;
         private final Signal<Boolean> busy;
         private final Signal<String> feedback;
         private final Signal<Integer> progress;
         private ModelBlueprint generating;
+        private Destination destination;
         private BlueprintIdentity placing;
         private long[] target;
         private boolean closed;
@@ -193,21 +199,31 @@ final class ModelPage {
             busy = page.domain().signal(false);
             feedback = page.domain().signal("");
             progress = page.domain().signal(-1);
-            PanelStyle ui = new PanelStyle(page, ToolText::trackedText, ToolMark.MODEL, true);
+            this.page = page;
+            ui = new PanelStyle(page, ToolText::trackedText, ToolMark.MODEL, true);
             placement = parameters.placement(page);
-            if (nodes) {
-                new GraphWorkspace(page, ui, client, draft, parameters, samples, busy, feedback, progress,
-                    world.getHeight(), this::publish, this::survey, this::editPath, () -> switchView(false), this::leave);
-                return;
-            }
             SceneNode panel = PanelStyle.full(PanelStyle.column());
             ui.surface(panel);
-            SceneNode tools = PanelStyle.row(6).size(Size.natural(), Size.natural());
-            ui.button(tools, () -> ToolText.trackedText("graph_editor"), PanelStyle.ActionStyle.STANDARD,
+            SceneNode tools = PanelStyle.row(0).size(Size.natural(), Size.natural());
+            SceneNode modes = ui.tabs(tools);
+            ui.choice(modes, () -> ToolText.trackedText("graph_quick"), () -> !nodes.get(),
+                SceneCommand.of(() -> !busy.get(), () -> switchView(false)));
+            ui.choice(modes, () -> ToolText.trackedText("graph_editor"), nodes,
                 SceneCommand.of(() -> !busy.get(), () -> switchView(true)));
-            ui.titleBar(panel, () -> ToolText.trackedText("model"),
-                () -> ToolText.trackedText("model_origin", parameters.start[0], parameters.start[1], parameters.start[2]),
+            ui.titleBar(panel, () -> ToolText.trackedText("model"), () -> nodes.get() ? draft.name.text().get().trim()
+                : ToolText.trackedText("model_origin", parameters.start[0], parameters.start[1], parameters.start[2]),
                 tools, this::leave);
+            SceneNode quick = PanelStyle.full(PanelStyle.column()).gap(0);
+            panel.add(quick.bind(NodeBinding.value(() -> !nodes.get(), SceneNode::visible)));
+            buildQuick(quick);
+            graph = page.domain().signal(Collections.emptyList());
+            panel.add(PanelStyle.full(PanelStyle.column()).gap(0).bind(NodeBinding.ownedChildren(graph))
+                .bind(NodeBinding.value(nodes, SceneNode::visible)));
+            if (nodes.get()) ensureGraph();
+            page.mountOwned(ui.window(panel, this::leave));
+        }
+
+        private void buildQuick(SceneNode panel) {
             SceneNode layout = ui.inset(PanelStyle.full(PanelStyle.row(panel))).gap(12);
             layout.bind(NodeBinding.value(() -> PanelStyle.panelWidth(page) < PanelStyle.em(page) * 42
                 ? SceneNode.Axis.COLUMN : SceneNode.Axis.ROW, SceneNode::axis));
@@ -236,9 +252,8 @@ final class ModelPage {
                 return shape == null ? "" : parameters.name() + "   ·   "
                     + ToolText.trackedText("model_blocks", ConstructionText.count(shape.blocks));
             }, false);
-            ui.button(actions, () -> ToolText.trackedText("model_preview"), PanelStyle.ActionStyle.PRIMARY,
+            ui.button(actions, () -> ToolText.trackedText("model_place"), PanelStyle.ActionStyle.PRIMARY,
                 SceneCommand.of(() -> !busy.get() && placement.get() != null && problem().isEmpty(), this::submit));
-            page.mountOwned(ui.window(panel, this::leave));
         }
 
         private ModelShape shape() {
@@ -287,37 +302,41 @@ final class ModelPage {
             leave();
         }
 
-        private void switchView(boolean graph) {
-            if (closed || !current() || busy.get()) return;
-            if (graph && draft == null) {
+        private void switchView(boolean editGraph) {
+            if (closed || !current() || busy.get() || editGraph == nodes.get()) return;
+            // 同一屏幕只切正文，页签和鼠标始终在原处，同时保留画布、滚动与撤销栈。
+            if (editGraph) ensureGraph();
+            feedback.set("");
+            nodes.set(editGraph);
+        }
+
+        private void ensureGraph() {
+            if (!graph.get().isEmpty()) return;
+            if (draft == null) {
                 draft = new GraphDraft(client.uiDomain(), GraphPresets.from(parameters), parameters.name());
                 draft.cornerX = cornerX;
                 draft.cornerZ = cornerZ;
             }
-            nodes = graph;
-            leave();
-            show();
+            SceneNode panel = PanelStyle.full(PanelStyle.column()).gap(0);
+            new GraphWorkspace(page, ui, client, draft, parameters, samples, busy, feedback, progress,
+                world.getHeight(), this::publish, this::survey, this::editPath, panel);
+            graph.set(Collections.singletonList(panel));
         }
 
         private void submit() {
-            if (closed || !current()) return;
-            ModelShape shape = shape();
-            ModelSamples.Sample sample = samples.main.get();
-            String name = ToolText.text("model_name", parameters.name(), shape.sizeX, shape.sizeY, shape.sizeZ, sample.name());
-            try {
-                ModelGraph graph = GraphPresets.from(parameters);
-                Geometry geometry = new ModelCompiler().compile(graph, GraphDraft.relative(parameters), cornerX, cornerZ);
-                publish(graph, geometry, name);
-            } catch (IllegalArgumentException | ArithmeticException error) {
-                failed(error.getMessage());
-            }
+            ModelPlacement plan = placement.get();
+            if (closed || !current() || busy.get() || plan == null || !problem().isEmpty()) return;
+            ModelShape shape = plan.shape;
+            String name = ToolText.text("model_name", parameters.name(), shape.sizeX, shape.sizeY, shape.sizeZ,
+                samples.main.get().name());
+            // 直接消费右栏已核对的截面与落点，不再另编一张节点图重新计算坐标。
+            Geometry geometry = ModelForms.shape(shape, 0, 0, 0, (x, y, z, i) -> 0, (x, y, z, i) -> 1);
+            target = plan.target();
+            generate(new ModelBlueprint(player.getUniqueID(), name, geometry, samples.palette(), session::cardFile,
+                Collections.emptyList(), GraphDraft.PRESERVE, GraphDraft::transparent), Destination.PLACEMENT);
         }
 
         private void publish(Geometry geometry, String name) {
-            publish(draft.graph.get(), geometry, name);
-        }
-
-        private void publish(ModelGraph graph, Geometry geometry, String name) {
             if (closed || !current() || busy.get()) return;
             if (!GraphDraft.fits(geometry.bounds, parameters.start, world.getHeight())) {
                 feedback.set(ToolText.text("bounds"));
@@ -325,14 +344,19 @@ final class ModelPage {
             }
             target = GraphDraft.target(geometry.bounds, parameters.start);
             Interpretation[] palette = samples.palette();
-            ModelRecipe recipe = new ModelRecipe(graph, GraphDraft.relative(parameters), cornerX, cornerZ,
-                nodes ? draft.surface.get() : null, palette);
-            generating = new ModelBlueprint(player.getUniqueID(), name, geometry, palette, session::cardFile,
-                nodes ? draft.dependencies() : Collections.emptyList(), GraphDraft.PRESERVE, GraphDraft::transparent, recipe);
+            ModelRecipe recipe = new ModelRecipe(draft.graph.get(), GraphDraft.relative(parameters), draft.cornerX,
+                draft.cornerZ, draft.surface.get(), palette);
+            generate(new ModelBlueprint(player.getUniqueID(), name, geometry, palette, session::cardFile,
+                draft.dependencies(), GraphDraft.PRESERVE, GraphDraft::transparent, recipe), Destination.LIBRARY);
+        }
+
+        private void generate(ModelBlueprint model, Destination output) {
+            generating = model;
+            destination = output;
             busy.set(true);
-            feedback.set(ToolText.text("model_saving"));
+            feedback.set(ToolText.text(output == Destination.PLACEMENT ? "model_preparing" : "model_saving"));
             try {
-                QzArchitect.proxy.publishModel(session, generating, result -> client.post(() -> saved(result)));
+                QzArchitect.proxy.publishModel(session, model, output, result -> client.post(() -> saved(result)));
                 client.toolMotion().play(ToolAction.MODEL);
             } catch (IllegalArgumentException | IllegalStateException | RejectedExecutionException error) {
                 failed(error.getMessage());
@@ -364,12 +388,12 @@ final class ModelPage {
                 failed(result.error);
                 return;
             }
-            client.covers().captured(session, placing);
+            if (destination == Destination.LIBRARY) client.covers().captured(session, placing);
             ToolPanels.openInstance(client, result.value.id, "");
         }
 
         private void failed(String reason) {
-            feedback.set(placing == null ? reason : ToolText.text("model_saved_error", reason));
+            feedback.set(placing != null && destination == Destination.LIBRARY ? ToolText.text("model_saved_error", reason) : reason);
             generating = null;
             placing = null;
             progress.set(-1);

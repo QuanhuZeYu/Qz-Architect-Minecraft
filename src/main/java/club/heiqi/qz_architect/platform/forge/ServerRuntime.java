@@ -60,6 +60,7 @@ public final class ServerRuntime implements ToolSession.Backend {
     private final BooleanSupplier privateSingleplayer;
     private final DedicatedHost.Connection remote;
     private final BlueprintIndex cards;
+    private final PlacementSources placements;
     private final Path temporary;
     private static final int MAX_CAPTURE_JOBS = 8;
     // 元信息与保存、目录管理、捕获封装、建造和材料解算分别由独立后台工作者执行；队满时报告拒绝。
@@ -134,6 +135,7 @@ public final class ServerRuntime implements ToolSession.Backend {
         snapshotBudget = remote == null ? new SnapshotBudget(scheduler, 8L * 1024 * 1024) : remote.budget();
         driver = remote == null ? new ForgeJobDriver(scheduler, this::pump, this::checkpoint) : null;
         cards = remote == null ? new BlueprintIndex(libraryRoot) : new BlueprintIndex(libraryRoot, remote::storageLimit);
+        placements = remote == null ? new PlacementSources(root) : null;
         inbox = remote == null ? null : new CaptureInbox(root, cards);
         temporary = root.toAbsolutePath()
             .normalize()
@@ -164,6 +166,7 @@ public final class ServerRuntime implements ToolSession.Backend {
         final PlayerInstanceStore.LoadSession[] loading = { null };
         final BlueprintLibrary[] opening = { null };
         final BlueprintIndex.Scan scan = cards.scan();
+        PlacementSources.Opening sources = placements == null ? null : placements.new Opening();
         metadataWorker.executeSlices(() -> {
             if (closed) return true;
             try {
@@ -177,6 +180,7 @@ public final class ServerRuntime implements ToolSession.Backend {
                 if (loading[0] == null) loading[0] = store.beginLoad();
                 club.heiqi.qz_architect.core.instance.InstanceSnapshot restored = loading[0].advance(deadline);
                 if (restored == null) return false;
+                if (sources != null && !sources.advance(restored, deadline, () -> !closed)) return false;
                 BlueprintLibrary opened = opening[0];
                 post(() -> publishLibrary(opened, restored));
             } catch (IOException | RuntimeException error) {
@@ -196,6 +200,11 @@ public final class ServerRuntime implements ToolSession.Backend {
                 scan.close();
             } catch (IOException error) {
                 LOG.error("关闭蓝图库扫描失败", error);
+            }
+            if (sources != null) try {
+                sources.close();
+            } catch (IOException error) {
+                LOG.error("关闭铺设来源扫描失败", error);
             }
             if (inbox != null) try {
                 inbox.closeScan();
@@ -219,6 +228,20 @@ public final class ServerRuntime implements ToolSession.Backend {
 
     public ToolSession session() {
         return closed ? null : session;
+    }
+
+    public BlueprintIndex.Entry sourceEntry(BlueprintIdentity content) {
+        BlueprintIndex.Entry entry = placements == null ? null : placements.find(content);
+        if (entry == null) entry = cards.find(content.id);
+        return entry != null && content.equals(entry.identity) ? entry : null;
+    }
+
+    private BlueprintLibrary source(BlueprintIdentity content) {
+        return placements == null ? library : placements.source(content, library);
+    }
+
+    private Path sourceFile(BlueprintIdentity content) {
+        return source(content).file(content.id);
     }
 
     public BlueprintIdentity nextUndelivered() {
@@ -478,7 +501,7 @@ public final class ServerRuntime implements ToolSession.Backend {
         InstanceFacts fixed = inspectionInstance(id, revision);
         WorldServer world = inspectionWorld(fixed);
         checkExtent(world, fixed.transform, fixed.sizeX, fixed.sizeY, fixed.sizeZ);
-        return inspections.review(fixed, world, library.file(fixed.content.id), reply);
+        return inspections.review(fixed, world, sourceFile(fixed.content), reply);
     }
 
     private static void checkExtent(WorldServer world, SpatialTransform transform, long sx, long sy, long sz) {
@@ -502,7 +525,7 @@ public final class ServerRuntime implements ToolSession.Backend {
         for (SiteInspection.Cell cell : cells) {
             bounds(world, cell.x, cell.y, cell.z);
         }
-        return inspections.inspect(fixed, world, library.file(fixed.content.id), cells, reply);
+        return inspections.inspect(fixed, world, sourceFile(fixed.content), cells, reply);
     }
 
     private InstanceFacts inspectionInstance(UUID id, long revision) {
@@ -538,7 +561,7 @@ public final class ServerRuntime implements ToolSession.Backend {
         if (fixed.contentProblem != null && !fixed.contentProblem.isEmpty())
             throw new IllegalArgumentException("实例内容不可用：" + fixed.contentProblem);
         MaterialDemandService.Subscription subscription = materialDemands
-            .page(library.file(fixed.content.id), fixed.content, fixed.construction.initialContents, query, cursor, result -> {
+            .page(sourceFile(fixed.content), fixed.content, fixed.construction.initialContents, query, cursor, result -> {
                 Outcome<MaterialDemand.Page> checked = result;
                 try {
                     requireReady();
@@ -563,8 +586,10 @@ public final class ServerRuntime implements ToolSession.Backend {
         localCards.renameBlueprint(content, name, reply);
     }
 
-    public void publishModel(ToolSession expected, ModelBlueprint model, Consumer<Outcome<BlueprintIdentity>> reply) {
-        publishCard(expected, () -> localCards.publishModel(model, reply), reply);
+    public void publishModel(ToolSession expected, ModelBlueprint model, LocalCards.Destination destination,
+        Consumer<Outcome<BlueprintIdentity>> reply) {
+        BlueprintIndex output = destination == LocalCards.Destination.LIBRARY ? cards : placements.index;
+        publishCard(expected, () -> localCards.publishModel(model, output, reply), reply);
     }
 
     public void publishCover(ToolSession expected, BlueprintIdentity content, int side, byte[] pixels,
@@ -686,7 +711,7 @@ public final class ServerRuntime implements ToolSession.Backend {
         UUID owner = owner().getUniqueID();
         localCards.mutate(() -> execute(metadataWorker, () -> {
             try {
-                Path file = library.file(content.id);
+                Path file = sourceFile(content);
                 final long sx, sy, sz;
                 BasicFileAttributes before = stamp(file);
                 // 实例框从流式头取得来源身份与尺寸，完整性校验随正文消费推进。
@@ -868,7 +893,7 @@ public final class ServerRuntime implements ToolSession.Backend {
         InstanceFacts facts = instance(id);
         authorize(facts);
         if (remote != null) remote.checkBuild(facts, true);
-        restores.restore(facts, library);
+        restores.restore(facts, source(facts.content));
         if (remote != null) remote.started(facts);
         if (survival != null) survival.removed(id);
         reply.accept(Outcome.ok(id));
@@ -916,7 +941,7 @@ public final class ServerRuntime implements ToolSession.Backend {
         InstanceFacts facts = instance(id);
         authorize(facts);
         if (remote != null) remote.checkBuild(facts, false);
-        survival.start(facts, library);
+        survival.start(facts, source(facts.content));
         if (remote != null) remote.started(facts);
         restores.removed(id);
         reply.accept(Outcome.ok(id));
@@ -944,7 +969,7 @@ public final class ServerRuntime implements ToolSession.Backend {
                 return facts;
             },
             player,
-            library.file(fixed.content.id),
+            sourceFile(fixed.content),
             () -> localCards.changing() || constructionBusy(id),
             server.worldServerForDimension(fixed.dimension),
             progressRoot);
@@ -964,7 +989,7 @@ public final class ServerRuntime implements ToolSession.Backend {
         return presentation(expected, reply, deliver -> {
             InstanceFacts fixed = inspectionInstance(id, revision);
             WorldServer world = inspectionWorld(fixed);
-            return materialDemands.firstUse(library.file(fixed.content.id), fixed, material, result -> {
+            return materialDemands.firstUse(sourceFile(fixed.content), fixed, material, result -> {
                 try {
                     InstanceFacts current = instance(id);
                     if (inspectionWorld(fixed) != world || current.transform != fixed.transform
@@ -1096,7 +1121,7 @@ public final class ServerRuntime implements ToolSession.Backend {
                 if (!owner().capabilities.isCreativeMode) throw new IllegalArgumentException("创造补料需要当前玩家处于创造模式");
                 if (localCards.changing() || constructionBusy(id)) throw new IllegalArgumentException("请先停止实例建造并等待收尾再存取材料");
                 return current;
-            }, library.file(fixed.content.id),
+            }, sourceFile(fixed.content),
                 selection, key, amount, revision, reply).start();
         } catch (RuntimeException | Error failure) {
             selection.retireHost();
@@ -1142,7 +1167,7 @@ public final class ServerRuntime implements ToolSession.Backend {
                 if (owner().capabilities.isCreativeMode) throw new IllegalArgumentException("玩家模式已切换为创造，请重新补充材料");
                 if (localCards.changing() || constructionBusy(id)) throw new IllegalArgumentException("请先停止实例建造并等待收尾再存取材料");
                 return current;
-            }, this::owner, library.file(fixed.content.id), selection, key, amount, revision, reply);
+            }, this::owner, sourceFile(fixed.content), selection, key, amount, revision, reply);
         } catch (RuntimeException | Error failure) {
             selection.invalidateHost();
             throw failure;
@@ -1294,6 +1319,7 @@ public final class ServerRuntime implements ToolSession.Backend {
         session.close();
         store.close();
         localCards.close();
+        if (placements != null) placements.close();
         synchronized (messages) {
             commands.clear();
             messages.clear();

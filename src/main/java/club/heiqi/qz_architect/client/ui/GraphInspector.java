@@ -17,6 +17,7 @@ import club.heiqi.qz_architect.core.model.ModelOp;
 import club.heiqi.qz_architect.core.model.ModelOp.Socket;
 import club.heiqi.qz_architect.core.model.PavingPattern;
 import club.heiqi.uilib.ui.reactive.ReadableSignal;
+import club.heiqi.uilib.ui.scene.control.SceneAppearance;
 import club.heiqi.uilib.ui.scene.control.SceneCommand;
 import club.heiqi.uilib.ui.scene.control.SceneField;
 import club.heiqi.uilib.ui.scene.edit.SceneEditState;
@@ -95,12 +96,16 @@ final class GraphInspector {
 
     private void field(SceneNode root, SceneEditState state, ReadableSignal<String> label, Consumer<String> update) {
         root.add(ui.field(state, () -> new SceneField.Labels(label.get(), "", PanelStyle.error(state)), editor.busy,
-            submission -> {
-                if (state.accept(submission, submission.text)) {
-                    editor.feedback.set("");
-                    update.accept(submission.text);
-                }
-            }));
+            submission(state, update)));
+    }
+
+    private Consumer<SceneEditState.Submission> submission(SceneEditState state, Consumer<String> update) {
+        return submission -> {
+            if (state.accept(submission, submission.text)) {
+                editor.feedback.set("");
+                update.accept(submission.text);
+            }
+        };
     }
 
     private void card(SceneNode parent, Node node) {
@@ -118,49 +123,69 @@ final class GraphInspector {
     private void port(SceneNode parent, Node node, Socket socket, ReadableSignal<String> title, boolean simple) {
         String key = socket.key;
         Integer source = node.inputs.get(key);
-        SceneNode row = ui.bar(parent);
-        SceneNode cell = PanelStyle.cell(row);
         String initial = node.value(key);
+        SceneNode eye = simple ? null : exposure(node.id, key, title);
+        SceneNode group = PanelStyle.column();
+        parent.add(group);
+        SceneNode row = SceneAppearance.row(8);
+        SceneNode cell = PanelStyle.cell(row);
         if (source != null || initial == null) {
+            group.add(row);
             ui.ellipsis(cell, () -> title.get() + (source == null ? "  —" : "  ← #" + source), true);
             editor.button(row, source == null ? "graph_link" : "graph_cut", () -> {
-                if (source == null) choose(node, socket);
-                else editor.disconnect(node.id, key);
+                if (source == null) {
+                    choose(node, socket);
+                } else {
+                    editor.disconnect(node.id, key);
+                }
             });
         } else if (key.equals("curve")) {
-            ui.text(cell, title, true);
-            PathControls.add(ui, cell, editor.busy, () -> PathControls.form(draft.graph.get().node(node.id).value(key)),
+            group.add(SceneField.create(page, page.theme(), () -> new SceneField.Labels(title.get(), "", ""), row));
+            PathControls.add(ui, group, cell, editor.busy,
+                () -> PathControls.form(draft.graph.get().node(node.id).value(key)),
                 form -> {
                     ModelGraph graph = draft.graph.get();
                     Node path = graph.node(node.id).value(key, Integer.toString(form.ordinal()));
                     draft.change(graph.with(path), node.id);
                 });
         } else if (socket.kind == ModelOp.Kind.BOOLEAN) {
+            group.add(row);
             ReadableSignal<Boolean> enabled = () -> "1".equals(draft.graph.get().node(node.id).value(key));
             ui.toggle(cell, title, enabled, editor.busy, value -> {
-                if (value.equals(enabled.get())) return;
+                if (value.equals(enabled.get())) {
+                    return;
+                }
                 ModelGraph graph = draft.graph.get();
                 draft.change(graph.with(graph.node(node.id).value(key, value ? "1" : "0")), node.id);
             });
         } else if (key.equals("pattern") || key.equals("anchor")) {
-            ui.text(cell, title, true);
-            ui.button(ui.actions(cell), () -> choice(key, initial),
-                ActionStyle.STANDARD, editor.command(() -> options(node, socket)));
+            group.add(SceneField.create(page, page.theme(), () -> new SceneField.Labels(title.get(), "", ""), row));
+            ui.button(cell, () -> choice(key, initial), ActionStyle.STANDARD, editor.command(() -> options(node, socket)))
+                .size(Size.fill(1), Size.natural());
         } else {
             SceneEditState value = new SceneEditState(page.domain(), initial);
-            field(cell, value, title, input -> {
+            SceneNode input = ui.inputEditor(value, editor.busy, submission(value, inputText -> {
                 Node current = draft.graph.get().node(node.id);
-                draft.edit(current.value(key, input.trim()), key);
-            });
+                draft.edit(current.value(key, inputText.trim()), key);
+            }));
+            // 标题和错误留给字段；图标只与输入框共用中线，窄窗也不拆行。
+            cell.add(ui.fieldBox(input));
+            group.add(SceneField.create(page, page.theme(),
+                () -> new SceneField.Labels(title.get(), "", PanelStyle.error(value)),
+                new SceneField.Content(row, input, null)));
         }
-        if (!simple) {
-            boolean exposed = draft.graph.get().exposed(node.id, key);
-            ui.button(row, () -> text(exposed ? "graph_public" : "graph_pin"),
-                exposed ? ActionStyle.PRIMARY : ActionStyle.QUIET, editor.command(() -> {
-                    draft.change(draft.graph.get().toggle(new Pin(node.id, key, key)), node.id);
-                    editor.showSelection();
-                }));
+        if (eye != null) {
+            row.add(eye);
         }
+    }
+
+    private SceneNode exposure(int id, String key, ReadableSignal<String> title) {
+        ReadableSignal<Boolean> exposed = () -> draft.graph.get().exposed(id, key);
+        ReadableSignal<String> name = () -> text(exposed.get() ? "graph_unpin" : "graph_pin") + " · " + title.get();
+        // 只切换公开状态，不替换侧栏，保留滚动位置和键盘焦点。
+        return VisibilityButton.create(page, exposed, name, editor.command(() -> {
+            draft.change(draft.graph.get().toggle(new Pin(id, key, key)), id);
+        }));
     }
 
     private String choice(String key, String value) {
@@ -213,17 +238,13 @@ final class GraphInspector {
         ModelGraph graph = draft.graph.get();
         for (Node node : graph.nodes) {
             if (node.op == ModelOp.BLUEPRINT) card(root, node);
-            if (node.op == ModelOp.PATH) {
-                path(root);
-                pathOptions(root, node);
-            }
+            if (node.op == ModelOp.PATH) path(root);
             if (node.op == ModelOp.REGION) corner(root);
             if (node.op == ModelOp.SURFACE) terrain(root);
         }
         if (graph.exposed.isEmpty()) ui.label(root, "graph_empty_parameters", true);
         for (Pin pin : graph.exposed) {
             Node node = graph.node(pin.node);
-            if (node.op == ModelOp.PATH) continue;
             if (node.inputs.containsKey(pin.port)) continue;
             port(root, node, node.socket(pin.port),
                 () -> editor.title(node) + " · " + editor.pinLabel(graph, pin), true);
@@ -254,7 +275,7 @@ final class GraphInspector {
         });
     }
 
-    // 选点和形状放在一起，旧图未公开的新端口也能直接调整。已接线的值由来源决定。
+    // 现场选点可直接改所有未接线的路径端口；参数页则只展示眼睛开启的端口。
     private void pathOptions(SceneNode root, Node node) {
         if (node == null) return;
         for (Socket socket : node.sockets()) {

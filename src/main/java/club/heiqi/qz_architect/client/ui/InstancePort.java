@@ -28,6 +28,8 @@ interface InstancePort {
 
     default boolean hasWorldView() { return false; }
 
+    default String instanceName(InstanceFacts facts) { return ""; }
+
     default void turned(int turns) {}
 
     int dimension();

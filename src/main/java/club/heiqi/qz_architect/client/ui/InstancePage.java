@@ -57,7 +57,6 @@ final class InstancePage {
                 || session == null
                 || !session.ready()) return;
             if (held != null && player.getHeldItem() != held) return;
-            mc.displayGuiScreen(null);
             Screen screen = new Screen(client, instance, feedback);
             mc.displayGuiScreen(screen);
             if (picked && mc.currentScreen == screen) {
@@ -202,6 +201,11 @@ final class InstancePage {
 
         @Override
         public boolean hasWorldView() { return true; }
+
+        @Override
+        public String instanceName(InstanceFacts facts) {
+            return club.heiqi.qz_architect.QzArchitect.proxy.instanceName(session, facts.content);
+        }
 
         @Override
         public void turned(int turns) {

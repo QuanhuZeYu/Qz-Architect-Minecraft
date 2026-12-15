@@ -10,8 +10,10 @@ import java.util.UUID;
 
 import net.minecraft.client.Minecraft;
 
+import club.heiqi.qz_architect.QzArchitect;
 import club.heiqi.qz_architect.core.instance.InstanceFacts;
 import club.heiqi.qz_architect.core.instance.InstanceSnapshot;
+import club.heiqi.qz_architect.core.library.BlueprintIndex;
 
 /** 多实例可见性与公平调度；事实扫描、工作集探索和准备共用客户端预算。 */
 final class PreviewCoordinator {
@@ -121,7 +123,10 @@ final class PreviewCoordinator {
     }
 
     private Path source(InstanceFacts fact) {
-        if (runtime.remote() == null) return runtime.session().cardFile(fact.content);
+        if (runtime.remote() == null) {
+            BlueprintIndex.Entry source = QzArchitect.proxy.localSource(runtime.session(), fact.content);
+            return source == null ? runtime.session().cardFile(fact.content) : source.file;
+        }
         if (!runtime.remote().available(fact.content)) return null;
         return runtime.remote().source(fact.content);
     }

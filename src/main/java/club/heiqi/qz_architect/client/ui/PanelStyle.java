@@ -543,6 +543,11 @@ final class PanelStyle {
         return appearance.field(editor).size(Size.fill(1), Size.natural());
     }
 
+    SceneNode inputEditor(SceneEditState state, ReadableSignal<Boolean> readonly,
+        Consumer<SceneEditState.Submission> submit) {
+        return editor(state, readonly, submit, SceneTextField.SubmitPolicy.INPUT, () -> "");
+    }
+
     SceneNode confirmEditor(SceneEditState state, ReadableSignal<Boolean> readonly,
         Consumer<SceneEditState.Submission> submit) {
         return editor(state, readonly, submit, SceneTextField.SubmitPolicy.CONFIRM, () -> "");
