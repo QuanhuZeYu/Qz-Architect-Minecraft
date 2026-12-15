@@ -34,6 +34,7 @@ import club.heiqi.qz_architect.core.instance.InstanceFacts;
 import club.heiqi.qz_architect.core.job.JobScheduler;
 import club.heiqi.qz_architect.core.library.BlueprintIdentity;
 import club.heiqi.qz_architect.core.library.BlueprintIndex;
+import club.heiqi.qz_architect.core.library.BlueprintKind;
 import club.heiqi.qz_architect.core.library.BlueprintLibrary;
 import club.heiqi.qz_architect.core.library.BlueprintMarks;
 import club.heiqi.qz_architect.core.material.MaterialDemand;
@@ -449,8 +450,14 @@ public final class ServerRuntime implements ToolSession.Backend {
     @Override
     public ToolSession.Query library(String query, boolean favoritesOnly, UUID cursor,
         Consumer<Outcome<LibraryPage>> reply) {
+        return library(query, favoritesOnly, null, cursor, reply);
+    }
+
+    @Override
+    public ToolSession.Query library(String query, boolean favoritesOnly, BlueprintKind kind, UUID cursor,
+        Consumer<Outcome<LibraryPage>> reply) {
         requireReady();
-        return localCards.library(query, favoritesOnly, cursor, reply);
+        return localCards.library(query, favoritesOnly, kind, cursor, reply);
     }
 
     @Override

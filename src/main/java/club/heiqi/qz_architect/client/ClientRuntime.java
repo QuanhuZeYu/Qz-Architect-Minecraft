@@ -13,6 +13,7 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 import net.minecraft.client.Minecraft;
@@ -31,7 +32,10 @@ import club.heiqi.qz_architect.core.construction.ConstructionIssue;
 import club.heiqi.qz_architect.core.construction.ConstructionReport;
 import club.heiqi.qz_architect.core.construction.SiteInspection;
 import club.heiqi.qz_architect.core.instance.InstanceFacts;
+import club.heiqi.qz_architect.core.library.BlueprintIdentity;
 import club.heiqi.qz_architect.core.library.SharedContentAccess;
+import club.heiqi.qz_architect.core.model.ModelFiles;
+import club.heiqi.qz_architect.core.model.ModelRecipe;
 import club.heiqi.qz_architect.core.space.SpatialTransform;
 import club.heiqi.qz_architect.core.tool.ToolSession;
 import club.heiqi.qz_architect.core.tool.ToolSession.Outcome;
@@ -172,6 +176,26 @@ public final class ClientRuntime {
     /** 后台回执入队，UI 状态与节点由客户端状态域更新。 */
     public void post(Runnable action) {
         returned.add(action);
+    }
+
+    /** 只在后台按身份读取节点源与归档目录；游戏世界、工具和材料在回到客户端后绑定。 */
+    public void loadModel(ToolSession expected, BlueprintIdentity id, BiConsumer<ModelRecipe, List<Path>> opened,
+        Consumer<String> failure) {
+        try {
+            worker.execute(() -> {
+                try {
+                    ModelRecipe recipe = ModelRecipe.open(expected.cardFile(id), id, expected::ready);
+                    List<Path> archives = ModelFiles.related(recipe.graph, imports.resolveSibling("models"),
+                        expected::cardFile, expected::ready);
+                    post(() -> opened.accept(recipe, archives));
+                } catch (IOException | RuntimeException error) {
+                    String reason = error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage();
+                    post(() -> failure.accept(reason));
+                }
+            });
+        } catch (RejectedExecutionException busy) {
+            failure.accept("后台工作队列繁忙，请稍后重试");
+        }
     }
 
     public ReadableSignal<Boolean> diagnosticsSaving() {

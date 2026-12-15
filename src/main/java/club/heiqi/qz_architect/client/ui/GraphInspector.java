@@ -5,14 +5,17 @@ import java.util.Collections;
 import java.util.List;
 import java.util.function.Consumer;
 
+import club.heiqi.qz_architect.client.ModelSurvey;
+import club.heiqi.qz_architect.client.ModelSurvey.PathEdit;
 import club.heiqi.qz_architect.client.ui.PanelStyle.ActionStyle;
+import club.heiqi.qz_architect.core.model.ModelCurve;
+import club.heiqi.qz_architect.core.model.ModelFiles;
 import club.heiqi.qz_architect.core.model.ModelGraph;
 import club.heiqi.qz_architect.core.model.ModelGraph.Node;
 import club.heiqi.qz_architect.core.model.ModelGraph.Pin;
 import club.heiqi.qz_architect.core.model.ModelOp;
 import club.heiqi.qz_architect.core.model.ModelOp.Socket;
 import club.heiqi.qz_architect.core.model.PavingPattern;
-import club.heiqi.qz_architect.core.model.ModelFiles;
 import club.heiqi.uilib.ui.reactive.ReadableSignal;
 import club.heiqi.uilib.ui.scene.control.SceneCommand;
 import club.heiqi.uilib.ui.scene.control.SceneField;
@@ -121,10 +124,25 @@ final class GraphInspector {
                 if (source == null) choose(node, socket);
                 else editor.disconnect(node.id, key);
             });
-        } else if (socket.kind == ModelOp.Kind.BOOLEAN || key.equals("pattern") || key.equals("anchor")) {
+        } else if (key.equals("curve")) {
             ui.text(cell, title, true);
-            ui.button(ui.actions(cell), () -> choice(node, key, initial), ActionStyle.STANDARD,
-                editor.command(() -> options(node, socket)));
+            PathControls.add(ui, cell, editor.busy, () -> PathControls.form(draft.graph.get().node(node.id).value(key)),
+                form -> {
+                    ModelGraph graph = draft.graph.get();
+                    Node path = graph.node(node.id).value(key, Integer.toString(form.ordinal()));
+                    draft.change(graph.with(path), node.id);
+                });
+        } else if (socket.kind == ModelOp.Kind.BOOLEAN) {
+            ReadableSignal<Boolean> enabled = () -> "1".equals(draft.graph.get().node(node.id).value(key));
+            ui.toggle(cell, title, enabled, editor.busy, value -> {
+                if (value.equals(enabled.get())) return;
+                ModelGraph graph = draft.graph.get();
+                draft.change(graph.with(graph.node(node.id).value(key, value ? "1" : "0")), node.id);
+            });
+        } else if (key.equals("pattern") || key.equals("anchor")) {
+            ui.text(cell, title, true);
+            ui.button(ui.actions(cell), () -> choice(key, initial),
+                ActionStyle.STANDARD, editor.command(() -> options(node, socket)));
         } else {
             SceneEditState value = new SceneEditState(page.domain(), initial);
             field(cell, value, title, input -> {
@@ -142,7 +160,7 @@ final class GraphInspector {
         }
     }
 
-    private String choice(Node node, String key, String value) {
+    private String choice(String key, String value) {
         if ("pattern".equals(key)) {
             for (PavingPattern option : PavingPattern.values()) {
                 if (value.equals(Integer.toString(option.ordinal()))) return ModelParameters.patternName(option);
@@ -151,8 +169,6 @@ final class GraphInspector {
             for (ModelParameters.Anchor option : ModelParameters.Anchor.values()) {
                 if (value.equals(Integer.toString(option.ordinal()))) return option.label();
             }
-        } else if (node.socket(key).kind == ModelOp.Kind.BOOLEAN) {
-            return text(value.equals("1") ? "graph_true" : "graph_false");
         }
         return value;
     }
@@ -160,11 +176,10 @@ final class GraphInspector {
     private void options(Node node, Socket socket) {
         String key = socket.key;
         SceneNode options = panel(() -> editor.port(node, socket), true);
-        int count = key.equals("pattern") ? PavingPattern.values().length
-            : key.equals("anchor") ? ModelParameters.Anchor.values().length : 2;
+        int count = key.equals("pattern") ? PavingPattern.values().length : ModelParameters.Anchor.values().length;
         for (int i = 0; i < count; i++) {
             String value = Integer.toString(i);
-            ui.button(options, () -> choice(node, key, value), ActionStyle.STANDARD, editor.command(() -> {
+            ui.button(options, () -> choice(key, value), ActionStyle.STANDARD, editor.command(() -> {
                 draft.change(draft.graph.get().with(draft.graph.get().node(node.id).value(key, value)), node.id);
                 editor.showSelection();
             }));
@@ -195,13 +210,17 @@ final class GraphInspector {
         ModelGraph graph = draft.graph.get();
         for (Node node : graph.nodes) {
             if (node.op == ModelOp.BLUEPRINT) card(root, node);
-            if (node.op == ModelOp.PATH) path(root);
+            if (node.op == ModelOp.PATH) {
+                path(root);
+                pathOptions(root, node);
+            }
             if (node.op == ModelOp.REGION) corner(root);
             if (node.op == ModelOp.SURFACE) terrain(root);
         }
         if (graph.exposed.isEmpty()) ui.label(root, "graph_empty_parameters", true);
         for (Pin pin : graph.exposed) {
             Node node = graph.node(pin.node);
+            if (node.op == ModelOp.PATH) continue;
             if (node.inputs.containsKey(pin.port)) continue;
             port(root, node, node.socket(pin.port),
                 () -> editor.title(node) + " · " + editor.pinLabel(graph, pin), true);
@@ -219,6 +238,7 @@ final class GraphInspector {
         long[] start = editor.site.start;
         ui.label(root, "model_origin", true, start[0], start[1], start[2]);
         path(root);
+        pathOptions(root, draft.pathNode());
         corner(root);
         terrain(root);
     }
@@ -231,15 +251,63 @@ final class GraphInspector {
         });
     }
 
+    // 选点和形状放在一起，旧图未公开的新端口也能直接调整。已接线的值由来源决定。
+    private void pathOptions(SceneNode root, Node node) {
+        if (node == null) return;
+        for (Socket socket : node.sockets()) {
+            if (node.inputs.containsKey(socket.key)) continue;
+            port(root, node, socket, () -> editor.title(node) + " · " + editor.port(node, socket), true);
+        }
+    }
+
     private void path(SceneNode parent) {
         ui.text(parent, () -> text("model_points", editor.site.points.get().size()), true);
         SceneNode actions = ui.actions(parent);
-        editor.button(actions, "model_add_points", () -> editor.survey.accept(true));
+        editor.button(actions, "model_edit_points", this::editPoints);
+        editor.button(actions, "model_redraw_path", () -> editor.editPath(PathEdit.REDRAW));
+        ui.button(actions, () -> text("model_add_points"), ActionStyle.STANDARD,
+            SceneCommand.of(this::canInsert, () -> editor.survey.accept(true)));
         ui.button(actions, () -> text("model_undo"), ActionStyle.QUIET,
             SceneCommand.of(() -> !editor.busy.get()
                 && editor.site.points.get().size() > 1, editor.site::undoPoint));
         editor.button(actions, "graph_clear_path",
             () -> editor.site.points.set(Collections.singletonList(editor.site.start)));
+    }
+
+    private boolean canInsert() {
+        Node path = draft.pathNode();
+        ModelCurve.Form form = path == null ? ModelCurve.Form.POLYLINE : PathControls.form(path.value("curve"));
+        return !editor.busy.get() && editor.site.points.get().size() < ModelSurvey.limit(form);
+    }
+
+    void editPoints() {
+        SceneNode root = panel("model_edit_points");
+        editor.button(ui.actions(root), "model_redraw_path", () -> editor.editPath(PathEdit.REDRAW));
+        pathOptions(root, draft.pathNode());
+        ui.text(root, () -> text("model_points", editor.site.points.get().size()), true);
+        // 以点对象而非坐标为行键，闭合路径允许首尾同坐标。删除后保留滚动容器。
+        root.add(PanelStyle.column().bind(NodeBinding.repeat(editor.site.points, point -> point, this::pointRow)));
+    }
+
+    private SceneNode pointRow(ReadableSignal<long[]> point) {
+        SceneNode row = PanelStyle.column();
+        ReadableSignal<Integer> index = () -> editor.site.points.get().indexOf(point.get());
+        ReadableSignal<String> label = () -> {
+            long[] p = point.get();
+            return "#" + (index.get() + 1) + "  X " + p[0] + "  Y " + p[1] + "  Z " + p[2];
+        };
+        ui.text(row, label, false);
+        SceneNode actions = ui.actions(row);
+        ui.rowAction(actions, "model_replace_point", () -> text("model_replace_point") + " · " + label.get(),
+            SceneCommand.of(() -> !editor.busy.get() && index.get() >= 0,
+                () -> editor.editPath(PathEdit.replace(index.get()))));
+        ui.rowAction(actions, "model_insert_point", () -> text("model_insert_point") + " · " + label.get(),
+            SceneCommand.of(() -> canInsert() && index.get() >= 0,
+                () -> editor.editPath(PathEdit.insertAfter(index.get()))));
+        ui.rowAction(actions, "model_delete_point", () -> text("model_delete_point") + " · " + label.get(),
+            SceneCommand.of(() -> !editor.busy.get() && editor.site.canDeletePoint(index.get()),
+                () -> editor.site.deletePoint(index.get())));
+        return row;
     }
 
     private void corner(SceneNode parent) {

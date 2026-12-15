@@ -23,7 +23,11 @@ public final class ToolController {
     private ModelSurvey survey;
 
     public void beginSurvey(boolean road, List<long[]> points, Consumer<List<long[]>> finish) {
-        survey = new ModelSurvey(runtime.session(), road, points, finish);
+        beginSurvey(road ? ModelSurvey.PathEdit.APPEND : ModelSurvey.PathEdit.CORNER, points, finish);
+    }
+
+    public void beginSurvey(ModelSurvey.PathEdit edit, List<long[]> points, Consumer<List<long[]>> finish) {
+        survey = new ModelSurvey(runtime.session(), edit, points, finish);
     }
 
     ModelSurvey survey() {
@@ -350,7 +354,7 @@ public final class ToolController {
             interact(mc, session);
             return;
         }
-        if (kind == ArchitectTools.Kind.MODEL) {
+        if (kind == ArchitectTools.Kind.MODEL || kind == ArchitectTools.Kind.LIBRARY && survey != null) {
             MovingObjectPosition hit = mc.thePlayer.rayTrace(mc.playerController.getBlockReachDistance(), 1);
             if (survey == null) ToolPanels.openModel(runtime, hit);
             else if (survey.use(mc, hit)) survey = null;

@@ -9,6 +9,7 @@ import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 import club.heiqi.qz_architect.client.ClientRuntime;
+import club.heiqi.qz_architect.client.ModelSurvey;
 import club.heiqi.qz_architect.client.ui.PanelStyle.ActionStyle;
 import club.heiqi.qz_architect.core.model.Bounds;
 import club.heiqi.qz_architect.core.model.Geometry;
@@ -39,6 +40,7 @@ final class GraphWorkspace implements GraphCanvas.Actions {
     final Signal<Boolean> busy;
     final Signal<String> feedback;
     final Consumer<Boolean> survey;
+    private final Consumer<ModelSurvey.PathEdit> editPath;
     final Set<Integer> marked = new LinkedHashSet<>();
     private final Signal<List<SceneNode>> detail;
     private final Signal<Boolean> parameters;
@@ -48,7 +50,7 @@ final class GraphWorkspace implements GraphCanvas.Actions {
     GraphWorkspace(ScenePageContext page, PanelStyle ui, ClientRuntime client, GraphDraft draft,
         ModelParameters site, ModelSamples samples, Signal<Boolean> busy, Signal<String> feedback,
         Signal<Integer> progress, int height, BiConsumer<Geometry, String> publish, Consumer<Boolean> survey,
-        Runnable quick, Runnable close) {
+        Consumer<ModelSurvey.PathEdit> editPath, Runnable quick, Runnable close) {
         this.page = page;
         this.ui = ui;
         this.client = client;
@@ -58,6 +60,7 @@ final class GraphWorkspace implements GraphCanvas.Actions {
         this.busy = busy;
         this.feedback = feedback;
         this.survey = survey;
+        this.editPath = editPath;
         this.height = height;
         this.tasks = new GraphTasks(page, client, draft, site, busy, feedback);
         inspector = new GraphInspector(this);
@@ -100,12 +103,17 @@ final class GraphWorkspace implements GraphCanvas.Actions {
                 mode(false);
             }
         })).bind(NodeBinding.value(() -> tasks.failedNode.get() != null, SceneNode::visible));
-        ui.button(actions, () -> text("model_preview"), ActionStyle.PRIMARY,
+        ui.button(actions, () -> text(draft.variant ? "graph_save_variant" : "model_preview"), ActionStyle.PRIMARY,
             SceneCommand.of(() -> !busy.get() && valid(), () -> {
                 String name = draft.name.text().get().trim();
                 publish.accept(tasks.geometry.get(), name.isEmpty() ? text("graph_editor") : name);
             }));
-        showSelection();
+        if (draft.showPoints) {
+            draft.showPoints = false;
+            inspector.editPoints();
+        } else {
+            showSelection();
+        }
         page.mountOwned(PanelStyle.editorFrame(page, panel).onEscape(() -> {
             close.run();
             return true;
@@ -139,6 +147,10 @@ final class GraphWorkspace implements GraphCanvas.Actions {
         marked.clear();
         draft.history(redo);
         showSelection();
+    }
+
+    void editPath(ModelSurvey.PathEdit edit) {
+        editPath.accept(edit);
     }
 
     void mode(boolean parameterView) {

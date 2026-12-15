@@ -264,6 +264,14 @@ final class PanelStyle {
         parent.add(SceneLayouts.center(action).size(Size.natural(), Size.fill(1)));
     }
 
+    void toggle(SceneNode parent, ReadableSignal<String> title, ReadableSignal<Boolean> value,
+        ReadableSignal<Boolean> busy, Consumer<Boolean> change) {
+        SceneNode row = row(parent);
+        row.add(SceneSwitch.create(page, value, title, page.theme(), change, false)
+            .bind(NodeBinding.value(() -> !busy.get(), SceneNode::enabled)));
+        text(cell(row), title, false);
+    }
+
     SceneNode projectionSwitch(ReadableSignal<Boolean> visible, ReadableSignal<Boolean> enabled, Consumer<Boolean> change) {
         SceneNode row = row(6).size(Size.natural(), Size.natural());
         row.add(SceneSwitch.create(page, visible, () -> text.text("view_enabled"), page.theme(), change, false)

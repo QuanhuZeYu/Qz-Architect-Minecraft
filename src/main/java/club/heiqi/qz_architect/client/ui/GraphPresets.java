@@ -43,7 +43,9 @@ final class GraphPresets {
                     .value("depth", alongZ ? length : thickness), "width", "height", "depth", "material");
                 break;
             case ROAD:
-                Node path = graph.add(graph.node(ModelOp.PATH, 0, 0));
+                Node path = graph.add(graph.node(ModelOp.PATH, 0, 0)
+                    .value("curve", Integer.toString(parameters.curve.get().ordinal()))
+                    .value("closed", parameters.closed.get() ? "1" : "0"), "curve", "closed");
                 shape = graph.add(graph.node(ModelOp.ROAD, 1, 0).link("path", path.id)
                     .value("width", text(parameters, Dimension.ROAD_WIDTH))
                     .value("thickness", text(parameters, Dimension.THICKNESS))
@@ -77,20 +79,25 @@ final class GraphPresets {
 
     static ModelGraph avenue() {
         GraphPresets graph = new GraphPresets();
-        Node path = graph.add(graph.node(ModelOp.PATH, 0, 0));
-        Node thickness = graph.add(graph.node(ModelOp.VALUE, 0, 205), "value");
-        Node lamp = graph.add(graph.node(ModelOp.BLUEPRINT, 0, 410));
+        Node path = graph.add(graph.node(ModelOp.PATH, 0, 0), "curve", "closed");
+        Node thickness = graph.add(graph.node(ModelOp.VALUE, 0, 150)
+            .name(ToolText.text("graph_road_thickness")), "value");
+        Node lamp = graph.add(graph.node(ModelOp.BLUEPRINT, 0, 415));
         Node road = graph.add(graph.node(ModelOp.ROAD, 1, 0).link("path", path.id)
             .link("thickness", thickness.id), "width", "border", "material", "trim");
+        // 取点周期和序号筛选共用同一个输入，避免接缝处出现半个灯距。
+        Node period = graph.add(graph.node(ModelOp.VALUE, 0, 295).value("value", "2")
+            .name(ToolText.text("graph_lamp_period")), "value");
         Node points = graph.add(graph.node(ModelOp.SAMPLE, 1, 242).link("path", path.id)
-            .value("side", "2"), "spacing", "side");
+            .link("period", period.id).value("side", "1"), "spacing", "side");
         // 灯底始终抬到路面上一格，厚度由同一数值端口驱动。
         Node raised = graph.add(graph.after(lamp, ModelOp.TRANSFORM).link("y", thickness.id));
         Node index = graph.add(graph.node(ModelOp.INDEX, 0, 660));
-        Node modulo = graph.add(graph.node(ModelOp.MODULO, 1, 660).link("a", index.id).value("b", "2"), "b");
+        Node modulo = graph.add(graph.node(ModelOp.MODULO, 1, 660).link("a", index.id).link("b", period.id));
         Node select = graph.add(graph.node(ModelOp.EQUAL, 2, 660).link("a", modulo.id), "b");
         Node lamps = graph.add(graph.node(ModelOp.INSTANCE, 3, 307).link("points", points.id)
-            .link("geometry", raised.id).link("selection", select.id), "turns");
+            .link("geometry", raised.id).link("selection", select.id).value("follow", "1")
+            .value("turns", "2"), "turns", "follow");
         Node joined = graph.add(graph.node(ModelOp.JOIN, 4, 120).link("a", road.id).link("b", lamps.id));
         return graph.output(joined);
     }

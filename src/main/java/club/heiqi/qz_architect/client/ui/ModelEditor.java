@@ -1,10 +1,10 @@
 package club.heiqi.qz_architect.client.ui;
 
+import club.heiqi.qz_architect.client.ModelSurvey;
 import club.heiqi.qz_architect.client.ui.ModelParameters.Anchor;
 import club.heiqi.qz_architect.client.ui.ModelParameters.Dimension;
 import club.heiqi.qz_architect.client.ui.ModelParameters.Form;
 import club.heiqi.qz_architect.core.model.PavingPattern;
-import club.heiqi.qz_architect.core.model.RoadFootprint;
 import club.heiqi.uilib.ui.reactive.ReadableSignal;
 import club.heiqi.uilib.ui.reactive.Signal;
 import club.heiqi.uilib.ui.scene.control.SceneCommand;
@@ -53,7 +53,7 @@ final class ModelEditor {
             SceneNode::visible));
         ui.button(row, () -> ToolText.trackedText(model.form.get() == Form.FLOOR ? "model_pick_corner"
             : "model_add_points"), PanelStyle.ActionStyle.STANDARD, SceneCommand.of(() -> !busy.get()
-                && (model.form.get() != Form.ROAD || model.points.get().size() < RoadFootprint.MAX_POINTS), pick));
+                && (model.form.get() != Form.ROAD || model.points.get().size() < ModelSurvey.limit(model.curve.get())), pick));
         ui.button(row, () -> ToolText.trackedText("model_undo"), PanelStyle.ActionStyle.QUIET,
             SceneCommand.of(() -> !busy.get() && model.points.get().size() > 1, model::undoPoint))
             .bind(NodeBinding.value(() -> model.form.get() == Form.ROAD, SceneNode::visible));
@@ -61,6 +61,10 @@ final class ModelEditor {
             : ToolText.trackedText("model_origin", model.start[0], model.start[1], model.start[2]), true);
         ui.label(parent, "model_road_hint", true)
             .bind(NodeBinding.value(() -> model.form.get() == Form.ROAD, SceneNode::visible));
+        SceneNode paths = PanelStyle.column();
+        parent.add(paths.bind(NodeBinding.value(() -> model.form.get() == Form.ROAD, SceneNode::visible)));
+        PathControls.add(ui, paths, busy, model.curve, model.curve::set);
+        ui.toggle(paths, () -> ToolText.trackedText("graph_port_closed"), model.closed, busy, model.closed::set);
     }
 
     private void directions(SceneNode parent) {

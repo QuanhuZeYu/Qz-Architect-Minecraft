@@ -681,9 +681,9 @@ public final class PreviewBackend {
         captureSelection.prepare(selection, progress, cx, cy, cz, distance);
     }
 
-    void prepareRoad(List<long[]> points, long[] aim) {
+    void prepareRoad(List<long[]> controls, List<long[]> route, long[] aim) {
         captureSelection.clear();
-        roadGuide.prepare(points, aim);
+        roadGuide.prepare(controls, route, aim);
     }
 
     void clearSelection() {

@@ -11,6 +11,7 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
 import club.heiqi.qz_architect.core.library.BlueprintIndex;
+import club.heiqi.qz_architect.core.library.BlueprintKind;
 import club.heiqi.qz_architect.core.library.BlueprintSummary;
 import club.heiqi.qz_architect.core.storage.ContentReader;
 import club.heiqi.qz_architect.core.tool.ToolSession.LibraryPage;
@@ -36,8 +37,13 @@ final class BlueprintCatalog {
     }
 
     Query query(String text, boolean favoritesOnly, UUID cursor, Consumer<Outcome<LibraryPage>> reply) {
+        return query(text, favoritesOnly, null, cursor, reply);
+    }
+
+    Query query(String text, boolean favoritesOnly, BlueprintKind kind, UUID cursor,
+        Consumer<Outcome<LibraryPage>> reply) {
         String search = text == null ? "" : text.trim().toLowerCase(Locale.ROOT);
-        ReadSession read = new ReadSession(search, favoritesOnly, cursor);
+        ReadSession read = new ReadSession(search, favoritesOnly, kind, cursor);
         try {
             worker.executeSlices(read::advance, () -> read.finish(reply));
             return read;
@@ -51,6 +57,7 @@ final class BlueprintCatalog {
 
         private final String search;
         private final boolean favoritesOnly;
+        private final BlueprintKind kind;
         private final UUID cursor;
         private final BlueprintIndex.Scan scan = cards.scan();
         private final List<BlueprintSummary> available = new ArrayList<>(PAGE_SIZE);
@@ -61,9 +68,10 @@ final class BlueprintCatalog {
         private volatile boolean cancelled;
         private long visited;
 
-        ReadSession(String search, boolean favoritesOnly, UUID cursor) {
+        ReadSession(String search, boolean favoritesOnly, BlueprintKind kind, UUID cursor) {
             this.search = search;
             this.favoritesOnly = favoritesOnly;
+            this.kind = kind;
             this.cursor = cursor;
         }
 
@@ -114,6 +122,8 @@ final class BlueprintCatalog {
 
         private boolean matches(BlueprintIndex.Entry entry) {
             // 在截取当前页前过滤。标签跟随卡内身份，不依赖路径，也不为未命中条目打开正文。
+            if (!cards.listed(entry)) return false;
+            if (kind != null && kind != entry.kind) return false;
             if (favoritesOnly && !entry.marks.favorite) return false;
             if (search.isEmpty()) return true;
             for (String tag : entry.marks.tags) {
@@ -131,6 +141,7 @@ final class BlueprintCatalog {
             }
             try (PngCardReader card = PngCardReader.openStreaming(entry.file, this::usable)) {
                 if (!entry.identity.equals(card.identity())) throw new IOException("蓝图身份已变化");
+                if (entry.kind != BlueprintKind.fromWorld(card.world())) throw new IOException("蓝图来源已变化");
                 try (ContentReader body = new BodyReader(card, 0, this::usable)) {
                     available.add(new BlueprintSummary(card.identity(), card.owner(), card.name(), card.world(),
                         card.length(), body.sizeX(), body.sizeY(), body.sizeZ(), entry.marks));

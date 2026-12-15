@@ -1,11 +1,13 @@
 package club.heiqi.qz_architect.client.ui;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 
+import club.heiqi.qz_architect.core.model.ModelCurve;
 import club.heiqi.qz_architect.core.model.ModelShape;
 import club.heiqi.qz_architect.core.model.PavingPattern;
 import club.heiqi.qz_architect.core.model.RoadFootprint;
@@ -85,6 +87,8 @@ final class ModelParameters {
     final Signal<Anchor> anchor;
     final Signal<PavingPattern> pattern;
     final Signal<Boolean> alongZ, hollow;
+    final Signal<ModelCurve.Form> curve;
+    final Signal<Boolean> closed;
     final Signal<List<long[]>> points;
     final long[] start;
 
@@ -95,6 +99,8 @@ final class ModelParameters {
         pattern = domain.signal(PavingPattern.PLAIN);
         alongZ = domain.signal(false);
         hollow = domain.signal(false);
+        curve = domain.signal(ModelCurve.Form.POLYLINE);
+        closed = domain.signal(false);
         points = domain.signal(Collections.singletonList(start));
         for (Dimension key : Dimension.values()) {
             fields.put(key, new SceneEditState(domain, Integer.toString(key.initial)));
@@ -111,9 +117,20 @@ final class ModelParameters {
     }
 
     void undoPoint() {
+        deletePoint(points.get().size() - 1);
+    }
+
+    boolean canDeletePoint(int index) {
         List<long[]> route = points.get();
-        if (route.size() <= 1) return;
-        points.set(Collections.unmodifiableList(new ArrayList<>(route.subList(0, route.size() - 1))));
+        return route.size() > 1 && index >= 0 && index < route.size()
+            && (index == 0 || index == route.size() - 1 || !Arrays.equals(route.get(index - 1), route.get(index + 1)));
+    }
+
+    void deletePoint(int index) {
+        if (!canDeletePoint(index)) return;
+        List<long[]> route = new ArrayList<>(points.get());
+        route.remove(index);
+        points.set(Collections.unmodifiableList(route));
     }
 
     boolean visible(Dimension key) {
@@ -185,7 +202,14 @@ final class ModelParameters {
         // 厚度、升降、选材变化都不需要重新栅格化路径。
         ReadableSignal<RoadFootprint> road = page.domain().computed(page.scope(), () -> {
             if (form.get() != Form.ROAD || invalid(Dimension.ROAD_WIDTH) || invalid(Dimension.BORDER)) return null;
-            return new RoadFootprint(points.get(), value(Dimension.ROAD_WIDTH), value(Dimension.BORDER));
+            if (points.get().size() < 2) return null;
+            try {
+                ModelCurve route = ModelCurve.route(points.get(), curve.get().ordinal(), closed.get());
+                return new RoadFootprint(route, value(Dimension.ROAD_WIDTH), value(Dimension.BORDER));
+            } catch (IllegalArgumentException | ArithmeticException invalid) {
+                // 三点圆弧尚未选齐、共线或弯曲后超出跨度时，允许继续调整。
+                return null;
+            }
         });
         return page.domain().computed(page.scope(), () -> resolve(road));
     }

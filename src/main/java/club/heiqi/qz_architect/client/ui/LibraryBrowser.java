@@ -41,7 +41,7 @@ final class LibraryBrowser implements AutoCloseable {
     private final Signal<Integer> upload;
     final Signal<UUID> deleteConfirm;
     final SceneEditState name, tags;
-    final Signal<Boolean> favoritesOnly;
+    final LibraryFilters filters;
     final long[] target;
     private final double[] look;
     private final ClientRuntime client;
@@ -51,7 +51,6 @@ final class LibraryBrowser implements AutoCloseable {
     private final int dimension;
     private final Signal<String> sessionProblem;
     private ToolSession.Query subscription = ToolSession.Query.NONE;
-    private String requestedSearch = "";
     private UUID requestedCursor;
     private int requestedPage;
     private boolean pending = true, synchronizeName, closed;
@@ -102,7 +101,7 @@ final class LibraryBrowser implements AutoCloseable {
             .signal(null);
         name = new SceneEditState(page.domain(), "");
         tags = new SceneEditState(page.domain(), "");
-        favoritesOnly = page.domain().signal(false);
+        filters = new LibraryFilters(page, this::firstPage);
         page.own(this);
     }
 
@@ -152,17 +151,6 @@ final class LibraryBrowser implements AutoCloseable {
         if (pending && actionable()) dispatchQuery();
     }
 
-    void search(String text) {
-        requestedSearch = text;
-        request(null, 0);
-    }
-
-    void favorites(boolean value) {
-        if (favoritesOnly.get() == value) return;
-        favoritesOnly.set(value);
-        firstPage();
-    }
-
     void refresh() {
         request(requestedCursor, requestedPage, true);
     }
@@ -191,6 +179,7 @@ final class LibraryBrowser implements AutoCloseable {
         queryProblem.set("");
         deleteConfirm.set(null);
         if (!preserveSelection) {
+            cardPage.set(index);
             selected.set(null);
             notice.set("");
             actionProblem.set("");
@@ -211,7 +200,7 @@ final class LibraryBrowser implements AutoCloseable {
         pending = false;
         loading.set(true);
         try {
-            subscription = session.library(requestedSearch, favoritesOnly.get(), requestedCursor,
+            subscription = filters.request(session, requestedCursor,
                 result -> client.post(() -> accept(version, saved, result)));
         } catch (IllegalStateException error) {
             loading.set(false);
@@ -471,6 +460,22 @@ final class LibraryBrowser implements AutoCloseable {
             selectedInstance.set(null);
             removeConfirm.set(null);
         }
+    }
+
+    void editParameters(BlueprintSummary card) {
+        if (!actionable() || loading.get() || card == null || !card.editable() || !results.get().cards.contains(card)) {
+            return;
+        }
+        operating.set(true);
+        actionProblem.set("");
+        notice.set("loading");
+        // 成功由建模页接管屏幕，失败才解锁当前图库。
+        ModelPage.edit(client, card, target.clone(), problem -> {
+            if (!current()) return;
+            operating.set(false);
+            notice.set("");
+            actionProblem.set(problem);
+        });
     }
 
     void place(BlueprintSummary card, Runnable onPlaced) {

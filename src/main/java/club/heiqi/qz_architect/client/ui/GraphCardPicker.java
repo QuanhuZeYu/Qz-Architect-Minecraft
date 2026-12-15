@@ -18,10 +18,7 @@ import club.heiqi.uilib.ui.scene.control.SceneImage;
 import club.heiqi.uilib.ui.scene.control.ScenePagination;
 import club.heiqi.uilib.ui.scene.control.SceneScrollArea;
 import club.heiqi.uilib.ui.scene.control.SceneScrollViewport;
-import club.heiqi.uilib.ui.scene.control.SceneSearchField;
-import club.heiqi.uilib.ui.scene.control.SceneTextField;
 import club.heiqi.uilib.ui.scene.control.SceneTooltip;
-import club.heiqi.uilib.ui.scene.edit.SceneEditState;
 import club.heiqi.uilib.ui.scene.host.ScenePageContext;
 import club.heiqi.uilib.ui.scene.image.ImageOptions;
 import club.heiqi.uilib.ui.scene.image.ImageSource;
@@ -38,8 +35,8 @@ final class GraphCardPicker implements AutoCloseable {
     private final ClientRuntime client;
     private final ToolSession session;
     private final Consumer<ModelCard> chosen;
-    private final SceneEditState search;
-    private final Signal<Boolean> favorites, loading;
+    private final LibraryFilters filters;
+    private final Signal<Boolean> loading;
     private final Signal<LibraryPage> results;
     private final Signal<BlueprintSummary> unsupported;
     private final Signal<Integer> number;
@@ -61,8 +58,7 @@ final class GraphCardPicker implements AutoCloseable {
         this.client = client;
         this.session = session;
         this.chosen = chosen;
-        search = new SceneEditState(page.domain(), "");
-        favorites = page.domain().signal(false);
+        filters = new LibraryFilters(page, this::first);
         loading = page.domain().signal(false);
         results = page.domain().signal(EMPTY);
         unsupported = page.domain().signal(null);
@@ -81,7 +77,9 @@ final class GraphCardPicker implements AutoCloseable {
         ui.ellipsis(PanelStyle.cell(top), () -> ToolText.trackedText("graph_card"), false);
         ui.button(top, () -> ToolText.trackedText("graph_back"), PanelStyle.ActionStyle.STANDARD,
             SceneCommand.of(() -> !closed, cancel));
-        filters(list);
+        SceneNode scope = filters.add(list, ui, this::interactive, () -> !closed);
+        ui.button(scope, () -> ToolText.trackedText("refresh"), PanelStyle.ActionStyle.QUIET,
+            SceneCommand.of(() -> interactive() && !loading.get(), this::first));
         ui.text(list, this::status, true);
         list.add(ui.grid(18).bind(NodeBinding.repeat(() -> results.get().cards, card -> card.identity.id, this::tile)));
         list.add(PanelStyle.column().bind(NodeBinding.repeat(() -> results.get().unreadable, id -> id, id -> {
@@ -92,25 +90,6 @@ final class GraphCardPicker implements AutoCloseable {
         root.add(pagination(SceneScrollViewport.of(page, scroll.viewport(SceneNode.Axis.COLUMN))));
         first();
         return root;
-    }
-
-    private void filters(SceneNode list) {
-        SceneNode field = SceneSearchField.create(page, search, page.theme(), submission -> {
-            if (search.accept(submission, submission.text)) first();
-        }, SceneTextField.SubmitPolicy.INPUT, () -> ToolText.trackedText("search"),
-            () -> ToolText.trackedText("search_clear"), () -> {
-                search.reset("");
-                first();
-            }).node;
-        list.add(field);
-        SceneTooltip.attach(page, field, () -> SceneTooltip.Content.text(ToolText.trackedText("library_search_hint")));
-        SceneNode filters = ui.actions(list);
-        ui.choice(filters, () -> ToolText.trackedText("library_all"), () -> !favorites.get(),
-            SceneCommand.of(this::interactive, () -> filter(false)));
-        ui.choice(filters, () -> ToolText.trackedText("library_only_favorites"), favorites,
-            SceneCommand.of(this::interactive, () -> filter(true)));
-        ui.button(filters, () -> ToolText.trackedText("refresh"), PanelStyle.ActionStyle.QUIET,
-            SceneCommand.of(() -> interactive() && !loading.get(), this::first));
     }
 
     private SceneNode pagination(SceneScrollViewport viewport) {
@@ -142,6 +121,7 @@ final class GraphCardPicker implements AutoCloseable {
         ui.entry(tile, () -> card.get().name, content, () -> false,
             SceneCommand.of(() -> interactive() && !loading.get(), () -> select(card.get())))
             .size(Size.fill(1), Size.natural());
+        LibraryFilters.legacy(tile, ui, card);
         ui.text(tile, () -> unsupported.get() == card.get() ? ToolText.trackedText("graph_card_size") : "", true);
         return tile;
     }
@@ -176,20 +156,14 @@ final class GraphCardPicker implements AutoCloseable {
     }
 
     private boolean interactive() {
-        return !closed && !search.snapshot().get().composing;
+        return !closed && !filters.search.snapshot().get().composing;
     }
 
     private String status() {
         if (loading.get()) return ToolText.trackedText("loading");
         if (!problem.get().isEmpty()) return problem.get();
         if (!results.get().cards.isEmpty() || !results.get().unreadable.isEmpty()) return "";
-        return ToolText.trackedText(favorites.get() ? "library_favorites_empty" : "empty");
-    }
-
-    private void filter(boolean value) {
-        if (favorites.get() == value) return;
-        favorites.set(value);
-        first();
+        return ToolText.trackedText(filters.favoritesOnly.get() ? "library_favorites_empty" : "empty");
     }
 
     private void first() {
@@ -213,8 +187,7 @@ final class GraphCardPicker implements AutoCloseable {
             return;
         }
         try {
-            query = session.library(search.text().get(), favorites.get(), cursor,
-                result -> client.post(() -> accept(ticket, result)));
+            query = filters.request(session, cursor, result -> client.post(() -> accept(ticket, result)));
         } catch (IllegalStateException failure) {
             loading.set(false);
             problem.set(failure.getMessage());

@@ -26,6 +26,7 @@ import club.heiqi.qz_architect.core.construction.SiteReview;
 import club.heiqi.qz_architect.core.instance.InstanceFacts;
 import club.heiqi.qz_architect.core.instance.Materials;
 import club.heiqi.qz_architect.core.library.BlueprintIdentity;
+import club.heiqi.qz_architect.core.library.BlueprintKind;
 import club.heiqi.qz_architect.core.library.BlueprintMarks;
 import club.heiqi.qz_architect.core.material.MaterialDemand;
 import club.heiqi.qz_architect.core.material.MaterialPreparation;
@@ -223,7 +224,13 @@ public final class RemoteCommands {
         @Override
         public Query library(String query, boolean favoritesOnly, UUID cursor,
             Consumer<Outcome<LibraryPage>> reply) {
-            return local.library(query, favoritesOnly, cursor, reply);
+            return library(query, favoritesOnly, null, cursor, reply);
+        }
+
+        @Override
+        public Query library(String query, boolean favoritesOnly, BlueprintKind kind, UUID cursor,
+            Consumer<Outcome<LibraryPage>> reply) {
+            return local.library(query, favoritesOnly, kind, cursor, reply);
         }
 
         @Override

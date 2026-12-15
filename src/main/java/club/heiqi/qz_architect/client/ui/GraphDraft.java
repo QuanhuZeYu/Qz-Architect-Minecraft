@@ -37,6 +37,8 @@ final class GraphDraft {
     private String editing;
     int cornerX, cornerZ;
     boolean parameters;
+    boolean showPoints;
+    boolean variant;
 
     GraphDraft(ReactiveDomain domain, ModelGraph initial, String title) {
         graph = domain.signal(initial);
@@ -69,6 +71,15 @@ final class GraphDraft {
 
     Node current() {
         return graph.get().node(selected.get());
+    }
+
+    Node pathNode() {
+        Node selectedNode = current();
+        if (selectedNode.op == ModelOp.PATH) return selectedNode;
+        for (Node node : graph.get().nodes) {
+            if (node.op == ModelOp.PATH) return node;
+        }
+        return null;
     }
 
     void change(ModelGraph next, int focus) {

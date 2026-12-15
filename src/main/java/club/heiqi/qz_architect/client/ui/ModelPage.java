@@ -3,6 +3,7 @@ package club.heiqi.qz_architect.client.ui;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.function.Consumer;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiScreen;
@@ -13,13 +14,18 @@ import net.minecraft.world.World;
 import club.heiqi.qz_architect.QzArchitect;
 import club.heiqi.qz_architect.client.ClientRuntime;
 import club.heiqi.qz_architect.client.ModelSurvey;
-import club.heiqi.qz_architect.core.model.Geometry;
-import club.heiqi.qz_architect.core.model.ModelCompiler;
-import club.heiqi.qz_architect.core.model.ModelShape;
+import club.heiqi.qz_architect.core.construction.ConstructionData.Interpretation;
 import club.heiqi.qz_architect.core.instance.InstanceFacts;
 import club.heiqi.qz_architect.core.library.BlueprintIdentity;
-import club.heiqi.qz_architect.core.tool.ToolSession;
+import club.heiqi.qz_architect.core.library.BlueprintSummary;
+import club.heiqi.qz_architect.core.model.Geometry;
 import club.heiqi.qz_architect.core.model.ModelBlueprint;
+import club.heiqi.qz_architect.core.model.ModelCompiler;
+import club.heiqi.qz_architect.core.model.ModelCurve;
+import club.heiqi.qz_architect.core.model.ModelGraph;
+import club.heiqi.qz_architect.core.model.ModelRecipe;
+import club.heiqi.qz_architect.core.model.ModelShape;
+import club.heiqi.qz_architect.core.tool.ToolSession;
 import club.heiqi.qz_architect.platform.forge.ToolAction;
 import club.heiqi.uilib.ui.host.minecraft.MinecraftSceneScreen;
 import club.heiqi.uilib.ui.reactive.ReadableSignal;
@@ -30,7 +36,7 @@ import club.heiqi.uilib.ui.scene.layout.Size;
 import club.heiqi.uilib.ui.scene.node.SceneNode;
 import club.heiqi.uilib.ui.scene.runtime.NodeBinding;
 
-/** 建模只创建普通卡片与投影。材料、变换及施工始终由实例工作台接管。 */
+/** 几何卡同时保存可编辑的定义和本次求值的成品。修改后另发新卡，既有投影保持不变。 */
 final class ModelPage {
 
     private final ClientRuntime client;
@@ -62,9 +68,50 @@ final class ModelPage {
         else model.show();
     }
 
+    static void edit(ClientRuntime client, BlueprintSummary card, long[] target, Consumer<String> failure) {
+        Minecraft mc = Minecraft.getMinecraft();
+        GuiScreen origin = mc.currentScreen;
+        MovingObjectPosition hit = mc.thePlayer.rayTrace(mc.playerController.getBlockReachDistance(), 1);
+        long[] outside = ModelSurvey.outside(hit);
+        if (outside != null && hit.blockX == target[0] && hit.blockY == target[1] && hit.blockZ == target[2]) {
+            target = outside;
+        }
+        ModelPage model = new ModelPage(client, mc, hit, target);
+        client.loadModel(model.session, card.identity, (recipe, archives) -> {
+            if (mc.currentScreen != origin || !model.current()) return;
+            try {
+                model.samples.restore(recipe.materials);
+                List<long[]> points = recipe.pathAt(model.parameters.start);
+                if (!points.isEmpty()) model.parameters.points.set(points);
+                model.cornerX = recipe.cornerX;
+                model.cornerZ = recipe.cornerZ;
+                GraphDraft draft = new GraphDraft(client.uiDomain(), recipe.graph, card.name);
+                draft.archives.addAll(archives);
+                draft.cornerX = recipe.cornerX;
+                draft.cornerZ = recipe.cornerZ;
+                draft.surface.set(recipe.surface);
+                draft.parameters = true;
+                draft.variant = true;
+                model.draft = draft;
+                model.nodes = true;
+                model.show(origin);
+            } catch (RuntimeException error) {
+                failure.accept(error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage());
+            }
+        }, failure);
+    }
+
+    private ModelSurvey.PathEdit route(ModelSurvey.PathEdit edit) {
+        if (!nodes) return edit.onPath(parameters.curve.get(), parameters.closed.get());
+        ModelGraph.Node path = draft.pathNode();
+        if (path == null) return edit;
+        return edit.onPath(PathControls.form(path.value("curve")), "1".equals(path.value("closed")));
+    }
+
     private void pick(boolean road) {
         List<long[]> points = road ? parameters.points.get() : Collections.singletonList(parameters.start);
-        client.toolController().beginSurvey(road, points, result -> {
+        ModelSurvey.PathEdit edit = road ? route(ModelSurvey.PathEdit.APPEND) : ModelSurvey.PathEdit.CORNER;
+        client.toolController().beginSurvey(edit, points, result -> {
             if (!current()) return;
             if (road) parameters.points.set(result);
             else if (result.size() == 2) {
@@ -83,9 +130,13 @@ final class ModelPage {
     }
 
     private void show() {
+        show(null);
+    }
+
+    private void show(GuiScreen origin) {
         client.enqueueUi(() -> {
             Minecraft mc = Minecraft.getMinecraft();
-            if (mc.currentScreen == null && current()) mc.displayGuiScreen(new Screen());
+            if (mc.currentScreen == origin && current()) mc.displayGuiScreen(new Screen());
         });
     }
 
@@ -146,7 +197,7 @@ final class ModelPage {
             placement = parameters.placement(page);
             if (nodes) {
                 new GraphWorkspace(page, ui, client, draft, parameters, samples, busy, feedback, progress,
-                    world.getHeight(), this::publish, this::survey, () -> switchView(false), this::leave);
+                    world.getHeight(), this::publish, this::survey, this::editPath, () -> switchView(false), this::leave);
                 return;
             }
             SceneNode panel = PanelStyle.full(PanelStyle.column());
@@ -200,8 +251,10 @@ final class ModelPage {
         }
 
         private String problem() {
-            if (parameters.form.get() == ModelParameters.Form.ROAD && parameters.points.get().size() < 2)
-                return ToolText.trackedText("model_no_path");
+            if (parameters.form.get() == ModelParameters.Form.ROAD && placement.get() == null) {
+                if (parameters.curve.get() == ModelCurve.Form.ARC) return ToolText.trackedText("model_curve_arc_hint");
+                return ToolText.trackedText(parameters.points.get().size() < 2 ? "model_no_path" : "model_curve_invalid");
+            }
             if (placement.get() == null) return "";
             if (!placement.get().fits(world.getHeight())) return ToolText.trackedText("bounds");
             if (samples.main.get() == null) return ToolText.trackedText("model_empty");
@@ -216,6 +269,17 @@ final class ModelPage {
         private void survey(boolean road) {
             if (closed || !current() || busy.get()) return;
             pick(road);
+            leave();
+        }
+
+        private void editPath(ModelSurvey.PathEdit edit) {
+            if (closed || !current() || busy.get()) return;
+            client.toolController().beginSurvey(route(edit), parameters.points.get(), result -> {
+                if (!current()) return;
+                parameters.points.set(result);
+                draft.showPoints = true;
+                show();
+            });
             leave();
         }
 
@@ -237,23 +301,30 @@ final class ModelPage {
             ModelSamples.Sample sample = samples.main.get();
             String name = ToolText.text("model_name", parameters.name(), shape.sizeX, shape.sizeY, shape.sizeZ, sample.name());
             try {
-                Geometry geometry = new ModelCompiler().compile(GraphPresets.from(parameters),
-                    GraphDraft.relative(parameters), cornerX, cornerZ);
-                publish(geometry, name);
+                ModelGraph graph = GraphPresets.from(parameters);
+                Geometry geometry = new ModelCompiler().compile(graph, GraphDraft.relative(parameters), cornerX, cornerZ);
+                publish(graph, geometry, name);
             } catch (IllegalArgumentException | ArithmeticException error) {
                 failed(error.getMessage());
             }
         }
 
         private void publish(Geometry geometry, String name) {
+            publish(draft.graph.get(), geometry, name);
+        }
+
+        private void publish(ModelGraph graph, Geometry geometry, String name) {
             if (closed || !current() || busy.get()) return;
             if (!GraphDraft.fits(geometry.bounds, parameters.start, world.getHeight())) {
                 feedback.set(ToolText.text("bounds"));
                 return;
             }
             target = GraphDraft.target(geometry.bounds, parameters.start);
-            generating = new ModelBlueprint(player.getUniqueID(), name, geometry, samples.palette(), session::cardFile,
-                nodes ? draft.dependencies() : Collections.emptyList(), GraphDraft.PRESERVE, GraphDraft::transparent);
+            Interpretation[] palette = samples.palette();
+            ModelRecipe recipe = new ModelRecipe(graph, GraphDraft.relative(parameters), cornerX, cornerZ,
+                nodes ? draft.surface.get() : null, palette);
+            generating = new ModelBlueprint(player.getUniqueID(), name, geometry, palette, session::cardFile,
+                nodes ? draft.dependencies() : Collections.emptyList(), GraphDraft.PRESERVE, GraphDraft::transparent, recipe);
             busy.set(true);
             feedback.set(ToolText.text("model_saving"));
             try {

@@ -17,6 +17,8 @@ import net.minecraft.util.MovingObjectPosition;
 import net.minecraft.world.World;
 
 import club.heiqi.qz_architect.core.construction.ConstructionData.Interpretation;
+import club.heiqi.qz_architect.core.content.SemanticValue;
+import club.heiqi.qz_architect.core.model.ModelRecipe;
 import club.heiqi.qz_architect.platform.forge.content.ForgeBlockContent;
 import club.heiqi.uilib.host.client.image.MinecraftImageServices;
 import club.heiqi.uilib.host.client.image.MinecraftItemSource;
@@ -51,6 +53,7 @@ final class ModelSamples {
     }
 
     private final List<Sample> samples = new ArrayList<>();
+    private final List<Sample> numbered = new ArrayList<>();
     final Signal<Sample> main, trim;
 
     ModelSamples(ReactiveDomain domain, EntityPlayer player, MovingObjectPosition hit) {
@@ -69,6 +72,45 @@ final class ModelSamples {
         }
         main = domain.signal(samples.isEmpty() ? null : samples.get(0));
         trim = domain.signal(samples.size() < 2 ? null : samples.get(1));
+        numbered.addAll(samples);
+    }
+
+    // 恢复按语义登记的普通方块。换快捷栏不能让旧槽号静默指向别的方块。
+    void restore(List<ModelRecipe.Material> bindings) {
+        ForgeBlockContent host = ForgeBlockContent.snapshot();
+        numbered.clear();
+        for (int i = 0; i < bindings.size(); i++) {
+            Sample sample = resolve(host, bindings.get(i));
+            if (i == 0) main.set(sample);
+            else if (i == 1) trim.set(sample);
+            else numbered.add(sample);
+        }
+        for (Sample sample : samples) {
+            if (numbered.size() < 254 && !numbered.contains(sample)) numbered.add(sample);
+        }
+    }
+
+    private Sample resolve(ForgeBlockContent host, ModelRecipe.Material binding) {
+        if (binding == null || binding.state.type != SemanticValue.Type.PROPERTIES) return null;
+        Sample existing = match(binding);
+        if (existing != null) return existing;
+        if (host.adapter(binding.identity) == null) return null;
+        int meta = host.encode(binding.identity, binding.state);
+        if (meta < 0 || meta > 15) return null;
+        String id = host.installationIdentity(binding.identity, binding.state);
+        Block block = (Block) Block.blockRegistry.getObject(id);
+        if (block == null || block == Blocks.air) return null;
+        add(host, block, meta, block.damageDropped(meta));
+        return match(binding);
+    }
+
+    private Sample match(ModelRecipe.Material binding) {
+        for (Sample sample : samples) {
+            if (sample.material.identity.equals(binding.identity) && sample.material.localState.equals(binding.state)) {
+                return sample;
+            }
+        }
+        return null;
     }
 
     private void add(ForgeBlockContent host, Block block, int metadata, int damage) {
@@ -101,7 +143,7 @@ final class ModelSamples {
         ui.choice(roles, () -> ToolText.trackedText("model_main"), () -> !secondary.get(),
             SceneCommand.of(() -> !busy.get(), () -> editingTrim.set(false)));
         ui.choice(roles, () -> ToolText.trackedText("model_trim"), secondary,
-            SceneCommand.of(() -> !busy.get() && trim.get() != null, () -> editingTrim.set(true)));
+            SceneCommand.of(() -> !busy.get(), () -> editingTrim.set(true)));
         ui.button(roles, () -> ToolText.trackedText("model_swap"), PanelStyle.ActionStyle.QUIET,
             SceneCommand.of(() -> !busy.get() && trim.get() != null, this::swap));
         ui.text(section, () -> ToolText.trackedText(two.get() ? "model_surface" : "model_source"), true);
@@ -124,9 +166,9 @@ final class ModelSamples {
         List<Interpretation> palette = new ArrayList<>();
         palette.add(main.get() == null ? null : main.get().material);
         palette.add(trim.get() == null ? null : trim.get().material);
-        // 0/1 跟随主辅材，其余编号引用开页时的原始样本，主辅材切换不改变它们。
-        for (Sample sample : samples) {
-            palette.add(sample.material);
+        // 0/1 跟随主辅材，其余编号引用开页或源图中的固定样本。
+        for (Sample sample : numbered) {
+            palette.add(sample == null ? null : sample.material);
         }
         return palette.toArray(new Interpretation[0]);
     }
@@ -135,7 +177,7 @@ final class ModelSamples {
     void tint(int[] colors, Map<String, Integer> sources) {
         tint(colors, 0, main.get());
         tint(colors, 1, trim.get());
-        for (int i = 0; i < samples.size(); i++) tint(colors, i + 2, samples.get(i));
+        for (int i = 0; i < numbered.size(); i++) tint(colors, i + 2, numbered.get(i));
         for (Map.Entry<String, Integer> item : sources.entrySet()) {
             Block block = (Block) Block.blockRegistry.getObject(item.getKey());
             tint(colors, item.getValue(), block, 0);

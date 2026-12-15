@@ -17,6 +17,7 @@ import club.heiqi.qz_architect.core.instance.InstanceFacts;
 import club.heiqi.qz_architect.core.model.ModelBlueprint;
 import club.heiqi.qz_architect.core.library.BlueprintIdentity;
 import club.heiqi.qz_architect.core.library.BlueprintIndex;
+import club.heiqi.qz_architect.core.library.BlueprintKind;
 import club.heiqi.qz_architect.core.library.BlueprintMarks;
 import club.heiqi.qz_architect.core.tool.ToolSession;
 import club.heiqi.qz_architect.core.tool.ToolSession.LibraryPage;
@@ -86,8 +87,13 @@ public final class LocalCards implements AutoCloseable {
 
     public ToolSession.Query library(String query, boolean favoritesOnly, UUID cursor,
         Consumer<Outcome<LibraryPage>> reply) {
+        return library(query, favoritesOnly, null, cursor, reply);
+    }
+
+    public ToolSession.Query library(String query, boolean favoritesOnly, BlueprintKind kind, UUID cursor,
+        Consumer<Outcome<LibraryPage>> reply) {
         requireReady();
-        return catalog.query(query, favoritesOnly, cursor, reply);
+        return catalog.query(query, favoritesOnly, kind, cursor, reply);
     }
 
     public void markBlueprint(BlueprintIdentity content, BlueprintMarks expected, BlueprintMarks marks,

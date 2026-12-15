@@ -12,7 +12,7 @@ final class SurfaceSample {
     static ModelSurface read(long[] origin, int dx, int dz) {
         int width = Math.abs(dx) + 1;
         int depth = Math.abs(dz) + 1;
-        if ((long) width * depth > 65536) throw new IllegalArgumentException(ToolText.text("graph_ground_limit"));
+        if ((long) width * depth > ModelSurface.MAX_CELLS) throw new IllegalArgumentException(ToolText.text("graph_ground_limit"));
         int x0 = Math.min(0, dx);
         int z0 = Math.min(0, dz);
         World world = Minecraft.getMinecraft().theWorld;
