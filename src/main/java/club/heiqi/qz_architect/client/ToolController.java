@@ -215,7 +215,7 @@ public final class ToolController {
         if (!draftCurrent(draftId)) return ToolText.text("scene_invalid");
         try {
             long coordinate = Long.parseLong(value);
-            long limit = axis == 1 ? draftWorld.getHeight() : 29999999L;
+            long limit = axis == 1 ? draftWorld.getHeight() : Selection.LIMIT;
             return (axis == 1 ? (coordinate < 0 || coordinate >= limit) : (coordinate < -limit || coordinate > limit))
                 ? ToolText.text("bounds")
                 : "";
@@ -265,6 +265,7 @@ public final class ToolController {
 
     public static final class Selection {
 
+        public static final long LIMIT = 29999999L;
         public final long[] first, second;
 
         Selection(long[] first, long[] second) {

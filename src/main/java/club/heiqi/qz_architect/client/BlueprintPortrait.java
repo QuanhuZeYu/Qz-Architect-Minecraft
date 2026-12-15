@@ -28,13 +28,24 @@ final class BlueprintPortrait implements AutoCloseable {
     private static final int QUAD_FLOATS = 4 * PreviewSection.STRIDE / Float.BYTES;
 
     private final PreviewVertexBatch batch;
-    private final double cx, cy, cz, half, depth;
+    private final int edge;
+    private double cx, cy, cz, half, depth;
+    private double yaw = Math.PI / 4, pitch = Math.atan(1 / Math.sqrt(2));
     private final FloatBuffer vertices = BufferUtils.createFloatBuffer(512 * QUAD_FLOATS);
     private int frame, colorBuffer, depthBuffer;
     private List<PreviewBackend.Face> pending;
     private int cursor;
 
     BlueprintPortrait(long sx, long sy, long sz, PreviewVertexBatch batch) {
+        this(sx, sy, sz, batch, EDGE);
+    }
+
+    BlueprintPortrait(PreviewVertexBatch batch) {
+        this(1, 1, 1, batch, SIZE);
+    }
+
+    private BlueprintPortrait(long sx, long sy, long sz, PreviewVertexBatch batch, int edge) {
+        this.edge = edge;
         if (sx <= 0 || sy <= 0 || sz <= 0) throw new IllegalArgumentException("蓝图取景尺寸必须为正");
         if (!GLContext.getCapabilities().OpenGL30 && !GLContext.getCapabilities().GL_ARB_framebuffer_object)
             throw new IllegalStateException("当前图形环境不支持蓝图离屏绘制");
@@ -64,11 +75,48 @@ final class BlueprintPortrait implements AutoCloseable {
         }
     }
 
-    private static void attach(int buffer, int format, int attachment) {
+    private void attach(int buffer, int format, int attachment) {
         if (buffer == 0) throw new IllegalStateException("无法分配蓝图渲染缓冲");
         GL30.glBindRenderbuffer(GL30.GL_RENDERBUFFER, buffer);
-        GL30.glRenderbufferStorage(GL30.GL_RENDERBUFFER, format, EDGE, EDGE);
+        GL30.glRenderbufferStorage(GL30.GL_RENDERBUFFER, format, edge, edge);
         GL30.glFramebufferRenderbuffer(GL30.GL_FRAMEBUFFER, attachment, GL30.GL_RENDERBUFFER, buffer);
+    }
+
+    /** 不裁切透明边距，保证选区里的空气和八角叠层沿用相同坐标系。 */
+    void frame(CaptureCamera camera, ToolController.Selection selection) {
+        pending = null;
+        cursor = 0;
+        yaw = camera.yaw;
+        pitch = camera.pitch;
+        half = camera.span * .5;
+        cx = camera.origin(selection, 0);
+        cy = camera.origin(selection, 1);
+        cz = camera.origin(selection, 2);
+        depth = Math.abs(cx) + Math.abs(cy) + Math.abs(cz) + CaptureCamera.size(selection, 0)
+            + CaptureCamera.size(selection, 1) + CaptureCamera.size(selection, 2);
+        try (Scope ignored = new Scope()) {
+            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, frame);
+            GL11.glClearColor(0, 0, 0, 0);
+            GL11.glClearDepth(1);
+            GL11.glClear(GL11.GL_COLOR_BUFFER_BIT | GL11.GL_DEPTH_BUFFER_BIT);
+        }
+    }
+
+    void readFrame(ByteBuffer source, byte[] target) {
+        read(source);
+        for (int y = 0; y < edge; y++) {
+            int row = (edge - 1 - y) * edge * 4;
+            source.position(y * edge * 4);
+            source.get(target, row, edge * 4);
+            for (int i = row; i < row + edge * 4; i += 4) {
+                int alpha = target[i + 3] & 255;
+                if (alpha == 0 || alpha == 255) continue;
+                for (int c = i; c < i + 3; c++) {
+                    target[c] = (byte) Math.min(255, (target[c] & 255) * 255 / alpha);
+                }
+            }
+        }
+        source.rewind();
     }
 
     boolean draw(List<PreviewBackend.Face> faces, long deadline) {
@@ -78,7 +126,7 @@ final class BlueprintPortrait implements AutoCloseable {
         pending = faces;
         try (Scope ignored = new Scope()) {
             GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, frame);
-            GL11.glViewport(0, 0, EDGE, EDGE);
+            GL11.glViewport(0, 0, edge, edge);
             GL11.glDisable(GL11.GL_STENCIL_TEST);
             GL11.glDisable(GL11.GL_POLYGON_OFFSET_FILL);
             GL11.glDisable(GL11.GL_COLOR_LOGIC_OP);
@@ -113,8 +161,8 @@ final class BlueprintPortrait implements AutoCloseable {
             GL11.glPushMatrix();
             try {
                 GL11.glLoadIdentity();
-                GL11.glRotated(Math.toDegrees(Math.atan(1 / Math.sqrt(2))), 1, 0, 0);
-                GL11.glRotated(-45, 0, 1, 0);
+                GL11.glRotated(Math.toDegrees(pitch), 1, 0, 0);
+                GL11.glRotated(-Math.toDegrees(yaw), 0, 1, 0);
                 batch.run(() -> emit(new PreviewBackend.TimeSlice(deadline)));
             } finally {
                 GL11.glMatrixMode(GL11.GL_MODELVIEW);
@@ -174,9 +222,14 @@ final class BlueprintPortrait implements AutoCloseable {
 
     /** 只有读回需要图形上下文，降采样与色彩换算归后台工作者。 */
     ByteBuffer capture() {
+        ByteBuffer pixels = BufferUtils.createByteBuffer(edge * edge * 4);
+        read(pixels);
+        return pixels;
+    }
+
+    private void read(ByteBuffer pixels) {
         requireOpen();
         if (pending != null) throw new IllegalStateException("最后一个局部尚未绘完");
-        ByteBuffer pixels = BufferUtils.createByteBuffer(EDGE * EDGE * 4);
         try (Scope ignored = new Scope()) {
             GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, frame);
             int pack = GL11.glGetInteger(GL21.GL_PIXEL_PACK_BUFFER_BINDING);
@@ -187,13 +240,12 @@ final class BlueprintPortrait implements AutoCloseable {
                 GL11.glPixelStorei(GL11.GL_PACK_ROW_LENGTH, 0);
                 GL11.glPixelStorei(GL11.GL_PACK_SKIP_ROWS, 0);
                 GL11.glPixelStorei(GL11.GL_PACK_SKIP_PIXELS, 0);
-                GL11.glReadPixels(0, 0, EDGE, EDGE, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixels);
+                GL11.glReadPixels(0, 0, edge, edge, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixels);
             } finally {
                 GL11.glPopClientAttrib();
                 GL15.glBindBuffer(GL21.GL_PIXEL_PACK_BUFFER, pack);
             }
         }
-        return pixels;
     }
 
     static final byte[] EMPTY = new byte[0];

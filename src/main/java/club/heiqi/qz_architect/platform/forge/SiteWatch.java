@@ -19,16 +19,27 @@ import club.heiqi.qz_architect.core.construction.SiteInspection.Cell;
 import club.heiqi.qz_architect.core.construction.SiteInspection.Changes;
 import cpw.mods.fml.common.eventhandler.SubscribeEvent;
 
-/** 与观察共用服务端世界。只把坐标失效窗口交付客户端，不向其暴露世界或事件监听器。 */
+/** 按世界订阅方块和区块变化。服务端聚合成复核窗口，客户端选区只需判定相交。 */
 public final class SiteWatch implements AutoCloseable, IWorldAccess {
 
+    @FunctionalInterface
+    public interface RangeListener {
+        void changed(int x, int y, int z, int ex, int ey, int ez);
+    }
+
     private final World world;
+    private final RangeListener listener;
     private final Inbox inbox = new Inbox();
     final Changes changes = inbox;
     private boolean closed;
 
     SiteWatch(World world) {
+        this(world, null);
+    }
+
+    public SiteWatch(World world, RangeListener listener) {
         this.world = world;
+        this.listener = listener != null ? listener : inbox::recordRange;
         world.addWorldAccess(this);
         MinecraftForge.EVENT_BUS.register(this);
     }
@@ -61,22 +72,22 @@ public final class SiteWatch implements AutoCloseable, IWorldAccess {
         if (event.world != world) return;
         int x = event.getChunk().xPosition << 4;
         int z = event.getChunk().zPosition << 4;
-        inbox.recordRange(x, Integer.MIN_VALUE, z, x + 15, Integer.MAX_VALUE, z + 15);
+        listener.changed(x, Integer.MIN_VALUE, z, x + 15, Integer.MAX_VALUE, z + 15);
     }
 
     @Override
     public void markBlockForUpdate(int x, int y, int z) {
-        inbox.recordRange(x, y, z, x, y, z);
+        listener.changed(x, y, z, x, y, z);
     }
 
     @Override
     public void markBlockForRenderUpdate(int x, int y, int z) {
-        inbox.recordRange(x, y, z, x, y, z);
+        listener.changed(x, y, z, x, y, z);
     }
 
     @Override
     public void markBlockRangeForRenderUpdate(int x, int y, int z, int ex, int ey, int ez) {
-        inbox.recordRange(Math.min(x, ex), Math.min(y, ey), Math.min(z, ez),
+        listener.changed(Math.min(x, ex), Math.min(y, ey), Math.min(z, ez),
             Math.max(x, ex), Math.max(y, ey), Math.max(z, ez));
     }
 

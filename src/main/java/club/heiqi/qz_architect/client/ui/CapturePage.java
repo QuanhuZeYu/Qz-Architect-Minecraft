@@ -116,11 +116,10 @@ final class CapturePage {
             SceneNode layout = ui.grid(21);
             body.add(layout);
             ui.gridCard(layout).add(editor.node);
-            SceneNode overview = ui.gridCard(layout);
-            editor.overview(page, overview);
-            ui.separator(overview);
-            ui.label(overview, "capture_hint", true);
-            legend(page, overview);
+            SceneNode overview = ui.gridCard(layout).gap(6);
+            editor.overview(page, overview, client);
+            ui.label(editor.node, "capture_hint", true);
+            legend(page, editor.node);
             SceneNode footer = ui.footer(panel);
             // 结果区限制高度，容纳可变长度的名称与失败详情，为主操作保留空间。
             SceneNode progress = PanelStyle.column();

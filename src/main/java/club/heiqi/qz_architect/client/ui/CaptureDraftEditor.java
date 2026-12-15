@@ -2,6 +2,7 @@ package club.heiqi.qz_architect.client.ui;
 
 import java.util.UUID;
 
+import club.heiqi.qz_architect.client.ClientRuntime;
 import club.heiqi.qz_architect.client.ToolController;
 import club.heiqi.uilib.ui.reactive.Observation;
 import club.heiqi.uilib.ui.reactive.Owner;
@@ -97,15 +98,26 @@ final class CaptureDraftEditor {
         persist();
     }
 
-    void overview(ScenePageContext page, SceneNode parent) {
-        ui.heading(parent, "capture_overview");
-        SceneNode diagram = PanelStyle.column();
-        parent.add(diagram.bind(NodeBinding.value(() -> {
-            track();
-            return !composing() && controller.regionProblem().isEmpty();
-        }, SceneNode::visible)));
-        SelectionDiagram.add(page, diagram, ui, accepted);
-        ui.label(parent, "region_hint", true);
+    void overview(ScenePageContext page, SceneNode parent, ClientRuntime client) {
+        SelectionDiagram.add(page, parent, ui, accepted, this::canResize, this::resize, client);
+    }
+
+    private boolean canResize() {
+        track();
+        return canEdit() && !composing() && controller.regionProblem().isEmpty();
+    }
+
+    private void resize(long[] first, long[] second) {
+        if (!canResize()) return;
+        for (int i = 0; i < 2; i++) {
+            long[] point = i == 0 ? first : second;
+            for (int axis = 0; axis < 3; axis++) {
+                String next = Long.toString(point[axis]);
+                SceneEditState field = coordinates[i][axis];
+                if (!field.text().get().equals(next)) field.reset(next);
+            }
+        }
+        persist();
     }
 
     String dimensions() {

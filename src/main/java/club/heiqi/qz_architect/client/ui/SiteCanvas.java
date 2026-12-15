@@ -1,32 +1,24 @@
 package club.heiqi.qz_architect.client.ui;
 
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.List;
 
 import club.heiqi.uilib.ui.reactive.ReadableSignal;
-import club.heiqi.uilib.ui.scene.control.SceneControl;
 import club.heiqi.uilib.ui.scene.geometry.SceneMesh;
 import club.heiqi.uilib.ui.scene.geometry.ScenePath;
 import club.heiqi.uilib.ui.scene.geometry.SceneTransform;
 import club.heiqi.uilib.ui.scene.host.ScenePageContext;
 import club.heiqi.uilib.ui.scene.input.SceneEditEvent;
 import club.heiqi.uilib.ui.scene.input.ScenePointerEvent;
-import club.heiqi.uilib.ui.scene.layout.ChildPlacements;
-import club.heiqi.uilib.ui.scene.layout.Constraints;
 import club.heiqi.uilib.ui.scene.layout.LayoutBox;
-import club.heiqi.uilib.ui.scene.layout.MeasuredSize;
-import club.heiqi.uilib.ui.scene.layout.SceneChildMeasurer;
 import club.heiqi.uilib.ui.scene.layout.SceneGeometryView;
-import club.heiqi.uilib.ui.scene.layout.Size;
 import club.heiqi.uilib.ui.scene.node.SceneNode;
 import club.heiqi.uilib.ui.scene.paint.PaintCommand;
 import club.heiqi.uilib.ui.scene.paint.PaintPlanBuilder;
 import club.heiqi.uilib.ui.scene.semantics.SceneSemantics;
-import club.heiqi.uilib.ui.scene.text.SceneTextMeasurer;
 
 /** 仅持有屏幕手势，选中、预览和历史归放置会话。 */
-final class SiteCanvas implements SceneControl {
+final class SiteCanvas extends HandleCanvas {
     interface Actions {
         void select(int index);
         void drag(int index, long[] target, boolean finish);
@@ -51,14 +43,12 @@ final class SiteCanvas implements SceneControl {
     private final ReadableSignal<Boolean> insertable;
     private final Actions actions;
     private Grab grab;
-    private boolean focused;
 
     static SceneNode create(ScenePageContext page, ReadableSignal<List<long[]>> points,
         ReadableSignal<Integer> selected, ReadableSignal<double[]> camera, ReadableSignal<Boolean> insertable,
         Actions actions) {
         SiteCanvas canvas = new SiteCanvas(page, points, selected, camera, insertable, actions);
-        return new SceneNode().size(Size.fill(1), Size.fill(1)).clip(true).control(canvas)
-            .clickFocus(true).focusable(true).onEscape(canvas::cancel);
+        return canvas.layer();
     }
 
     private SiteCanvas(ScenePageContext page, ReadableSignal<List<long[]>> points,
@@ -83,21 +73,6 @@ final class SiteCanvas implements SceneControl {
     }
 
     @Override
-    public MeasuredSize measure(SceneNode node, Constraints constraints, SceneTextMeasurer text) {
-        return new MeasuredSize(0, 0);
-    }
-
-    @Override
-    public ChildPlacements arrange(SceneNode node, LayoutBox box, SceneChildMeasurer children) {
-        return new ChildPlacements(Collections.emptyList());
-    }
-
-    @Override
-    public boolean scrollableContent() {
-        return true;
-    }
-
-    @Override
     public boolean scroll(SceneNode node, ScenePointerEvent event, SceneGeometryView geometry) {
         if (!focused || grab != null || event.delta == 0 || !geometry.get(node).box.contains(event.x, event.y)) {
             return false;
@@ -107,37 +82,12 @@ final class SiteCanvas implements SceneControl {
     }
 
     @Override
-    public boolean capturesPointer() {
-        return true;
-    }
-
-    @Override
-    public Object pointerTarget(SceneNode node, SceneGeometryView geometry, int x, int y) {
-        return geometry.get(node).box.contains(x, y) ? this : null;
-    }
-
-    @Override
-    public boolean pointerTargetValid(SceneNode node, Object target) {
-        return target == this;
-    }
-
-    @Override
-    public void captureLost(SceneNode node) {
-        cancel();
-    }
-
-    @Override
     public boolean cancelCaptureOnEscape(SceneNode node) {
         return grab != null;
     }
 
     @Override
-    public void focusChanged(SceneNode node, boolean focused, boolean eligible) {
-        this.focused = focused && eligible;
-        if (!this.focused) cancel();
-    }
-
-    private boolean cancel() {
+    boolean cancel() {
         Grab old = grab;
         grab = null;
         if (old != null && old.last != null) actions.cancelDrag();

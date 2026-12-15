@@ -65,6 +65,17 @@ public final class ClientRuntime {
     private SiteHud siteHud;
     private PlacementAssist placementAssist;
     private BlueprintCovers covers;
+    private CaptureScene captureScene;
+
+    public CaptureScene openCaptureScene() {
+        if (captureScene != null) captureScene.close();
+        captureScene = new CaptureScene(this);
+        return captureScene;
+    }
+
+    void release(CaptureScene scene) {
+        if (captureScene == scene) captureScene = null;
+    }
 
     public BlueprintCovers covers() {
         return covers;
@@ -439,6 +450,7 @@ public final class ClientRuntime {
 
     private void invalidatePreviews() {
         covers.invalidate();
+        if (captureScene != null) captureScene.invalidate();
         for (PreviewSession preview : sessions.values()) preview.invalidate();
     }
 
@@ -796,6 +808,10 @@ public final class ClientRuntime {
             return;
         }
         long start = System.nanoTime();
+        if (captureScene != null) {
+            captureScene.advance(backend, start + Math.max(0, deadline - start) / 2);
+            start = System.nanoTime();
+        }
         covers.advance(start + Math.max(0, deadline - start) / 2);
         long previewDeadline = projection.running() ? deadline - Math.max(0, deadline - System.nanoTime()) / 4 : deadline;
         previews.advance(mc, distance, previewDeadline, () -> receiveReturned(previewDeadline));
@@ -860,6 +876,11 @@ public final class ClientRuntime {
         }
         long available = frameRemainder;
         frameRemainder = 0;
+        if (available > 0 && captureScene != null) {
+            long stop = System.nanoTime() + available;
+            uiDomain.execute(() -> captureScene.advance(backend, stop));
+            available = stop - System.nanoTime();
+        }
         if (available <= 0 || !returned.isEmpty() || !previews.canAdvanceFrame()) return;
         if (previewReturned.isEmpty() && !preparation.hasFrameWork()) return;
         Minecraft mc = Minecraft.getMinecraft();
