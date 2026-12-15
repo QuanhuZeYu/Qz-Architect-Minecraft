@@ -65,12 +65,13 @@ final class GraphTasks implements AutoCloseable {
 
     private void refresh(ModelGraph graph, List<long[]> path) {
         long ticket = ++revision;
-        int dx = draft.cornerX;
-        int dz = draft.cornerZ;
+        int dx = draft.dx();
+        int dz = draft.dz();
         ModelSurface surface = draft.surface.get();
         if (pending != null) worker.remove(pending);
         problem.set("");
         failedNode.set(null);
+        draft.evaluatedArc.set(null);
         // 只移动或改名时，编译器会复用上次几何；保留原图，避免重读蓝图和重绘。
         compiling.set(true);
         pending = () -> {
@@ -79,6 +80,7 @@ final class GraphTasks implements AutoCloseable {
                 client.post(() -> {
                     if (ticket != revision) return;
                     result.set(evaluation);
+                    draft.evaluatedArc.set(evaluation.arc);
                     compiling.set(false);
                 });
             } catch (RuntimeException error) {

@@ -25,7 +25,6 @@ final class ModelEditor {
         this.model = model;
         this.ui = ui;
         this.busy = busy;
-        ui.heading(parent, "model_parameters");
         SceneNode forms = ui.actions(parent);
         SceneNode tabs = ui.tabs(forms);
         for (Form option : Form.values()) {

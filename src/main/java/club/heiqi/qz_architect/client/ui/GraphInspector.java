@@ -8,7 +8,6 @@ import java.util.function.Consumer;
 import club.heiqi.qz_architect.client.ModelSurvey;
 import club.heiqi.qz_architect.client.ModelSurvey.PathEdit;
 import club.heiqi.qz_architect.client.ui.PanelStyle.ActionStyle;
-import club.heiqi.qz_architect.core.model.ModelCurve;
 import club.heiqi.qz_architect.core.model.ModelFiles;
 import club.heiqi.qz_architect.core.model.ModelGraph;
 import club.heiqi.qz_architect.core.model.ModelGraph.Node;
@@ -257,8 +256,7 @@ final class GraphInspector {
 
     void materials() {
         SceneNode root = panel("model_material");
-        ui.text(root, editor.samples::slots, true);
-        editor.samples.picker(page, ui, root, editor.busy, () -> true);
+        editor.samples.picker(page, ui, root, editor.busy, () -> true, true);
     }
 
     void site() {
@@ -275,7 +273,7 @@ final class GraphInspector {
     private void terrain(SceneNode parent) {
         ui.text(parent, () -> text(draft.surface.get() == null ? "graph_ground_hint" : "graph_ground_ready"), true);
         editor.button(ui.actions(parent), "graph_ground", () -> {
-            draft.sampleSurface(editor.site.start);
+            draft.sampleSurface();
             if (draft.surface.get() != null) editor.feedback.set(text("graph_ground_ready"));
         });
     }
@@ -328,9 +326,7 @@ final class GraphInspector {
     }
 
     private boolean canInsert() {
-        Node path = individual() ? null : draft.pathNode();
-        ModelCurve.Form form = path == null ? ModelCurve.Form.POLYLINE : PathControls.form(path.value("curve"));
-        return !editor.busy.get() && editor.site.points.get().size() < ModelSurvey.limit(form);
+        return !editor.busy.get() && editor.site.points.get().size() < ModelSurvey.limit(draft.pathForm());
     }
 
     void editPoints() {
@@ -368,8 +364,9 @@ final class GraphInspector {
         ModelSite site = draft.graph.get().site();
         ui.text(parent, () -> {
             ToolText.track();
-            return SiteSample.measure(site, draft.cornerX, draft.cornerZ);
+            return SiteSample.measure(site, draft.dx(), draft.dz());
         }, true);
+        if (draft.sharedEndpoints()) return;
         String key = site.radius ? "site_pick_radius" : site.axis ? "site_pick_axis" : "model_pick_corner";
         editor.button(ui.actions(parent), key, () -> editor.survey.accept(false));
     }

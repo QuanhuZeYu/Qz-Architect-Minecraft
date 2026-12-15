@@ -25,9 +25,10 @@ import club.heiqi.uilib.ui.scene.text.SceneTextMeasurer;
 /** 建筑师共享的半透明装饰；布局、颜色过渡和圆角光栅均复用 UILib。 */
 final class PanelSurface implements SceneControl {
 
-    // 底板透出现场；正文卡片叠加一层，输入框和按钮仍由控件按主题独立绘制。
+    // 底板透出现场；操作条可能直接盖在世界和热栏数字上，单独提高其底色遮盖度。
     private static final int BASE_OPACITY = 0x9C;
-    private static final int CARD_OPACITY = 0x98;
+    private static final int CARD_OPACITY = 0xB8;
+    private static final int BAR_OPACITY = 0xEA;
 
     private final ReadableSignal<SceneControlMetrics> metrics;
     private final ReadableSignal<Integer> edge;
@@ -41,6 +42,15 @@ final class PanelSurface implements SceneControl {
 
     static SceneNode create(ScenePageContext page, SceneNode content, ReadableSignal<SceneAppearance.Palette> colors,
         SceneControlMetrics.Kind kind) {
+        return create(page, content, colors, kind, kind == SceneControlMetrics.Kind.PANEL ? BASE_OPACITY : CARD_OPACITY);
+    }
+
+    static SceneNode bar(ScenePageContext page, SceneNode content, ReadableSignal<SceneAppearance.Palette> colors) {
+        return create(page, content, colors, SceneControlMetrics.Kind.CARD, BAR_OPACITY);
+    }
+
+    private static SceneNode create(ScenePageContext page, SceneNode content, ReadableSignal<SceneAppearance.Palette> colors,
+        SceneControlMetrics.Kind kind, int opacity) {
         Owner owner = page.scope()
             .child();
         ReadableSignal<SceneControlMetrics> metrics = page.domain()
@@ -48,9 +58,9 @@ final class PanelSurface implements SceneControl {
         ReadableSignal<Integer> fill = page.domain().computed(owner, () -> {
             SceneAppearance.Palette palette = colors.get();
             if (kind == SceneControlMetrics.Kind.PANEL) {
-                return alpha(palette.dark ? palette.background : palette.surface, BASE_OPACITY);
+                return alpha(palette.dark ? palette.background : palette.surface, opacity);
             }
-            return alpha(palette.dark ? palette.surface : palette.background, CARD_OPACITY);
+            return alpha(palette.dark ? palette.surface : palette.background, opacity);
         });
         ReadableSignal<Integer> edge = page.domain().computed(owner, () ->
             kind == SceneControlMetrics.Kind.PANEL ? alpha(colors.get().border, 0xB0) : 0);

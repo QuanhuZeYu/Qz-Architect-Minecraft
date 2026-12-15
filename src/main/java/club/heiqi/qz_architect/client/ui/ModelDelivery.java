@@ -1,6 +1,7 @@
 package club.heiqi.qz_architect.client.ui;
 
 import java.util.concurrent.RejectedExecutionException;
+import java.util.UUID;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
@@ -21,16 +22,18 @@ final class ModelDelivery implements AutoCloseable {
     private final int dimension;
     private final BooleanSupplier current;
     private final Consumer<String> failed;
+    private final Consumer<UUID> placed;
     private ModelBlueprint generating;
     private BlueprintIdentity placing;
     private boolean closed;
 
-    ModelDelivery(ClientRuntime client, BooleanSupplier current, Consumer<String> failed) {
+    ModelDelivery(ClientRuntime client, BooleanSupplier current, Consumer<String> failed, Consumer<UUID> placed) {
         this.client = client;
         session = client.session();
         dimension = Minecraft.getMinecraft().thePlayer.dimension;
         this.current = current;
         this.failed = failed;
+        this.placed = placed;
     }
 
     void place(ModelBlueprint model, Destination output, long[] target) {
@@ -71,7 +74,7 @@ final class ModelDelivery implements AutoCloseable {
                     return;
                 }
                 if (saved) client.covers().captured(session, id);
-                ToolPanels.openInstance(client, result.value.id, "");
+                placed.accept(result.value.id);
             }));
         } catch (IllegalArgumentException | IllegalStateException error) {
             placementFailed(saved, error.getMessage());

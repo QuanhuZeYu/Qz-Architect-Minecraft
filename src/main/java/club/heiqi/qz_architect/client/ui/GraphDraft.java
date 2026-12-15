@@ -8,9 +8,11 @@ import java.util.Deque;
 import java.util.List;
 
 import club.heiqi.qz_architect.core.model.Bounds;
+import club.heiqi.qz_architect.core.model.ModelCurve;
 import club.heiqi.qz_architect.core.model.ModelGraph;
 import club.heiqi.qz_architect.core.model.ModelGraph.Node;
 import club.heiqi.qz_architect.core.model.ModelOp;
+import club.heiqi.qz_architect.core.model.ModelSite;
 import club.heiqi.qz_architect.core.model.ModelSurface;
 import club.heiqi.uilib.ui.reactive.ReactiveDomain;
 import club.heiqi.uilib.ui.reactive.Signal;
@@ -25,6 +27,8 @@ final class GraphDraft {
     }
 
     private static final int HISTORY = 48;
+    private final ModelParameters site;
+    final Signal<Boolean> evaluatedArc;
     final Signal<ModelGraph> graph;
     final Signal<Boolean> darkCanvas;
     final Signal<Boolean> dynamic;
@@ -42,7 +46,9 @@ final class GraphDraft {
     boolean showPoints;
     boolean variant;
 
-    GraphDraft(ReactiveDomain domain, ModelGraph initial, String title) {
+    GraphDraft(ReactiveDomain domain, ModelGraph initial, String title, ModelParameters site) {
+        this.site = site;
+        evaluatedArc = domain.signal(null);
         graph = domain.signal(initial);
         darkCanvas = domain.signal(true);
         dynamic = domain.signal(true);
@@ -73,9 +79,29 @@ final class GraphDraft {
         return result;
     }
 
-    void sampleSurface(long[] origin) {
+    boolean sharedEndpoints() {
+        ModelSite inputs = graph.get().site();
+        return (inputs.path || inputs.points) && inputs.usesEndpoints();
+    }
+
+    // 与现场取样相同，组合图从同一序列的末点读取范围；独立对角只供单独使用选区的图。
+    int dx() {
+        return sharedEndpoints() ? extent(0) : cornerX;
+    }
+
+    int dz() {
+        return sharedEndpoints() ? extent(2) : cornerZ;
+    }
+
+    private int extent(int axis) {
+        List<long[]> points = site.points.get();
+        if (points.isEmpty()) return 0;
+        return Math.toIntExact(points.get(points.size() - 1)[axis] - site.start[axis]);
+    }
+
+    void sampleSurface() {
         try {
-            surface.set(SurfaceSample.read(origin, cornerX, cornerZ));
+            surface.set(SurfaceSample.read(site.start, dx(), dz()));
             surfaceProblem.set("");
         } catch (IllegalArgumentException unavailable) {
             surface.set(null);
@@ -92,12 +118,19 @@ final class GraphDraft {
     }
 
     Node pathNode() {
-        Node selectedNode = current();
-        if (selectedNode.op == ModelOp.PATH) return selectedNode;
-        for (Node node : graph.get().nodes) {
-            if (node.op == ModelOp.PATH) return node;
-        }
-        return null;
+        ModelGraph model = graph.get();
+        Node path = model.pathNode();
+        return path != null && model.nodes.contains(path) ? path : null;
+    }
+
+    ModelCurve.Form pathForm() {
+        // 连线和组覆盖可能改变路径约束。图尚未求值成功时仍允许按未接线的形式补点。
+        Boolean arc = evaluatedArc.get();
+        if (Boolean.TRUE.equals(arc)) return ModelCurve.Form.ARC;
+        Node path = graph.get().pathNode();
+        if (path == null || path.inputs.containsKey("curve")) return ModelCurve.Form.POLYLINE;
+        ModelCurve.Form form = PathControls.form(path.value("curve"));
+        return form == ModelCurve.Form.ARC && arc != null ? ModelCurve.Form.POLYLINE : form;
     }
 
     void change(ModelGraph next, int focus) {

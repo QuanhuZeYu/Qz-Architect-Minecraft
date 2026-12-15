@@ -5,6 +5,8 @@ import java.util.UUID;
 import java.util.function.Consumer;
 
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.settings.GameSettings;
+import net.minecraft.client.settings.KeyBinding;
 import net.minecraft.util.MovingObjectPosition;
 import net.minecraft.util.Vec3;
 
@@ -46,31 +48,31 @@ public final class ToolController {
         return survey != null && survey.drawing();
     }
 
-    void screenOpened(net.minecraft.client.gui.GuiScreen screen) {
-        if (drawing() && !survey.owns(screen)) stopSurvey();
-    }
-
-    boolean editDrawing() {
+    boolean drawingInput(int code) {
         Minecraft mc = Minecraft.getMinecraft();
-        if (!drawing() || mc.currentScreen != null || !survey.current(mc, runtime.session())) return false;
-        survey.editDrawing();
+        if (!drawing() || code == 0 || mc.currentScreen != null || !survey.current(mc, runtime.session())) return false;
+        GameSettings keys = mc.gameSettings;
+        if (code == keys.keyBindUseItem.getKeyCode()) return false;
+        boolean undo = code == keys.keyBindAttack.getKeyCode();
+        if (!undo && code != keys.keyBindPickBlock.getKeyCode()) return false;
+        if (code > 0) {
+            // 键盘事件晚于原版登记，取走这次按压，避免撤回后仍然破坏或选取方块。
+            KeyBinding key = undo ? keys.keyBindAttack : keys.keyBindPickBlock;
+            if (!mc.inGameHasFocus || !key.getIsKeyPressed()) return false;
+            key.isPressed();
+            KeyBinding.setKeyBindState(code, false);
+            if (org.lwjgl.input.Keyboard.isRepeatEvent()) return true;
+        }
+        if (!undo) survey.editDrawing();
+        else if (mc.thePlayer.isSneaking()) discardDrawing(survey.placement());
+        else survey.placement().undo();
         return true;
     }
 
     public void discardDrawing(SitePlacement owner) {
-        if (survey == null || !survey.drawing(owner)) return;
-        survey.cancel();
+        if (survey == null || survey.placement() != owner || owner.submitting()) return;
+        owner.cancel();
         stopSurvey();
-    }
-
-    boolean undoDrawing() {
-        Minecraft mc = Minecraft.getMinecraft();
-        if (!drawing() || mc.currentScreen != null || !survey.current(mc, runtime.session())) return false;
-        if (mc.thePlayer.isSneaking()) {
-            survey.cancel();
-            stopSurvey();
-        } else survey.undo();
-        return true;
     }
 
     ModelSurvey survey() {
@@ -359,7 +361,9 @@ public final class ToolController {
     public void tick() {
         movement.tick();
         Minecraft mc = Minecraft.getMinecraft();
+        // 背包和暂停菜单只暂时接管输入。回到世界且原会话仍有效时，才把已完成的结果交给下一页。
         if (survey != null && !survey.current(mc, runtime.session())) stopSurvey();
+        else if (drawing() && mc.currentScreen == null && survey.placement().handOff()) stopSurvey();
         if (mc.theWorld != draftWorld || mc.thePlayer != draftPlayer
             || mc.thePlayer != null && mc.thePlayer.dimension != dimension) {
             stopSurvey();

@@ -164,8 +164,8 @@ public final class ModelSurvey {
         }
     }
 
-    boolean drawing(SitePlacement owner) {
-        return drawing != null && drawing == owner;
+    SitePlacement placement() {
+        return drawing;
     }
 
     boolean drawing() {
@@ -176,20 +176,12 @@ public final class ModelSurvey {
         if (drawing != null) drawing.close();
     }
 
-    void cancel() {
-        drawing.cancel();
-    }
-
     boolean owns(net.minecraft.client.gui.GuiScreen screen) {
         return drawing.owns(screen);
     }
 
     void editDrawing() {
         drawing.edit();
-    }
-
-    void undo() {
-        drawing.undo();
     }
 
     boolean viewing() {

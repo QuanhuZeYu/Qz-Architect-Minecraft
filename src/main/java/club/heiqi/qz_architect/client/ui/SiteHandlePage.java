@@ -14,6 +14,7 @@ import club.heiqi.uilib.ui.scene.control.SceneField;
 import club.heiqi.uilib.ui.scene.control.SceneTooltip;
 import club.heiqi.uilib.ui.scene.edit.SceneEditState;
 import club.heiqi.uilib.ui.scene.host.ScenePageContext;
+import club.heiqi.uilib.ui.scene.layout.SceneLayouts;
 import club.heiqi.uilib.ui.scene.layout.Size;
 import club.heiqi.uilib.ui.scene.node.SceneNode;
 import club.heiqi.uilib.ui.scene.runtime.NodeBinding;
@@ -110,11 +111,15 @@ final class SiteHandlePage extends MinecraftSceneScreen {
             error = page.domain().signal("");
             sync();
             SceneNode root = ui.own(PanelStyle.full(PanelStyle.column())).gap(0);
-            SceneNode header = ui.tile(root).padding(7);
-            SceneNode top = ui.bar(header);
-            SceneNode title = PanelStyle.cell(top).gap(1);
-            ui.strong(title, () -> error.get().isEmpty() ? status.get() : error.get(), 1);
-            ui.ellipsis(title, () -> text(insertable.get() ? "site_drag_path" : "site_drag_hint"), true);
+            SceneNode header = ui.footer(root).padding(7);
+            SceneNode title = PanelStyle.column().gap(1);
+            ReadableSignal<String> summary = () -> error.get().isEmpty() ? status.get() : error.get();
+            ReadableSignal<String> hint = () -> text(insertable.get() ? "site_drag_path" : "site_drag_hint");
+            ui.strong(title, summary, 1);
+            ui.ellipsis(title, hint, true);
+            SceneTooltip.attach(page, title, () -> SceneTooltip.Content.text(summary.get() + "\n" + hint.get()));
+            SceneNode top = SceneLayouts.wrap(8).size(Size.natural(), Size.natural());
+            header.add(SceneLayouts.split(title, top, () -> new SceneLayouts.SplitOptions(PanelStyle.em(page) * 21, 6)));
             button(top, "graph_undo", ActionStyle.QUIET, canUndo, () -> undo(false));
             button(top, "graph_redo", ActionStyle.QUIET, canRedo, () -> undo(true));
             button(top, "cancel", ActionStyle.QUIET, () -> true,
@@ -127,14 +132,17 @@ final class SiteHandlePage extends MinecraftSceneScreen {
                 () -> screen.leave(() -> placement.request(placement.model().points, true)));
 
             root.add(SiteCanvas.create(page, () -> model.get().points, active, camera, insertable, this));
-            SceneNode footer = ui.tile(root).padding(7).gap(4);
-            SceneNode tools = ui.bar(footer);
+            SceneNode footer = ui.footer(root).padding(7).gap(4);
+            SceneNode navigation = PanelStyle.row(6);
+            SceneNode tools = SceneLayouts.wrap(6).size(Size.natural(), Size.natural());
+            footer.add(SceneLayouts.split(navigation, tools,
+                () -> new SceneLayouts.SplitOptions(PanelStyle.em(page) * 24, 6)));
             ReadableSignal<Boolean> many = () -> model.get().points.size() > 1;
-            button(tools, "site_prev_point", ActionStyle.QUIET, many, () -> cycle(-1));
-            ui.button(tools, this::coordinates, ActionStyle.STANDARD,
+            button(navigation, "site_prev_point", ActionStyle.QUIET, many, () -> cycle(-1));
+            ui.button(navigation, this::coordinates, ActionStyle.STANDARD,
                 SceneCommand.of(() -> active.get() >= 0, () -> exact.set(!exact.get())))
                 .size(Size.fill(1), Size.natural());
-            button(tools, "site_next_point", ActionStyle.QUIET, many, () -> cycle(1));
+            button(navigation, "site_next_point", ActionStyle.QUIET, many, () -> cycle(1));
             SceneNode modes = ui.tabs(tools);
             ui.choice(modes, () -> text("site_one"), () -> !all.get(),
                 SceneCommand.of(() -> true, () -> all.set(false)));

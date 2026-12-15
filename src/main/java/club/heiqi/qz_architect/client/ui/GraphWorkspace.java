@@ -83,7 +83,10 @@ final class GraphWorkspace implements GraphCanvas.Actions {
         body.add(right);
         SceneNode preview = GraphPreview.create(page, tasks.geometry, client.session(), draft::dependencies,
             samples, tasks.previewError::set, client::post);
-        right.add(ui.workspace(preview).bind(NodeBinding.value(() -> {
+        SceneNode output = PanelStyle.full(PanelStyle.column());
+        output.add(preview.bind(NodeBinding.value(() -> !hasIssue(), SceneNode::visible)));
+        output.add(issuePanel());
+        right.add(ui.workspace(output).bind(NodeBinding.value(() -> {
             if (parameters.get()) return Size.fill(1);
             return Size.fixed(Math.max(60, Math.min(PanelStyle.em(page) * 15, page.viewportHeight().get() / 4)));
         }, (node, size) -> node.size(Size.fill(1), size))));
@@ -92,13 +95,6 @@ final class GraphWorkspace implements GraphCanvas.Actions {
         ui.progress(footer, progress);
         SceneNode actions = ui.bar(footer);
         ui.ellipsis(PanelStyle.cell(actions), this::status, false);
-        ui.button(actions, () -> text("graph_locate"), ActionStyle.STANDARD, command(() -> {
-            Integer id = tasks.failedNode.get();
-            if (id != null) {
-                draft.selected.set(id);
-                mode(false);
-            }
-        })).bind(NodeBinding.value(() -> tasks.failedNode.get() != null, SceneNode::visible));
         ui.button(actions, () -> text("site_try"), ActionStyle.STANDARD,
             SceneCommand.of(() -> !busy.get() && valid(), () -> sample.accept(false)))
             .bind(NodeBinding.value(() -> draft.graph.get().site().supported(), SceneNode::visible));
@@ -122,6 +118,41 @@ final class GraphWorkspace implements GraphCanvas.Actions {
         } else {
             showSelection();
         }
+    }
+
+    private boolean hasIssue() {
+        return !tasks.problem.get().isEmpty() || !tasks.previewError.get().isEmpty();
+    }
+
+    private SceneNode issuePanel() {
+        SceneNode panel = PanelStyle.full(PanelStyle.column()).padding(8)
+            .bind(NodeBinding.value(this::hasIssue, SceneNode::visible));
+        SceneNode content = ui.scrollContent(panel);
+        ui.strong(content, () -> text(needsPoints() ? "graph_path_missing" : "graph_preview_failed"), 1);
+        ui.text(content, this::issue, true);
+        SceneNode actions = ui.actions(content);
+        ui.button(actions, () -> text("site_choose_points"), ActionStyle.STANDARD,
+            command(() -> survey.accept(true)))
+            .bind(NodeBinding.value(this::needsPoints, SceneNode::visible));
+        ui.button(actions, () -> text("graph_locate"), ActionStyle.STANDARD, command(() -> {
+            Integer id = tasks.failedNode.get();
+            if (id != null) {
+                draft.selected.set(id);
+                mode(false);
+            }
+        })).bind(NodeBinding.value(() -> !needsPoints() && tasks.failedNode.get() != null, SceneNode::visible));
+        return panel;
+    }
+
+    private boolean needsPoints() {
+        Integer failed = tasks.failedNode.get();
+        return failed != null && draft.graph.get().nodes.stream()
+            .anyMatch(node -> node.id == failed && node.op == ModelOp.PATH) && site.points.get().size() < 2;
+    }
+
+    private String issue() {
+        if (tasks.problem.get().isEmpty()) return tasks.previewError.get();
+        return needsPoints() ? text("model_no_path") : tasks.problem.get();
     }
 
     private void controls(SceneNode bar) {
@@ -167,9 +198,8 @@ final class GraphWorkspace implements GraphCanvas.Actions {
         if (draft.graph.get().site().surface && !draft.surfaceProblem.get().isEmpty()) {
             return draft.surfaceProblem.get();
         }
-        if (!tasks.problem.get().isEmpty()) return tasks.problem.get();
+        if (hasIssue()) return "";
         if (!feedback.get().isEmpty()) return feedback.get();
-        if (!tasks.previewError.get().isEmpty()) return tasks.previewError.get();
         Geometry geometry = tasks.geometry.get();
         if (geometry == null) return text("graph_preview_loading");
         if (!GraphDraft.fits(geometry.bounds, site.start, height)) return text("bounds");
@@ -315,7 +345,7 @@ final class GraphWorkspace implements GraphCanvas.Actions {
         draft.dynamic.set(true);
         install(graph, name);
         if (graph.site().surface && draft.surface.get() == null) {
-            draft.sampleSurface(site.start);
+            draft.sampleSurface();
         }
         mode(true);
     }

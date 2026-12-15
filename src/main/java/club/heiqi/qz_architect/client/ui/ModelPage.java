@@ -1,6 +1,7 @@
 package club.heiqi.qz_architect.client.ui;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.function.Consumer;
@@ -30,6 +31,7 @@ import club.heiqi.uilib.ui.host.minecraft.MinecraftSceneScreen;
 import club.heiqi.uilib.ui.reactive.ReadableSignal;
 import club.heiqi.uilib.ui.reactive.Signal;
 import club.heiqi.uilib.ui.scene.control.SceneCommand;
+import club.heiqi.uilib.ui.scene.control.SceneTabs;
 import club.heiqi.uilib.ui.scene.host.ScenePageContext;
 import club.heiqi.uilib.ui.scene.layout.Size;
 import club.heiqi.uilib.ui.scene.node.SceneNode;
@@ -87,7 +89,7 @@ final class ModelPage {
                 if (!points.isEmpty()) model.parameters.points.set(points);
                 model.cornerX = recipe.cornerX;
                 model.cornerZ = recipe.cornerZ;
-                GraphDraft draft = new GraphDraft(client.uiDomain(), recipe.graph, card.name);
+                GraphDraft draft = new GraphDraft(client.uiDomain(), recipe.graph, card.name, model.parameters);
                 draft.archives.addAll(archives);
                 draft.cornerX = recipe.cornerX;
                 draft.cornerZ = recipe.cornerZ;
@@ -108,9 +110,8 @@ final class ModelPage {
         if (!nodes.get()) return edit.onPath(parameters.curve.get(), parameters.closed.get());
         ModelSite site = draft.graph.get().site();
         if (site.points && !site.path) return edit.atPoints();
-        ModelGraph.Node path = draft.pathNode();
-        if (path == null) return edit;
-        return edit.onPath(PathControls.form(path.value("curve")), "1".equals(path.value("closed")));
+        ModelGraph.Node path = draft.graph.get().pathNode();
+        return edit.onPath(draft.pathForm(), path != null && "1".equals(path.value("closed")));
     }
 
     private void pick(boolean road) {
@@ -133,7 +134,7 @@ final class ModelPage {
                     draft.cornerZ = cornerZ;
                     draft.surface.set(null);
                     draft.surfaceProblem.set("");
-                    if (nodes.get() && draft.graph.get().site().surface) draft.sampleSurface(parameters.start);
+                    if (nodes.get() && draft.graph.get().site().surface) draft.sampleSurface();
                 }
             }
             show();
@@ -141,27 +142,29 @@ final class ModelPage {
     }
 
     private ModelRecipe recipe(Interpretation[] palette) {
-        return new ModelRecipe(draft.graph.get(), GraphDraft.relative(parameters), draft.cornerX,
-            draft.cornerZ, draft.surface.get(), palette, draft.dynamic.get());
+        return new ModelRecipe(draft.graph.get(), GraphDraft.relative(parameters), draft.dx(),
+            draft.dz(), draft.surface.get(), palette, draft.dynamic.get());
     }
 
-    private void applySample(SiteSample input) {
+    private void applySample(ModelRecipe source, SiteSample input) {
         if (!current()) return;
         if (input != null) {
             if (input.graph != draft.graph.get()) draft.change(input.graph, draft.selected.get());
             parameters.start = input.origin;
             ModelSite inputTypes = draft.graph.get().site();
-            // 草稿行以坐标对象识别路点。控制点快照按次返回副本，在回填边界固定一次行身份。
+            // 当前图未消费路径时只平移旧样例，切回道路或撤销预设后仍可编辑原来的点。
             parameters.points.set(inputTypes.path || inputTypes.points ? new ArrayList<>(input.points)
-                : Collections.singletonList(input.origin));
-            if (inputTypes.usesEndpoints()) {
+                : source.pathAt(input.origin));
+            if (inputTypes.usesEndpoints() && !draft.sharedEndpoints()) {
                 cornerX = input.dx;
                 cornerZ = input.dz;
                 draft.cornerX = input.dx;
                 draft.cornerZ = input.dz;
             }
-            draft.surface.set(input.surface);
-            draft.surfaceProblem.set("");
+            if (inputTypes.surface) {
+                draft.surface.set(input.surface);
+                draft.surfaceProblem.set("");
+            }
         }
         show();
     }
@@ -259,10 +262,12 @@ final class ModelPage {
             SceneNode layout = ui.inset(PanelStyle.full(PanelStyle.row(panel))).gap(12);
             layout.bind(NodeBinding.value(() -> PanelStyle.panelWidth(page) < PanelStyle.em(page) * 42
                 ? SceneNode.Axis.COLUMN : SceneNode.Axis.ROW, SceneNode::axis));
-            SceneNode edit = ui.scrollingPane(layout, 3);
-            new ModelEditor(parameters, ui, edit, busy, () -> survey(parameters.form.get() == ModelParameters.Form.ROAD));
-            ui.separator(edit);
-            samples.picker(page, ui, edit, busy, parameters::needsTrim);
+            Signal<Boolean> materials = page.domain().signal(false);
+            SceneNode tabs = ui.pages(() -> Arrays.asList(
+                new SceneTabs.Tab<>(false, () -> ToolText.trackedText("model_parameters"), () -> quickEditor(false)),
+                new SceneTabs.Tab<>(true, () -> ToolText.trackedText("model_material"), () -> quickEditor(true))),
+                materials, materials::set);
+            layout.add(ui.workspace(ui.inset(tabs)).size(Size.fill(3), Size.fill(1)));
             SceneNode preview = ui.scrollingPane(layout, 2);
             ui.heading(preview, "model_view");
             preview.add(ModelDiagram.create(page, this::shape, samples)
@@ -286,6 +291,17 @@ final class ModelPage {
             }, false);
             ui.button(actions, () -> ToolText.trackedText("model_place"), PanelStyle.ActionStyle.PRIMARY,
                 SceneCommand.of(() -> !busy.get() && placement.get() != null && problem().isEmpty(), this::submit));
+        }
+
+        private SceneNode quickEditor(boolean materials) {
+            SceneNode pane = PanelStyle.full(PanelStyle.column());
+            SceneNode edit = ui.scrollContent(pane);
+            if (materials) {
+                samples.picker(page, ui, edit, busy, parameters::needsTrim, false);
+            } else {
+                new ModelEditor(parameters, ui, edit, busy, () -> survey(parameters.form.get() == ModelParameters.Form.ROAD));
+            }
+            return pane;
         }
 
         private ModelShape shape() {
@@ -345,7 +361,7 @@ final class ModelPage {
         private void ensureGraph() {
             if (!graph.get().isEmpty()) return;
             if (draft == null) {
-                draft = new GraphDraft(client.uiDomain(), GraphPresets.from(parameters), parameters.name());
+                draft = new GraphDraft(client.uiDomain(), GraphPresets.from(parameters), parameters.name(), parameters);
                 draft.cornerX = cornerX;
                 draft.cornerZ = cornerZ;
             }
@@ -372,8 +388,9 @@ final class ModelPage {
         private void sample(boolean adjust) {
             if (closed || !current() || busy.get()) return;
             Interpretation[] palette = samples.palette();
-            SitePlacement.start(client, draft.name.text().get(), recipe(palette), draft.dependencies(), palette,
-                ModelPage.this::applySample, feedback::set, adjust ? parameters.start : null);
+            ModelRecipe source = recipe(palette);
+            SitePlacement.start(client, draft.name.text().get(), source, draft.dependencies(), palette,
+                input -> applySample(source, input), feedback::set, adjust ? parameters.start : null);
         }
 
         private void publish(Geometry geometry, String name) {
@@ -398,7 +415,8 @@ final class ModelPage {
         private void begin(String message) {
             busy.set(true);
             feedback.set(ToolText.text(message));
-            delivery = new ModelDelivery(client, ModelPage.this::current, this::failed);
+            delivery = new ModelDelivery(client, ModelPage.this::current, this::failed,
+                id -> ToolPanels.openInstance(client, id, ""));
         }
 
         private void failed(String reason) {

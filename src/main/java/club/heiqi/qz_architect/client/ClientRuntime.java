@@ -298,12 +298,8 @@ public final class ClientRuntime {
             event.setCanceled(true);
         }
         if (event.isCanceled()) return;
-        if (event.button == 2 && event.buttonstate && toolController.editDrawing()) {
-            event.setCanceled(true);
-            return;
-        }
-        // 先于原版攻击按下处理撤回，绘制时左键不破坏世界中的方块。
-        if (event.button == 0 && event.buttonstate && toolController.undoDrawing()) {
+        // Forge 鼠标事件早于原版按键登记，绘制动作按玩家的实际绑定接管。
+        if (event.button >= 0 && event.buttonstate && toolController.drawingInput(event.button - 100)) {
             event.setCanceled(true);
             return;
         }
@@ -323,6 +319,8 @@ public final class ClientRuntime {
         // 键盘保留原版 KeyBinding 接纳后的入口，与 Forge 鼠标共用按下归属和单次意图生命周期。
         uiDomain.execute(() -> {
             shortcuts.input();
+            if (org.lwjgl.input.Keyboard.getEventKeyState()
+                && toolController.drawingInput(org.lwjgl.input.Keyboard.getEventKey())) return;
             placementAssist.keyInput();
         });
     }
@@ -337,7 +335,6 @@ public final class ClientRuntime {
         uiDomain.execute(() -> {
             shortcuts.screenChanged();
             if (event.gui == null) return;
-            toolController.screenOpened(event.gui);
             toolController.cancelMove();
             placementAssist.cancel();
             workspace.clearMarker();

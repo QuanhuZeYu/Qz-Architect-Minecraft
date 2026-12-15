@@ -517,8 +517,8 @@ final class PanelStyle {
 
     SceneNode footer(SceneNode parent) {
         SceneNode footer = inset(column());
-        separator(footer);
-        return attach(parent, footer);
+        attach(parent, PanelSurface.bar(page, footer, appearance.colors));
+        return footer;
     }
 
     static String error(SceneEditState state) {

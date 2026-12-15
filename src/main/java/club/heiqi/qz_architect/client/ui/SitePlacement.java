@@ -13,6 +13,8 @@ import java.util.function.Consumer;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiScreen;
+import net.minecraft.client.settings.GameSettings;
+import net.minecraft.client.settings.KeyBinding;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.item.ItemStack;
 import net.minecraft.world.World;
@@ -66,6 +68,7 @@ public final class SitePlacement implements AutoCloseable {
     private ModelHandles evaluated;
     private ModelGraph curveVersion;
     private ModelDelivery delivery;
+    private Runnable completion;
     private SiteEdits edits;
     private final long[] firstOffset = new long[3];
 
@@ -238,17 +241,37 @@ public final class SitePlacement implements AutoCloseable {
     }
 
     public String controls(int count) {
-        if (viewing) return ToolText.text("site_view_keys");
-        if (count == 0) return ToolText.text("site_begin");
+        GameSettings settings = Minecraft.getMinecraft().gameSettings;
+        String use = key(settings.keyBindUseItem);
+        String undo = key(settings.keyBindAttack);
+        String adjust = key(settings.keyBindPickBlock);
+        if (viewing) return ToolText.text("site_view_keys", use, adjust, undo);
+        if (count == 0) return ToolText.text("site_begin", use, undo);
         String finish = sample == null ? "site_finish" : "site_apply";
-        String edit = complete(count) ? "site_edit_full" : "site_edit_key";
-        String keys = ToolText.text(edit) + "  ·  " + ToolText.text("site_keys");
-        if (enough(count)) keys = ToolText.text(finish) + "  ·  " + keys;
-        return complete(count) ? keys : ToolText.text("site_add") + "  ·  " + keys;
+        String edit = complete(count) ? ToolText.text("site_edit_full", use, adjust) : ToolText.text("site_edit_key", adjust);
+        String keys = edit + "  ·  " + ToolText.text("site_keys", undo, undo);
+        if (enough(count)) keys = ToolText.text(finish, use) + "  ·  " + keys;
+        return complete(count) ? keys : ToolText.text("site_add", use) + "  ·  " + keys;
+    }
+
+    private static String key(KeyBinding binding) {
+        int code = binding.getKeyCode();
+        if (code == -100) return ToolText.text("site_left");
+        if (code == -99) return ToolText.text("site_right");
+        if (code == -98) return ToolText.text("site_middle");
+        return GameSettings.getKeyDisplayString(code);
     }
 
     public void cancel() {
         if (!submitting && sample != null) sample.accept(null);
+    }
+
+    public boolean handOff() {
+        if (completion == null) return false;
+        Runnable next = completion;
+        completion = null;
+        next.run();
+        return true;
     }
 
     public boolean ready() {
@@ -317,7 +340,7 @@ public final class SitePlacement implements AutoCloseable {
             if (finish) {
                 client.post(() -> {
                     if (ticket != revision || !current()) return;
-                    if (sample != null) sample.accept(input);
+                    if (sample != null) completion = () -> sample.accept(input);
                     else submit(result.geometry, input.origin);
                 });
                 return;
@@ -349,7 +372,8 @@ public final class SitePlacement implements AutoCloseable {
         ModelBlueprint model = new ModelBlueprint(player.getUniqueID(), name, geometry, palette, session::cardFile,
             archives, GraphDraft.PRESERVE, GraphDraft::transparent);
         if (recipe.pathBased()) model.pathProjection();
-        delivery = new ModelDelivery(client, this::current, this::fail);
+        delivery = new ModelDelivery(client, this::current, this::fail,
+            id -> completion = () -> ToolPanels.openInstance(client, id, ""));
         delivery.place(model, Destination.PLACEMENT, GraphDraft.target(geometry.bounds, origin));
     }
 
