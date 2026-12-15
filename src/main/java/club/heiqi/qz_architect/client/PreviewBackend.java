@@ -480,6 +480,10 @@ public final class PreviewBackend {
         frustum.ready = false;
     }
 
+    double[] handleView(double[] previous) {
+        return frustum.snapshot(previous);
+    }
+
     PreviewFrustum.View camera() {
         return frustum.ready ? frustum.view : null;
     }

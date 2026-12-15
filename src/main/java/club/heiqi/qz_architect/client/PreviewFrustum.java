@@ -40,6 +40,21 @@ final class PreviewFrustum {
         ready = true;
     }
 
+    /** 复用当前世界绘制矩阵，只有相机真的变化时才让场景控制柄重新投影。 */
+    double[] snapshot(double[] previous) {
+        if (!ready) return null;
+        if (previous != null && previous[16] == view.x && previous[17] == view.y && previous[18] == view.z) {
+            int i = 0;
+            while (i < clip.length && previous[i] == clip[i]) i++;
+            if (i == clip.length) return previous;
+        }
+        double[] result = java.util.Arrays.copyOf(clip, 19);
+        result[16] = view.x;
+        result[17] = view.y;
+        result[18] = view.z;
+        return result;
+    }
+
     /** 每轮探索只复制一次相机与裁剪平面，续行时不混入后续帧。 */
     static final class View {
 

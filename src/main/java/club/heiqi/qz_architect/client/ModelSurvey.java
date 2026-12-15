@@ -14,6 +14,7 @@ import net.minecraftforge.common.util.ForgeDirection;
 import club.heiqi.qz_architect.client.ui.SitePlacement;
 import club.heiqi.qz_architect.client.ui.ToolText;
 import club.heiqi.qz_architect.core.model.ModelCurve;
+import club.heiqi.qz_architect.core.model.ModelHandles;
 import club.heiqi.qz_architect.core.model.RoadFootprint;
 import club.heiqi.qz_architect.core.tool.ToolSession;
 import club.heiqi.qz_architect.platform.forge.ArchitectTools;
@@ -75,6 +76,7 @@ public final class ModelSurvey {
     private final List<long[]> original;
     private final Consumer<List<long[]>> finish;
     private List<long[]> points;
+    private ModelHandles previewModel;
     private long[] previewAim;
     private List<long[]> previewPoints;
     private List<long[]> previewLine;
@@ -85,7 +87,7 @@ public final class ModelSurvey {
     }
 
     ModelSurvey(ToolSession session, SitePlacement drawing) {
-        this(session, PathEdit.REDRAW, Collections.emptyList(), points -> drawing.request(points, true), drawing);
+        this(session, PathEdit.REDRAW, Collections.emptyList(), null, drawing);
     }
 
     private ModelSurvey(ToolSession session, PathEdit edit, List<long[]> points, Consumer<List<long[]>> finish,
@@ -125,7 +127,7 @@ public final class ModelSurvey {
 
     private long[] project(MovingObjectPosition hit) {
         long[] point = outside(hit);
-        List<long[]> plane = drawing == null ? original : points;
+        List<long[]> plane = drawing == null ? original : drawing.model().points;
         boolean preserve = drawing == null ? edit.individual : drawing.preserveHeight();
         if (point != null && !plane.isEmpty() && !preserve) {
             point[1] = plane.get(0)[1];
@@ -134,7 +136,8 @@ public final class ModelSurvey {
     }
 
     void preview(Minecraft mc, PreviewBackend backend, ToolController controller, int range) {
-        long[] aim = project(ToolReach.hit(mc));
+        boolean picking = mc.currentScreen == null && (drawing == null || !drawing.viewing());
+        long[] aim = picking ? project(ToolReach.hit(mc)) : null;
         if (drawing != null) {
             previewPlacement(mc, backend, aim);
             return;
@@ -161,6 +164,10 @@ public final class ModelSurvey {
         }
     }
 
+    boolean drawing(SitePlacement owner) {
+        return drawing != null && drawing == owner;
+    }
+
     boolean drawing() {
         return drawing != null;
     }
@@ -173,29 +180,46 @@ public final class ModelSurvey {
         drawing.cancel();
     }
 
+    boolean owns(net.minecraft.client.gui.GuiScreen screen) {
+        return drawing.owns(screen);
+    }
+
+    void editDrawing() {
+        drawing.edit();
+    }
+
     void undo() {
-        if (drawing.submitting() || points.isEmpty()) return;
-        points = Collections.unmodifiableList(new ArrayList<>(points.subList(0, points.size() - 1)));
-        previewPoints = null;
+        drawing.undo();
     }
 
     void hints(List<String> lines) {
         if (drawing == null) return;
-        lines.add(drawing.status(points.size(), previewAim != null));
-        if (!drawing.submitting()) lines.add(drawing.controls(points.size()));
+        int count = drawing.model().points.size();
+        lines.add(drawing.status(count, previewAim != null));
+        if (!drawing.submitting()) lines.add(drawing.controls(count));
     }
 
     private void previewPlacement(Minecraft mc, PreviewBackend backend, long[] aim) {
-        // 潜行时先撤掉准星的临时尾段，所见即待提交的已落笔路线。
-        if (mc.thePlayer.isSneaking() || drawing.submitting() || drawing.complete(points.size())
-            || points.size() >= RoadFootprint.MAX_POINTS || !drawing.sameCell() && duplicate(aim)) aim = null;
+        ModelHandles model = drawing.model();
+        List<long[]> controls = model.points;
+        int count = controls.size();
+        // 编辑层、潜行和提交只展示已选点（或正在拖动的版本），不混入准星候选。
+        if (mc.currentScreen != null || mc.thePlayer.isSneaking() || drawing.submitting() || drawing.complete(count)
+            || count >= RoadFootprint.MAX_POINTS || !drawing.sameCell() && count > 0
+                && Arrays.equals(aim, controls.get(count - 1))) aim = null;
         if (!drawing.ready()) {
             backend.clearSelection();
             return;
         }
-        if (previewPoints == null || !Arrays.equals(previewAim, aim)) {
+        if (previewModel != model || !Arrays.equals(previewAim, aim)) {
+            previewModel = model;
             previewAim = aim;
-            previewPoints = aim == null ? points : withPoint(aim);
+            previewPoints = controls;
+            if (aim != null) {
+                List<long[]> candidate = new ArrayList<>(controls);
+                candidate.add(aim);
+                previewPoints = candidate;
+            }
             drawing.request(previewPoints, false);
         }
         if (previewPoints.isEmpty()) {
@@ -204,6 +228,36 @@ public final class ModelSurvey {
         }
         backend.prepareRoad(previewPoints, drawing.line(previewPoints), previewAim);
         backend.routePreview(drawing.mesh());
+    }
+
+    private void placePoint(Minecraft mc, MovingObjectPosition hit) {
+        if (drawing.viewing()) {
+            drawing.edit();
+            return;
+        }
+        if (!drawing.ready() || drawing.submitting()) return;
+        List<long[]> controls = drawing.model().points;
+        if (mc.thePlayer.isSneaking()) {
+            if (drawing.enough(controls.size())) drawing.request(controls, true);
+            else ClientRuntime.tell(drawing.next(controls.size()));
+        } else if (drawing.complete(controls.size())) {
+            drawing.edit();
+        } else {
+            long[] point = project(hit);
+            if (point == null) {
+                ClientRuntime.tell(ToolText.text("site_miss"));
+                return;
+            }
+            if (!drawing.sameCell() && !controls.isEmpty() && Arrays.equals(controls.get(controls.size() - 1), point)) {
+                drawing.edit();
+                return;
+            }
+            try {
+                drawing.append(point);
+            } catch (IllegalArgumentException invalid) {
+                ClientRuntime.tell(invalid.getMessage());
+            }
+        }
     }
 
     private List<long[]> guide(List<long[]> controls) {
@@ -221,12 +275,7 @@ public final class ModelSurvey {
     }
 
     private boolean arcComplete() {
-        if (drawing != null) return drawing.complete(points.size());
         return edit.form == ModelCurve.Form.ARC && points.size() >= limit(edit.form) && edit.mode != Mode.REPLACE;
-    }
-
-    private boolean duplicate(long[] aim) {
-        return !points.isEmpty() && Arrays.equals(aim, points.get(points.size() - 1));
     }
 
     private List<long[]> withPoint(long[] point) {
@@ -241,36 +290,33 @@ public final class ModelSurvey {
     boolean use(Minecraft mc, MovingObjectPosition hit) {
         if (held) return false;
         held = mc.gameSettings.keyBindUseItem.getIsKeyPressed();
-        if (drawing != null && (!drawing.ready() || drawing.submitting())) return false;
+        if (drawing != null) {
+            placePoint(mc, hit);
+            return false;
+        }
         if (mc.thePlayer.isSneaking()) {
-            if (drawing != null) {
-                if (drawing.enough(points.size())) finish.accept(points);
-                else ClientRuntime.tell(drawing.next(points.size()));
-                return false;
-            }
             int minimum = edit.individual ? 1 : edit.form == ModelCurve.Form.ARC ? 3 : 2;
             finish.accept(edit.mode == Mode.REDRAW && points.size() < minimum ? original : points);
             return true;
         }
         if (arcComplete()) {
-            ClientRuntime.tell(ToolText.text(drawing == null ? "model_arc_full" : "site_confirm"));
+            ClientRuntime.tell(ToolText.text("model_arc_full"));
             return false;
         }
         long[] point = project(hit);
         if (point == null) {
-            ClientRuntime.tell(ToolText.text(drawing == null ? "model_miss" : "site_miss"));
+            ClientRuntime.tell(ToolText.text("model_miss"));
             return false;
         }
         if (edit.mode != Mode.REPLACE && points.size() >= RoadFootprint.MAX_POINTS) {
             ClientRuntime.tell(ToolText.text("model_point_limit", RoadFootprint.MAX_POINTS));
-            if (drawing != null) return false;
             finish.accept(original);
             return true;
         }
         List<long[]> next = withPoint(point);
         for (int i = 0; i < next.size(); i++) {
             long[] other = next.get(i);
-            if (edit.mode != Mode.CORNER && i > 0 && (drawing == null || !drawing.sameCell())
+            if (edit.mode != Mode.CORNER && i > 0
                 && Arrays.equals(other, next.get(i - 1))) {
                 ClientRuntime.tell(ToolText.text("model_duplicate_point"));
                 return false;
@@ -284,7 +330,6 @@ public final class ModelSurvey {
         points = next;
         previewPoints = null;
         previewLine = null;
-        if (drawing != null) return false;
         if (edit.mode == Mode.CORNER || edit.mode == Mode.ENDPOINT || edit.singlePoint()
             || points.size() == RoadFootprint.MAX_POINTS) {
             finish.accept(points);

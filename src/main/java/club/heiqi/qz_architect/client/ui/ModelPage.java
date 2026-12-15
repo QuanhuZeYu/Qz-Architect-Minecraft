@@ -1,5 +1,6 @@
 package club.heiqi.qz_architect.client.ui;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.function.Consumer;
@@ -67,15 +68,17 @@ final class ModelPage {
         else model.show();
     }
 
+    static long[] adjustmentOrigin(MovingObjectPosition hit, long[] target) {
+        long[] outside = ModelSurvey.outside(hit);
+        return outside != null && hit.blockX == target[0] && hit.blockY == target[1] && hit.blockZ == target[2]
+            ? outside : target.clone();
+    }
+
     static void edit(ClientRuntime client, BlueprintSummary card, long[] target, Consumer<String> failure) {
         Minecraft mc = Minecraft.getMinecraft();
         GuiScreen origin = mc.currentScreen;
         MovingObjectPosition hit = ToolReach.hit(mc);
-        long[] outside = ModelSurvey.outside(hit);
-        if (outside != null && hit.blockX == target[0] && hit.blockY == target[1] && hit.blockZ == target[2]) {
-            target = outside;
-        }
-        ModelPage model = new ModelPage(client, mc, hit, target);
+        ModelPage model = new ModelPage(client, mc, hit, adjustmentOrigin(hit, target));
         client.loadModel(model.session, card.identity, (recipe, archives) -> {
             if (mc.currentScreen != origin || !model.current()) return;
             try {
@@ -145,9 +148,11 @@ final class ModelPage {
     private void applySample(SiteSample input) {
         if (!current()) return;
         if (input != null) {
+            if (input.graph != draft.graph.get()) draft.change(input.graph, draft.selected.get());
             parameters.start = input.origin;
             ModelSite inputTypes = draft.graph.get().site();
-            parameters.points.set(inputTypes.path || inputTypes.points ? input.points
+            // 草稿行以坐标对象识别路点。控制点快照按次返回副本，在回填边界固定一次行身份。
+            parameters.points.set(inputTypes.path || inputTypes.points ? new ArrayList<>(input.points)
                 : Collections.singletonList(input.origin));
             if (inputTypes.usesEndpoints()) {
                 cornerX = input.dx;
@@ -364,11 +369,11 @@ final class ModelPage {
             delivery.place(model, Destination.PLACEMENT, plan.target());
         }
 
-        private void sample() {
+        private void sample(boolean adjust) {
             if (closed || !current() || busy.get()) return;
             Interpretation[] palette = samples.palette();
-            SitePlacement.begin(client, draft.name.text().get(), recipe(palette), draft.dependencies(), palette,
-                ModelPage.this::applySample, feedback::set);
+            SitePlacement.start(client, draft.name.text().get(), recipe(palette), draft.dependencies(), palette,
+                ModelPage.this::applySample, feedback::set, adjust ? parameters.start : null);
         }
 
         private void publish(Geometry geometry, String name) {
@@ -383,8 +388,8 @@ final class ModelPage {
                 draft.dependencies(), GraphDraft.PRESERVE, GraphDraft::transparent, recipe);
             begin("model_saving");
             if (recipe.dynamic) {
-                delivery.template(model, () -> SitePlacement.begin(client, name, recipe, draft.dependencies(),
-                    palette, null, this::failed));
+                delivery.template(model, () -> SitePlacement.start(client, name, recipe, draft.dependencies(),
+                    palette, null, this::failed, null));
             } else {
                 delivery.place(model, Destination.LIBRARY, GraphDraft.target(geometry.bounds, parameters.start));
             }

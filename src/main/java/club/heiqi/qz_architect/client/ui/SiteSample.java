@@ -5,23 +5,27 @@ import java.util.Collections;
 import java.util.List;
 
 import club.heiqi.qz_architect.core.model.ModelCompiler.Evaluation;
+import club.heiqi.qz_architect.core.model.ModelGraph;
 import club.heiqi.qz_architect.core.model.ModelSite;
 import club.heiqi.qz_architect.core.model.ModelSurface;
 
 /** 一次不可变的现场输入。组合节点共用起点、末点与选点序列；地表只在客户端线程读取。 */
 final class SiteSample {
+    final ModelGraph graph;
     final List<long[]> points;
     final long[] origin;
     final int dx, dz;
     final ModelSurface surface;
 
-    SiteSample(ModelSite site, List<long[]> points) {
+    SiteSample(ModelGraph graph, List<long[]> points, long[] firstOffset) {
+        this.graph = graph;
         this.points = points;
-        origin = points.get(0);
+        origin = points.get(0).clone();
+        for (int i = 0; i < 3; i++) origin[i] = Math.subtractExact(origin[i], firstOffset[i]);
         long[] end = end();
         dx = Math.toIntExact(end[0] - origin[0]);
         dz = Math.toIntExact(end[2] - origin[2]);
-        surface = site.surface ? SurfaceSample.read(origin, dx, dz) : null;
+        surface = graph.site().surface ? SurfaceSample.read(origin, dx, dz) : null;
     }
 
     long[] end() {

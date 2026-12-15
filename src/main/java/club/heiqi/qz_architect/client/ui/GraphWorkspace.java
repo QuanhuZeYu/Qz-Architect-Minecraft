@@ -50,7 +50,7 @@ final class GraphWorkspace implements GraphCanvas.Actions {
     GraphWorkspace(ScenePageContext page, PanelStyle ui, ClientRuntime client, GraphDraft draft,
         ModelParameters site, ModelSamples samples, Signal<Boolean> busy, Signal<String> feedback,
         Signal<Integer> progress, int height, BiConsumer<Geometry, String> publish, Consumer<Boolean> survey,
-        Consumer<ModelSurvey.PathEdit> editPath, Runnable sample, SceneNode panel) {
+        Consumer<ModelSurvey.PathEdit> editPath, Consumer<Boolean> sample, SceneNode panel) {
         this.page = page;
         this.ui = ui;
         this.client = client;
@@ -100,8 +100,10 @@ final class GraphWorkspace implements GraphCanvas.Actions {
             }
         })).bind(NodeBinding.value(() -> tasks.failedNode.get() != null, SceneNode::visible));
         ui.button(actions, () -> text("site_try"), ActionStyle.STANDARD,
-            SceneCommand.of(() -> !busy.get() && valid(), sample))
+            SceneCommand.of(() -> !busy.get() && valid(), () -> sample.accept(false)))
             .bind(NodeBinding.value(() -> draft.graph.get().site().supported(), SceneNode::visible));
+        ui.button(actions, () -> text("site_adjust"), ActionStyle.STANDARD,
+            SceneCommand.of(() -> !busy.get() && valid(), () -> sample.accept(true)));
         ui.button(actions, () -> {
             if (draft.dynamic.get() && draft.graph.get().site().supported()) {
                 boolean road = draft.graph.get().site().path;
@@ -191,6 +193,10 @@ final class GraphWorkspace implements GraphCanvas.Actions {
 
     @Override
     public String title(Node node) {
+        return nodeTitle(node);
+    }
+
+    static String nodeTitle(Node node) {
         if (!node.name.isEmpty()) return node.name;
         if (node.card != null) return node.card.name;
         return operation(node.op);
@@ -198,6 +204,10 @@ final class GraphWorkspace implements GraphCanvas.Actions {
 
     @Override
     public String port(Node node, Socket socket) {
+        return portLabel(node, socket);
+    }
+
+    private static String portLabel(Node node, Socket socket) {
         if (socket.key.equals("b")) {
             if (node.op == ModelOp.MODULO || node.op == ModelOp.DIVIDE) return text("graph_divisor");
             if (node.op == ModelOp.EQUAL) return text("graph_target");
@@ -210,10 +220,10 @@ final class GraphWorkspace implements GraphCanvas.Actions {
         return text("graph_port_" + socket.key);
     }
 
-    String pinLabel(ModelGraph graph, Pin pin) {
+    static String pinLabel(ModelGraph graph, Pin pin) {
         if (!pin.name.isEmpty() && !pin.name.equals(pin.port)) return pin.name;
         Node node = graph.node(pin.node);
-        return port(node, node.socket(pin.port));
+        return portLabel(node, node.socket(pin.port));
     }
 
     SceneCommand command(Runnable action) {

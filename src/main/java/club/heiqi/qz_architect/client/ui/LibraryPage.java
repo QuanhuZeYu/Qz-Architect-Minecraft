@@ -319,6 +319,10 @@ final class LibraryPage {
             SceneNode buttons = ui.bar(actions);
             PanelStyle.cell(buttons);
             editParameters(buttons, model.selected, () -> true);
+            ui.button(buttons, () -> ToolText.trackedText("site_adjust"), PanelStyle.ActionStyle.STANDARD,
+                SceneCommand.of(() -> interactive() && !model.loading.get(), model::adjust))
+                .bind(NodeBinding.value(() -> model.selected.get() != null && model.selected.get().editable(),
+                    SceneNode::visible));
             ui.button(buttons, () -> ToolText.trackedText(Boolean.TRUE.equals(model.dynamic.get())
                 ? model.siteAction("site_place_", "place") : "place"), PanelStyle.ActionStyle.PRIMARY,
                 SceneCommand.of(() -> interactive() && !model.loading.get() && model.selected.get() != null,

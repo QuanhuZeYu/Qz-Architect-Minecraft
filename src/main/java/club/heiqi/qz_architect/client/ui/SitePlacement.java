@@ -2,6 +2,7 @@ package club.heiqi.qz_architect.client.ui;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.ArrayBlockingQueue;
@@ -24,6 +25,8 @@ import club.heiqi.qz_architect.core.model.ModelBlueprint;
 import club.heiqi.qz_architect.core.model.ModelCompiler;
 import club.heiqi.qz_architect.core.model.ModelCompiler.Evaluation;
 import club.heiqi.qz_architect.core.model.ModelFiles;
+import club.heiqi.qz_architect.core.model.ModelGraph;
+import club.heiqi.qz_architect.core.model.ModelHandles;
 import club.heiqi.qz_architect.core.model.ModelRecipe;
 import club.heiqi.qz_architect.core.model.ModelSite;
 import club.heiqi.qz_architect.core.model.ModelSources;
@@ -54,11 +57,16 @@ public final class SitePlacement implements AutoCloseable {
         });
     private volatile long revision;
     private boolean ready, arc, submitting, updating;
+    private boolean viewing;
     private String problem = "";
     private String measurement = "";
     private List<long[]> line;
     private RoutePreviewMesh mesh;
+    private ModelHandles evaluated;
+    private ModelGraph curveVersion;
     private ModelDelivery delivery;
+    private SiteEdits edits;
+    private final long[] firstOffset = new long[3];
 
     private SitePlacement(ClientRuntime client, String name, ModelRecipe recipe, List<Path> archives,
         Interpretation[] palette, Consumer<SiteSample> sample) {
@@ -78,23 +86,100 @@ public final class SitePlacement implements AutoCloseable {
         tool = player.getHeldItem();
     }
 
-    static void begin(ClientRuntime client, String name, ModelRecipe recipe, List<Path> archives,
-        Interpretation[] palette, Consumer<SiteSample> sample, Consumer<String> failed) {
+    /** 非空起点表示就地调整已有样例；普通取点始终从空白开始。 */
+    static void start(ClientRuntime client, String name, ModelRecipe recipe, List<Path> archives,
+        Interpretation[] palette, Consumer<SiteSample> sample, Consumer<String> failed, long[] origin) {
         Minecraft mc = Minecraft.getMinecraft();
-        GuiScreen origin = mc.currentScreen;
+        GuiScreen screen = mc.currentScreen;
         SitePlacement route = new SitePlacement(client, name, recipe, archives, palette, sample);
+        try {
+            List<long[]> initial = origin == null ? Collections.emptyList() : route.initial(origin);
+            route.edits = new SiteEdits(new ModelHandles(recipe.graph, initial), route.height);
+        } catch (IllegalArgumentException | ArithmeticException invalid) {
+            route.close();
+            failed.accept(reason(invalid));
+            return;
+        }
         client.enqueueUi(() -> {
-            if (mc.currentScreen != origin) return;
-            if (!route.current()) {
-                failed.accept(ToolText.text("site_tool"));
+            if (mc.currentScreen != screen || !route.current()) {
+                route.close();
+                if (mc.currentScreen == screen) failed.accept(ToolText.text("site_tool"));
                 return;
             }
             mc.displayGuiScreen(null);
-            if (mc.currentScreen != null) return;
+            if (mc.currentScreen != null) {
+                route.close();
+                return;
+            }
             client.toolController().beginDrawing(route);
             if (route.site.path) route.worker.execute(route::prepare);
             else route.ready = true;
+            if (origin != null) route.edit();
         });
+    }
+
+    private List<long[]> initial(long[] origin) {
+        if (site.path || site.points) {
+            List<long[]> points = recipe.pathAt(origin);
+            // 旧样例的首点可偏离局部原点。调整时保持组合图中其他几何与路径的相对位置。
+            if (!points.isEmpty()) {
+                long[] first = points.get(0);
+                for (int i = 0; i < 3; i++) firstOffset[i] = Math.subtractExact(first[i], origin[i]);
+            }
+            return points;
+        }
+        if (!site.usesEndpoints()) return Collections.singletonList(origin);
+        long[] end = { Math.addExact(origin[0], recipe.cornerX), origin[1], Math.addExact(origin[2], recipe.cornerZ) };
+        return Arrays.asList(origin, end);
+    }
+
+    public ModelHandles model() {
+        return edits.model();
+    }
+
+    public void append(long[] point) {
+        edits.append(point);
+    }
+
+    // 观察和取点都在世界中进行，只有取点会把准星作为候选输入。
+    void view() {
+        viewing = true;
+    }
+
+    public boolean viewing() {
+        return viewing;
+    }
+
+    public void undo() {
+        if (viewing) return;
+        if (!submitting) edits.history(false);
+    }
+
+    public void edit() {
+        if (submitting || !viewing && model().points.isEmpty() && !edits.available(true)) return;
+        client.enqueueUi(() -> {
+            Minecraft mc = Minecraft.getMinecraft();
+            if (mc.currentScreen == null && current() && !submitting) {
+                mc.displayGuiScreen(new SiteHandlePage(client, this, edits));
+                if (owns(mc.currentScreen)) viewing = false;
+            }
+        });
+    }
+
+    public boolean owns(GuiScreen screen) {
+        return screen instanceof SiteHandlePage && ((SiteHandlePage) screen).placement == this;
+    }
+
+    boolean inserting() {
+        return site.path && !arc;
+    }
+
+    boolean canFinish(ModelHandles value) {
+        return !updating && !submitting && mesh != null && evaluated == value && enough(value.points.size());
+    }
+
+    String finishKey() {
+        return sample == null ? "site_create_instance" : "site_accept_sample";
     }
 
     public boolean current() {
@@ -113,6 +198,7 @@ public final class SitePlacement implements AutoCloseable {
             client.post(() -> {
                 if (!current()) return;
                 arc = example.arc;
+                curveVersion = recipe.graph;
                 ready = true;
             });
         } catch (RuntimeException error) {
@@ -138,19 +224,24 @@ public final class SitePlacement implements AutoCloseable {
 
     public boolean complete(int count) {
         if (arc) return count >= 3;
+        if (!site.supported()) return count > 0;
         return !site.path && !site.points && count >= 2;
     }
 
     public String next(int count) {
+        if (viewing) return ToolText.text("site_view");
         if (complete(count)) return ToolText.text("site_confirm");
+        if (!site.supported()) return ToolText.text("site_start_origin");
         if (arc) return ToolText.text("site_arc_" + count);
         return ToolText.text((count == 0 ? "site_start_" : "site_next_") + SiteSample.gesture(site));
     }
 
     public String controls(int count) {
+        if (viewing) return ToolText.text("site_view_keys");
         if (count == 0) return ToolText.text("site_begin");
         String finish = sample == null ? "site_finish" : "site_apply";
-        String keys = ToolText.text("site_keys");
+        String edit = complete(count) ? "site_edit_full" : "site_edit_key";
+        String keys = ToolText.text(edit) + "  ·  " + ToolText.text("site_keys");
         if (enough(count)) keys = ToolText.text(finish) + "  ·  " + keys;
         return complete(count) ? keys : ToolText.text("site_add") + "  ·  " + keys;
     }
@@ -178,19 +269,23 @@ public final class SitePlacement implements AutoCloseable {
 
     public void request(List<long[]> points, boolean finish) {
         if (!ready || submitting) return;
+        ModelHandles snapshot = model();
+        evaluated = points == snapshot.points ? snapshot : null;
         long ticket = ++revision;
         worker.getQueue().clear();
         line = null;
         problem = "";
         measurement = "";
-        if (!enough(points.size())) {
+        // 仅余两点时也能把三点圆弧改回折线；让新图的真实求值更新约束。
+        boolean checkShape = !finish && arc && curveVersion != snapshot.graph && points.size() == 2;
+        if (!enough(points.size()) && !checkShape) {
             mesh = null;
             updating = false;
             return;
         }
         SiteSample input;
         try {
-            input = new SiteSample(site, points);
+            input = new SiteSample(snapshot.graph, points, firstOffset);
             if (site.usesEndpoints()) measurement = SiteSample.measure(site, input.dx, input.dz);
         } catch (RuntimeException error) {
             fail(reason(error));
@@ -208,7 +303,7 @@ public final class SitePlacement implements AutoCloseable {
     private void compute(long ticket, SiteSample input, boolean finish) {
         BooleanSupplier active = () -> revision == ticket && !Thread.currentThread().isInterrupted();
         try {
-            Evaluation result = compiler.evaluate(recipe.graph, GraphDraft.relative(input.points, input.origin),
+            Evaluation result = compiler.evaluate(input.graph, GraphDraft.relative(input.points, input.origin),
                 input.dx, input.dz, input.surface);
             if (!active.getAsBoolean()) return;
             if (!GraphDraft.fits(result.geometry.bounds, input.origin, height)) {
@@ -235,6 +330,8 @@ public final class SitePlacement implements AutoCloseable {
             if (preview == null || !active.getAsBoolean()) return;
             client.post(() -> {
                 if (ticket != revision || !current()) return;
+                arc = result.arc;
+                curveVersion = input.graph;
                 line = guide;
                 mesh = preview;
                 updating = false;

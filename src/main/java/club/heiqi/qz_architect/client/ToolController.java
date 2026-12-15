@@ -46,8 +46,21 @@ public final class ToolController {
         return survey != null && survey.drawing();
     }
 
-    void cancelDrawing() {
-        if (drawing()) stopSurvey();
+    void screenOpened(net.minecraft.client.gui.GuiScreen screen) {
+        if (drawing() && !survey.owns(screen)) stopSurvey();
+    }
+
+    boolean editDrawing() {
+        Minecraft mc = Minecraft.getMinecraft();
+        if (!drawing() || mc.currentScreen != null || !survey.current(mc, runtime.session())) return false;
+        survey.editDrawing();
+        return true;
+    }
+
+    public void discardDrawing(SitePlacement owner) {
+        if (survey == null || !survey.drawing(owner)) return;
+        survey.cancel();
+        stopSurvey();
     }
 
     boolean undoDrawing() {

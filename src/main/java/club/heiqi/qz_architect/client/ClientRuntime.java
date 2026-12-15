@@ -297,6 +297,10 @@ public final class ClientRuntime {
             event.setCanceled(true);
         }
         if (event.isCanceled()) return;
+        if (event.button == 2 && event.buttonstate && toolController.editDrawing()) {
+            event.setCanceled(true);
+            return;
+        }
         // 先于原版攻击按下处理撤回，绘制时左键不破坏世界中的方块。
         if (event.button == 0 && event.buttonstate && toolController.undoDrawing()) {
             event.setCanceled(true);
@@ -332,7 +336,7 @@ public final class ClientRuntime {
         uiDomain.execute(() -> {
             shortcuts.screenChanged();
             if (event.gui == null) return;
-            toolController.cancelDrawing();
+            toolController.screenOpened(event.gui);
             toolController.cancelMove();
             placementAssist.cancel();
             workspace.clearMarker();
@@ -415,6 +419,10 @@ public final class ClientRuntime {
     private final Map<Integer, PreviewSession> sessions = new LinkedHashMap<>();
     private final PreviewPlanner planner = new PreviewPlanner();
     private final PreviewBackend backend = new PreviewBackend();
+
+    public double[] handleView(double[] previous) {
+        return backend.handleView(previous);
+    }
     private final ReactiveDomain uiDomain = ReactiveDomain.direct();
     private club.heiqi.uilib.ui.reactive.Signal<Integer> resourceRevision;
     private club.heiqi.uilib.ui.reactive.Signal<Integer> previewRevision;

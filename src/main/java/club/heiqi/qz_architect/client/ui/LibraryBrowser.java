@@ -19,6 +19,7 @@ import club.heiqi.qz_architect.QzArchitect;
 import club.heiqi.qz_architect.client.ClientRuntime;
 import club.heiqi.qz_architect.client.InstanceView;
 import club.heiqi.qz_architect.client.ToolController;
+import club.heiqi.qz_architect.client.ToolReach;
 import club.heiqi.qz_architect.core.construction.ConstructionStatus;
 import club.heiqi.qz_architect.core.instance.InstanceFacts;
 import club.heiqi.qz_architect.core.instance.InstanceSnapshot;
@@ -558,6 +559,14 @@ final class LibraryBrowser implements AutoCloseable {
         return action + SiteSample.gesture(selectedSite.recipe.graph.site());
     }
 
+    void adjust() {
+        if (!actionable() || loading.get() || selectedSite == null) return;
+        operating.set(true);
+        actionProblem.set("");
+        notice.set("loading");
+        selectedSite.place(null, true);
+    }
+
     void place(BlueprintSummary card, Runnable onPlaced) {
         if (!actionable() || loading.get() || card == null || !results.get().cards.contains(card)) return;
         operating.set(true);
@@ -569,7 +578,7 @@ final class LibraryBrowser implements AutoCloseable {
         }
         notice.set("loading");
         SiteChoice choice = selected.get() == card ? selectedSite : new SiteChoice(card);
-        choice.place(onPlaced);
+        choice.place(onPlaced, false);
     }
 
     /** 只为当前详情保留一份源图。行尾直接放置也读同一配方，不借用其他卡的覆盖设置。 */
@@ -601,21 +610,23 @@ final class LibraryBrowser implements AutoCloseable {
         private void resume() {
             Runnable action = pending;
             pending = null;
-            if (action != null) place(action);
+            if (action != null) action.run();
         }
 
-        void place(Runnable onPlaced) {
+        void place(Runnable onPlaced, boolean adjust) {
             if (error != null) {
                 failRoute(error);
             } else if (recipe == null) {
-                pending = onPlaced;
+                pending = () -> place(onPlaced, adjust);
                 if (selectedSite != this) read();
-            } else if (selectedSite == this ? Boolean.TRUE.equals(dynamic.get()) : recipe.dynamic) {
+            } else if (adjust || (selectedSite == this ? Boolean.TRUE.equals(dynamic.get()) : recipe.dynamic)) {
                 try {
                     ModelSamples bindings = new ModelSamples(client.uiDomain(), player, null);
                     bindings.restore(recipe.materials);
-                    SitePlacement.begin(client, card.name, recipe, archives, bindings.palette(), null,
-                        LibraryBrowser.this::failRoute);
+                    long[] origin = adjust ? ModelPage.adjustmentOrigin(ToolReach.hit(Minecraft.getMinecraft()), target)
+                        : null;
+                    SitePlacement.start(client, card.name, recipe, archives, bindings.palette(), null,
+                        LibraryBrowser.this::failRoute, origin);
                 } catch (RuntimeException invalid) {
                     failRoute(invalid.getMessage());
                 }
