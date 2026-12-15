@@ -7,15 +7,16 @@ import club.heiqi.qz_architect.QzArchitect;
 import club.heiqi.qz_architect.client.ClientRuntime;
 import club.heiqi.qz_architect.platform.forge.ArchitectDiagnostics;
 import club.heiqi.qz_architect.proxy.ClientProxy;
-import club.heiqi.uilib.ui.config.ConfigNumberRange;
 import club.heiqi.uilib.ui.host.minecraft.MinecraftSceneScreen;
 import club.heiqi.uilib.ui.reactive.ReadableSignal;
 import club.heiqi.uilib.ui.reactive.Signal;
 import club.heiqi.uilib.ui.scene.control.SceneCommand;
 import club.heiqi.uilib.ui.scene.control.SceneIconButton;
+import club.heiqi.uilib.ui.scene.control.SceneSlider;
 import club.heiqi.uilib.ui.scene.host.ScenePageContext;
 import club.heiqi.uilib.ui.scene.node.SceneNode;
 import club.heiqi.uilib.ui.scene.runtime.NodeBinding;
+import club.heiqi.uilib.ui.scene.semantics.SceneSemantics;
 import club.heiqi.uilib.ui.settings.SettingsFields;
 import club.heiqi.uilib.ui.settings.SettingsTemplate;
 
@@ -111,14 +112,20 @@ public final class DiagnosticsPage {
         }
 
         private SceneNode picking(ScenePageContext page) {
-            ConfigNumberRange range = new ConfigNumberRange(ArchitectDiagnostics.MIN_TOOL_REACH,
-                ArchitectDiagnostics.MAX_TOOL_REACH, true);
-            return new SettingsFields(page).number(() -> ToolText.trackedText("settings_tool_reach"),
-                () -> ToolText.trackedText("settings_tool_reach_hint"), toolReach, next -> edit(toolReach, next),
-                range, 1, true, this::editable, () -> ArchitectDiagnostics.parseToolReach(toolReach.get()) == null
-                    ? ToolText.trackedText("settings_tool_reach_error", ArchitectDiagnostics.MIN_TOOL_REACH,
-                        ArchitectDiagnostics.MAX_TOOL_REACH)
-                    : "");
+            int min = ArchitectDiagnostics.MIN_TOOL_REACH;
+            int max = ArchitectDiagnostics.MAX_TOOL_REACH;
+            ReadableSignal<String> label = () -> ToolText.trackedText("settings_tool_reach");
+            ReadableSignal<Integer> reach = () -> ArchitectDiagnostics.parseToolReach(toolReach.get());
+            // 滑杆与精确输入共用距离草稿，输入中的无效值不交给滑杆修正。
+            SceneNode input = new SettingsFields(page).text(label, () -> ToolText.trackedText("settings_tool_reach_hint"),
+                toolReach, next -> edit(toolReach, next), this::editable,
+                () -> reach.get() == null ? ToolText.trackedText("settings_tool_reach_error", min, max) : "");
+            SceneNode slider = SceneSlider.create(page, () -> {
+                Integer value = reach.get();
+                return new SceneSlider.Model(min, max, 1, value == null ? min : value, editable() && value != null);
+            }, value -> edit(toolReach, Long.toString(Math.round(value))), value -> {})
+                .bind(NodeBinding.semantics(() -> SceneSemantics.builder().name(label.get()).build()));
+            return PanelStyle.column().add(input).add(slider);
         }
 
         private SceneNode fields(ScenePageContext page) {

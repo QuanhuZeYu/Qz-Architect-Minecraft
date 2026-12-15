@@ -33,6 +33,8 @@ import static club.heiqi.qz_architect.client.ui.GraphCanvas.*;
 /** 一次图、语言或主题变化生成一份呈现。节点排字与连线网格在平移和缩放时复用。 */
 final class GraphCanvasPaint {
     private static final double ERROR = .2;
+    private static final int GRID_TILE = 16;
+    private static final SceneMesh DOTS = dotTile();
     private static final SceneStroke WIRE = new SceneStroke(3);
     private static final SceneMesh ROUND = ScenePath.ellipse(0, 0, 6, 6).fillMesh(ERROR);
     private static final SceneMesh DIAMOND = ScenePath.builder().moveTo(0, -7).lineTo(7, 0)
@@ -156,23 +158,26 @@ final class GraphCanvasPaint {
         while (step < 22) {
             step *= 2;
         }
-        int columns = (int) Math.ceil(box.width / step) + 1;
-        int rows = (int) Math.ceil(box.height / step) + 1;
-        double[] dots = new double[columns * rows * 6];
-        int i = 0;
-        for (int row = 0; row < rows; row++) {
-            double y = box.y + (view.ty - box.y) % step + row * step;
-            for (int col = 0; col < columns; col++) {
-                double x = box.x + (view.tx - box.x) % step + col * step;
-                dots[i++] = x - 1.5;
-                dots[i++] = y - 1;
-                dots[i++] = x + 1.5;
-                dots[i++] = y - 1;
-                dots[i++] = x;
-                dots[i++] = y + 1.5;
+        double x0 = box.x + (view.tx - box.x) % step;
+        double y0 = box.y + (view.ty - box.y) % step;
+        double stride = step * GRID_TILE;
+        for (double y = y0; y < box.y + box.height; y += stride) {
+            for (double x = x0; x < box.x + box.width; x += stride) {
+                SceneTransform tile = SceneTransform.of(step, 0, 0, step, x, y);
+                result.add(PaintCommand.path(DOTS.transformed(tile), box, palette.border));
             }
         }
-        result.add(PaintCommand.path(SceneMesh.triangles(dots), box, palette.border));
+    }
+
+    // 点阵只在初始化时细分一次，平移、缩放只变换可见瓦片。
+    private static SceneMesh dotTile() {
+        ScenePath.Builder path = ScenePath.builder();
+        for (int y = 0; y < GRID_TILE; y++) {
+            for (int x = 0; x < GRID_TILE; x++) {
+                path.moveTo(x - .05, y - .03).lineTo(x + .05, y - .03).lineTo(x, y + .05).close();
+            }
+        }
+        return path.build().fillMesh(ERROR);
     }
 
     private static double arm(double x, double endX) {
