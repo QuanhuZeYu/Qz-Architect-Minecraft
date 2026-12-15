@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 只从已验证的提交发布，首次发布先上传到草稿；重跑只覆盖同名资产。
+// 构建和文案取自标签。恢复时先核对证据与摘要，只补传未完成的附件。
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -59,11 +59,11 @@ check(notes, '发布说明为空');
 const prerelease = Boolean(match[1]);
 const run = `${process.env.GITHUB_SERVER_URL}/${repo}/actions/runs/${process.env.GITHUB_RUN_ID}/attempts/${process.env.GITHUB_RUN_ATTEMPT}`;
 const evidence = 'release-evidence.md';
-const hashes = assets.map(asset => {
-    const bytes = readFileSync(asset);
-    check(bytes.length, `资产为空：${asset}`);
+const files = assets.map(path => {
+    const bytes = readFileSync(path);
+    check(bytes.length, `资产为空：${path}`);
     const sha256 = createHash('sha256').update(bytes).digest('hex');
-    return `- ${basename(asset)}：<code>${sha256}</code>`;
+    return { path, name: basename(path), size: bytes.length, sha256 };
 });
 const marker = `<!-- qz-release ${commit} ${tagObject} -->`;
 writeFileSync(evidence, [
@@ -77,7 +77,7 @@ writeFileSync(evidence, [
     `- 附注标签：<code>${tag}</code>（<code>${tagObject}</code>）`,
     `- 渠道：GitHub ${prerelease ? 'Pre-release' : 'Release'}，完整构建通过`,
     '- 资产 SHA-256：',
-    ...hashes,
+    ...files.map(file => `- ${file.name}：<code>${file.sha256}</code>`),
     '',
     '</details>',
     marker,
@@ -86,17 +86,46 @@ writeFileSync(evidence, [
 
 const common = [tag, '--repo', repo];
 const body = ['--title', title, '--notes-file', evidence];
-verifyTag();
-const current = gh(['release', 'view', ...common, '--json', 'body,tagName'], true);
-if (current === null) {
-    gh(['release', 'create', ...common, '--verify-tag', '--target', commit, '--draft', '--latest=false',
-        `--prerelease=${prerelease}`, ...body]);
-} else {
-    const release = JSON.parse(current);
-    check(release.tagName === tag && release.body?.includes(marker), '既有 Release 未绑定到相同提交和附注标签');
+
+function releaseInfo() {
+    const view = gh(['release', 'view', ...common, '--json', 'databaseId'], true);
+    if (view === null) {
+        return null;
+    }
+    const release = JSON.parse(gh(['api', `repos/${repo}/releases/${JSON.parse(view).databaseId}`]));
+    check(release.tag_name === tag && release.body?.includes(marker), '已存在的版本与附注标签证据不一致');
+    return release;
 }
-gh(['release', 'upload', ...common, ...assets, '--clobber']);
+
+function missing(release) {
+    return files.filter(file => {
+        const remote = release.assets.find(item => item.name === file.name);
+        return remote?.state !== 'uploaded' || remote.size !== file.size || remote.digest !== `sha256:${file.sha256}`;
+    });
+}
+
 verifyTag();
-gh(['release', 'edit', ...common, ...body, '--draft=false',
-    `--prerelease=${prerelease}`, `--latest=${!prerelease}`]);
-console.log(`已发布 ${repo} ${tag}：${assets.map(asset => basename(asset)).join('、')}`);
+let release = releaseInfo();
+if (!release) {
+    // 标签已经存在。为旧提交再传 --target 可能要求额外的工作流权限。
+    gh(['release', 'create', ...common, '--verify-tag', '--draft', '--latest=false',
+        `--prerelease=${prerelease}`, ...body]);
+    release = releaseInfo();
+    check(release?.draft, '草稿创建后未能核实，停止上传');
+}
+const pending = missing(release);
+if (pending.length) {
+    check(release.draft, '公开附件与本次构建不符，保留原版本');
+    gh(['release', 'upload', ...common, ...pending.map(file => file.path), '--clobber']);
+    release = releaseInfo();
+    check(release && missing(release).length === 0, '附件未完整上传，重跑发布作业即可续传');
+}
+verifyTag();
+if (release.draft) {
+    gh(['release', 'edit', ...common, ...body, '--draft=false',
+        `--prerelease=${prerelease}`, `--latest=${!prerelease}`]);
+    release = releaseInfo();
+}
+check(release && !release.draft && release.prerelease === prerelease && !missing(release).length,
+    '公开状态或附件摘要与本次构建不符');
+console.log(`已核对 ${repo} ${tag}：${files.length} 件，本次上传 ${pending.length} 件`);

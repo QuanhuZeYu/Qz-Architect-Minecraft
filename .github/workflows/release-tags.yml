@@ -122,9 +122,18 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ needs.build.outputs.commit }}
+          ref: ${{ github.workflow_sha }}
           fetch-depth: 0
           persist-credentials: false
+      - name: 核对标签并从构建提交取发布说明
+        env:
+          COMMIT: ${{ needs.build.outputs.commit }}
+          TAG_OBJECT: ${{ needs.build.outputs.tag-object }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse "refs/tags/$TAG")" = "$TAG_OBJECT"
+          test "$(git rev-parse "refs/tags/$TAG^{commit}")" = "$COMMIT"
+          git restore --source="$COMMIT" --worktree -- ".changelogs/$TAG.md"
       - uses: actions/download-artifact@v4
         with:
           name: ${{ needs.build.outputs.artifact }}
@@ -137,9 +146,6 @@ jobs:
           VERSION: ${{ needs.build.outputs.version }}
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$COMMIT"
-          test "$(git rev-parse "refs/tags/$TAG")" = "$TAG_OBJECT"
-          test "$(git rev-parse "refs/tags/$TAG^{commit}")" = "$COMMIT"
           node tools/release.mjs --repo "$GITHUB_REPOSITORY" --tag "$TAG" \
             --version "$VERSION" --title "Qz Architect Minecraft $TAG" --commit "$COMMIT" --tag-object "$TAG_OBJECT" \
             --changelog ".changelogs/$TAG.md" --asset "dist/qz_architect-$TAG.jar" \
