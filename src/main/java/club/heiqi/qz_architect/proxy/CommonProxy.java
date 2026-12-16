@@ -13,7 +13,7 @@ import club.heiqi.qz_architect.platform.forge.LocalCards;
 import club.heiqi.qz_architect.core.material.MaterialDemand;
 import club.heiqi.qz_architect.core.tool.ToolSession;
 import club.heiqi.qz_architect.platform.forge.DedicatedHost;
-import club.heiqi.qz_architect.core.model.ModelBlueprint;
+import club.heiqi.qz_architect.core.library.BlueprintJob;
 import club.heiqi.qz_architect.platform.forge.ServerRuntime;
 import club.heiqi.qz_architect.platform.forge.ToolAction;
 import club.heiqi.qz_architect.platform.forge.remote.ClientPeer;
@@ -81,7 +81,7 @@ public class CommonProxy {
     public void blueprintCaptured(ToolSession session, BlueprintIdentity content) {}
 
     /** 快速铺设只生成当前实例的来源。两种输出仍经同一放置命令校验、按需上传。 */
-    public void publishModel(ToolSession expected, ModelBlueprint model, LocalCards.Destination destination,
+    public void publishModel(ToolSession expected, BlueprintJob model, LocalCards.Destination destination,
         java.util.function.Consumer<ToolSession.Outcome<BlueprintIdentity>> reply) {
         ClientPeer peer = remote(expected);
         if (peer != null) {

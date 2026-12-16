@@ -14,7 +14,7 @@ import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 import club.heiqi.qz_architect.core.instance.InstanceFacts;
-import club.heiqi.qz_architect.core.model.ModelBlueprint;
+import club.heiqi.qz_architect.core.library.BlueprintJob;
 import club.heiqi.qz_architect.core.library.BlueprintIdentity;
 import club.heiqi.qz_architect.core.library.BlueprintIndex;
 import club.heiqi.qz_architect.core.library.BlueprintKind;
@@ -119,10 +119,28 @@ public final class LocalCards implements AutoCloseable {
         mutate(new CardRewrite(content, () -> management.beginRename(content, fixed), reply));
     }
 
-    public void publishModel(ModelBlueprint model, BlueprintIndex destination, Consumer<Outcome<BlueprintIdentity>> reply) {
+    public void publishModel(BlueprintJob model, BlueprintIndex destination, Consumer<Outcome<BlueprintIdentity>> reply) {
         requireReady();
         mutate(new Operation<BlueprintIdentity>(reply, true) {
             private boolean prepared;
+
+            @Override
+            public void run() {
+                if (model.revising() != null && referenced(model.revising(), true)) {
+                    reject("请先停止引用该蓝图的施工作业再修改蓝图");
+                } else {
+                    super.run();
+                }
+            }
+
+            @Override
+            void deliver(Outcome<BlueprintIdentity> outcome) {
+                if (!closed && model.unknown()) {
+                    stopMutations();
+                    session.get().failed("蓝图库发布结果未知，当前会话已停止变更");
+                }
+                super.deliver(outcome);
+            }
 
             @Override
             BlueprintIdentity advance(long deadline) throws IOException {
@@ -145,7 +163,13 @@ public final class LocalCards implements AutoCloseable {
 
             @Override
             void release() throws IOException {
-                model.close();
+                try {
+                    model.close();
+                } finally {
+                    if (model.revising() != null && model.published() != null) {
+                        invalidate.accept(model.revising().id);
+                    }
+                }
             }
         });
     }

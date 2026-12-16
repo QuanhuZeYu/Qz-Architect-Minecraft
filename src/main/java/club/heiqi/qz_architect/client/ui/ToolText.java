@@ -21,7 +21,11 @@ public final class ToolText {
 
     // 普通工具事件在状态域外；只有页面绑定通过此入口跟踪资源失效。
     static void track() {
-        if (resourcesRevision != null) resourcesRevision.get();
+        version();
+    }
+
+    static int version() {
+        return resourcesRevision == null ? 0 : resourcesRevision.get();
     }
 
     static String trackedText(String key, Object... arguments) {

@@ -24,7 +24,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import club.heiqi.qz_architect.core.capture.CaptureJob;
-import club.heiqi.qz_architect.core.model.ModelBlueprint;
+import club.heiqi.qz_architect.core.library.BlueprintJob;
 import club.heiqi.qz_architect.core.capture.CaptureRequest;
 import club.heiqi.qz_architect.core.capture.SnapshotBudget;
 import club.heiqi.qz_architect.core.construction.ConstructionStatus;
@@ -586,7 +586,7 @@ public final class ServerRuntime implements ToolSession.Backend {
         localCards.renameBlueprint(content, name, reply);
     }
 
-    public void publishModel(ToolSession expected, ModelBlueprint model, LocalCards.Destination destination,
+    public void publishModel(ToolSession expected, BlueprintJob model, LocalCards.Destination destination,
         Consumer<Outcome<BlueprintIdentity>> reply) {
         BlueprintIndex output = destination == LocalCards.Destination.LIBRARY ? cards : placements.index;
         publishCard(expected, () -> localCards.publishModel(model, output, reply), reply);

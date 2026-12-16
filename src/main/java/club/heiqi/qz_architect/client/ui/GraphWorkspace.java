@@ -20,6 +20,7 @@ import club.heiqi.qz_architect.core.model.ModelGraph.Pin;
 import club.heiqi.qz_architect.core.model.ModelGroups;
 import club.heiqi.qz_architect.core.model.ModelOp;
 import club.heiqi.qz_architect.core.model.ModelOp.Socket;
+import club.heiqi.qz_architect.core.model.ModelReplacements;
 import club.heiqi.uilib.ui.reactive.ReadableSignal;
 import club.heiqi.uilib.ui.reactive.Signal;
 import club.heiqi.uilib.ui.scene.control.SceneCommand;
@@ -57,6 +58,7 @@ final class GraphWorkspace implements GraphCanvas.Actions {
         this.draft = draft;
         this.site = site;
         this.samples = samples;
+        page.domain().effect(page.scope(), () -> samples.bind(draft.graph.get()));
         this.busy = busy;
         this.feedback = feedback;
         this.survey = survey;
@@ -237,7 +239,17 @@ final class GraphWorkspace implements GraphCanvas.Actions {
         return portLabel(node, socket);
     }
 
+    void poll() {
+        inspector.poll();
+    }
+
     private static String portLabel(Node node, Socket socket) {
+        if (node.op == ModelOp.REPLACE && socket.kind == ModelOp.Kind.MATERIAL) {
+            for (int i = 0; i < ModelReplacements.count(node); i++) {
+                if (ModelReplacements.from(i).equals(socket.key)) return text("material_from", i + 1);
+                if (ModelReplacements.to(i).equals(socket.key)) return text("material_to", i + 1);
+            }
+        }
         if (socket.key.equals("b")) {
             if (node.op == ModelOp.MODULO || node.op == ModelOp.DIVIDE) return text("graph_divisor");
             if (node.op == ModelOp.EQUAL) return text("graph_target");
@@ -260,7 +272,7 @@ final class GraphWorkspace implements GraphCanvas.Actions {
         return SceneCommand.of(() -> !busy.get(), () -> run(action));
     }
 
-    private void run(Runnable action) {
+    void run(Runnable action) {
         if (busy.get()) return;
         feedback.set("");
         try {
@@ -357,6 +369,21 @@ final class GraphWorkspace implements GraphCanvas.Actions {
         mode(false);
     }
 
+    void parameter(int target, String port, String name, ModelSamples.Sample value) {
+        ModelGraph graph = draft.graph.get();
+        Node owner = graph.node(target);
+        int id = graph.nextId();
+        int x = Math.max(-1000000, owner.x - 320);
+        int y = owner.y;
+        for (Node other : graph.nodes) {
+            if (Math.abs(other.x - x) < 230) y = Math.max(y, other.y + 110 + other.sockets().size() * 30);
+        }
+        Node parameter = Node.create(id, ModelOp.MATERIAL_PARAMETER, x, Math.min(y, 1000000))
+            .name(name.trim().isEmpty() ? text("material_default_name", id) : name.trim()).parameter(value.binding());
+        draft.change(graph.with(parameter).with(owner.link(port, id)), target);
+        showSelection();
+    }
+
     void add(ModelOp op, ModelGraph group, String name) {
         ModelGraph graph = draft.graph.get();
         Node anchor = draft.current();
@@ -367,6 +394,10 @@ final class GraphWorkspace implements GraphCanvas.Actions {
             if (Math.abs(node.x - x) < 200) y = Math.max(y, node.y + 120 + node.sockets().size() * 30);
         }
         Node node = group == null ? Node.create(id, op, x, y) : Node.group(id, group, x, y, name);
+        if (op == ModelOp.MATERIAL_PARAMETER) {
+            node = node.name(text("material_default_name", id));
+            if (samples.main.get() != null) node = node.parameter(samples.main.get().binding());
+        }
         draft.change(graph.with(node), node.id);
         mode(false);
     }

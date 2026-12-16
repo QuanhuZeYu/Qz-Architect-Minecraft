@@ -26,7 +26,7 @@ import club.heiqi.qz_architect.core.tool.ToolSession;
 import club.heiqi.qz_architect.core.tool.ToolSession.CaptureStatus;
 import club.heiqi.qz_architect.core.tool.ToolSession.Outcome;
 import club.heiqi.qz_architect.platform.forge.LocalCards;
-import club.heiqi.qz_architect.core.model.ModelBlueprint;
+import club.heiqi.qz_architect.core.library.BlueprintJob;
 import club.heiqi.qz_architect.platform.forge.ServerRuntime;
 
 /** 客户端只在独立服发来问候后打开本地目录。下载和界面通知随当前连接一起失效。 */
@@ -75,7 +75,7 @@ public final class ClientPeer extends SessionPeer {
         return commands;
     }
 
-    public void publishModel(ModelBlueprint model, LocalCards.Destination destination,
+    public void publishModel(BlueprintJob model, LocalCards.Destination destination,
         Consumer<Outcome<BlueprintIdentity>> reply) {
         local.publishModel(model, destination == LocalCards.Destination.PLACEMENT ? projections : cards, reply);
     }

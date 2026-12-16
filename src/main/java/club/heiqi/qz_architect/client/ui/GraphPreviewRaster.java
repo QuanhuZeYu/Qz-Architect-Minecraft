@@ -1,6 +1,5 @@
 package club.heiqi.qz_architect.client.ui;
 
-import java.awt.Color;
 import java.io.IOException;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -8,6 +7,7 @@ import java.util.function.BooleanSupplier;
 
 import club.heiqi.qz_architect.core.model.Geometry;
 import club.heiqi.qz_architect.core.model.ModelSources;
+import club.heiqi.qz_architect.core.model.ModelSources.Appearance;
 import club.heiqi.qz_architect.core.model.Voxel;
 import club.heiqi.uilib.ui.scene.control.SceneAppearance;
 import club.heiqi.uilib.ui.scene.image.ImageContent;
@@ -36,16 +36,19 @@ final class GraphPreviewRaster {
         return ToolText.trackedText("graph_preview_sample", samples, hits);
     }
 
-    // 只把去重后的少量颜色交给宿主线程；逐像素着色和转换仍留在后台。
-    void resolve(ModelSamples samples) {
-        samples.tint(canvas.palette, canvas.sources);
+    Map<Appearance, Integer> materials() {
+        return canvas.materials;
     }
 
-    ImageSource image() {
-        byte[] pixels = canvas.pixels;
+    int[] palette() {
+        return canvas.palette.clone();
+    }
+
+    ImageSource image(int[] palette) {
+        byte[] pixels = canvas.pixels.clone();
         for (int i = 0; i < pixels.length; i += 4) {
             if (pixels[i + 3] == 0) continue;
-            int color = canvas.palette[(pixels[i] & 255) | (pixels[i + 1] << 8)];
+            int color = palette[(pixels[i] & 255) | (pixels[i + 1] << 8)];
             int light = pixels[i + 2] & 255;
             pixels[i] = (byte) (((color >>> 16) & 255) * light / 255);
             pixels[i + 1] = (byte) (((color >>> 8) & 255) * light / 255);
@@ -55,17 +58,18 @@ final class GraphPreviewRaster {
     }
 
     static GraphPreviewRaster draw(Geometry geometry, SceneAppearance.Palette colors, ModelSources lookup,
-        BooleanSupplier active) throws IOException {
+        BooleanSupplier active, boolean compare) throws IOException {
         int sx = geometry.bounds.sizeX();
         int sy = geometry.bounds.sizeY();
         int sz = geometry.bounds.sizeZ();
         // 大图按轴限幅，短轴尽量保留原分辨率。奇数采样使中轴细杆和两端边界仍有落点。
+        int fullBudget = compare ? BUDGET * 4 : BUDGET;
         int cap = 511;
-        while (Math.min(cap, sx) * Math.min(cap, sy) * Math.min(cap, sz) > BUDGET) {
+        while (Math.min(cap, sx) * Math.min(cap, sy) * Math.min(cap, sz) > fullBudget) {
             cap -= 2;
         }
-        if (geometry.bounds.volume() <= BUDGET) {
-            cap = BUDGET;
+        if (geometry.bounds.volume() <= fullBudget) {
+            cap = fullBudget;
         }
         int nx = Math.min(cap, sx);
         int ny = Math.min(cap, sy);
@@ -84,8 +88,8 @@ final class GraphPreviewRaster {
                     Voxel voxel = geometry.at(px, py, pz, lookup);
                     if (voxel != null) {
                         hits++;
-                        String identity = lookup.identity(voxel);
-                        int tint = voxel.card == null ? voxel.material : canvas.source(identity);
+                        Appearance value = voxel.card == null ? lookup.appearance(voxel) : lookup.sourceMaterial(voxel);
+                        int tint = canvas.material(value);
                         canvas.block(x, ny - y - 1, z, tint);
                     }
                 }
@@ -112,7 +116,8 @@ final class GraphPreviewRaster {
         final double dz;
         final double spanZ;
         final int[] palette = new int[512];
-        final Map<String, Integer> sources = new LinkedHashMap<>();
+        final Map<Appearance, Integer> materials = new LinkedHashMap<>();
+        private long retained;
 
         Canvas(int sx, int sy, int sz, int nx, int ny, int nz, SceneAppearance.Palette colors) {
             double across = (double) sx + sz;
@@ -124,19 +129,17 @@ final class GraphPreviewRaster {
             width = (int) Math.ceil(across * scale) + 2;
             height = (int) Math.ceil((across / 2 + sy) * scale) + 2;
             pixels = new byte[width * height * 4];
-            // 宿主缺席或内容没有地图颜色时，用有界色表区分。
-            float brightness = colors.dark ? .98f : .84f;
-            for (int i = 0; i < palette.length; i++) {
-                palette[i] = Color.HSBtoRGB(i * .618034f, .6f, brightness);
-            }
+            // 超出有界色表的状态统一回退为中性灰。
+            java.util.Arrays.fill(palette, colors.dark ? 0xababab : 0x929292);
         }
 
-        int source(String identity) {
-            Integer index = sources.get(identity);
+        int material(Appearance material) {
+            Integer index = materials.get(material);
             if (index != null) return index;
-            if (sources.size() >= 255) return 511;
-            int next = 256 + sources.size();
-            sources.put(identity, next);
+            if (materials.size() >= palette.length - 1 || retained >= 1024 * 1024) return palette.length - 1;
+            int next = materials.size();
+            materials.put(material, next);
+            retained += material.state.memoryBytes();
             return next;
         }
 

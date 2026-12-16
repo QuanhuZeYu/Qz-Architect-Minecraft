@@ -15,6 +15,7 @@ import club.heiqi.qz_architect.client.InstanceView;
 import club.heiqi.qz_architect.core.construction.ConstructionStatus;
 import club.heiqi.qz_architect.core.instance.InstanceFacts;
 import club.heiqi.qz_architect.core.library.BlueprintSummary;
+import club.heiqi.qz_architect.client.ToolReach;
 import club.heiqi.qz_architect.core.space.SpatialTransform;
 import club.heiqi.qz_architect.core.tool.ToolSession;
 import club.heiqi.qz_architect.platform.forge.ToolAction;
@@ -116,6 +117,7 @@ final class LibraryPage {
         private final Signal<Boolean> manageBlueprint;
         private final Signal<Boolean> enlarged;
         private InstancePanel interaction;
+        private ReplacementPanel replacement;
         private boolean closed, closing;
 
         Surface(ScenePageContext page, ClientRuntime client, long[] target, double[] look, boolean instances) {
@@ -316,8 +318,9 @@ final class LibraryPage {
                     next -> { if (interactive()) manageBlueprint.set(next); }));
             SceneNode actions = ui.footer(detail);
             actions.bind(NodeBinding.value(() -> !manageBlueprint.get(), SceneNode::visible));
-            SceneNode buttons = ui.bar(actions);
-            PanelStyle.cell(buttons);
+            SceneNode buttons = ui.actions(actions);
+            button(buttons, "replace_title", PanelStyle.ActionStyle.STANDARD,
+                () -> !model.loading.get() && model.selected.get() != null, () -> replace(model.selected.get()));
             editParameters(buttons, model.selected, () -> true);
             ui.button(buttons, () -> ToolText.trackedText("site_adjust"), PanelStyle.ActionStyle.STANDARD,
                 SceneCommand.of(() -> interactive() && !model.loading.get(), model::adjust))
@@ -357,6 +360,8 @@ final class LibraryPage {
             SceneNode metadata = ui.ellipsis(PanelStyle.cell(actions), () -> cardInfo(card.get()), true);
             SceneTooltip.attach(page, metadata, () -> SceneTooltip.Content.text(cardInfo(card.get())));
             editParameters(actions, card, () -> !selected.get());
+            ui.rowAction(actions, "replace_short", () -> ToolText.trackedText("replace_card", card.get().name),
+                SceneCommand.of(() -> interactive() && !model.loading.get(), () -> replace(card.get())));
             ui.rowAction(actions, "library_place_now", () -> ToolText.trackedText("library_place_card", card.get().name),
                 SceneCommand.of(() -> interactive() && !model.loading.get(), () -> place(card.get())));
             LibraryFilters.legacy(body, ui, card);
@@ -374,6 +379,32 @@ final class LibraryPage {
                 .size(Size.natural(), Size.natural())
                 .bind(NodeBinding.value(() -> show.get() && card.get() != null && card.get().editable(), SceneNode::visible));
             SceneTooltip.attach(page, edit, () -> SceneTooltip.Content.text(name.get()));
+        }
+
+        private void replace(BlueprintSummary card) {
+            if (!interactive() || model.loading.get() || !model.results.get().cards.contains(card)
+                || replacement != null || interaction != null) return;
+            try {
+                model.actionProblem.set("");
+                model.notice.set("");
+                long[] target = ModelPage.adjustmentOrigin(ToolReach.hit(Minecraft.getMinecraft()), model.target);
+                replacement = new ReplacementPanel(page, client, card, target, this::returnToLibrary, identity -> {
+                    model.notice.set("replace_saved");
+                    returnToLibrary();
+                }, id -> ToolPanels.openInstance(client, id, ""));
+                activeInstance.set(Collections.singletonList(replacement.root));
+            } catch (IllegalArgumentException | ArithmeticException invalid) {
+                model.actionProblem.set(ToolText.text("graph_card_size"));
+            }
+        }
+
+        private void returnToLibrary() {
+            if (replacement == null) return;
+            boolean refresh = replacement.saved();
+            replacement.close();
+            replacement = null;
+            activeInstance.set(Collections.emptyList());
+            if (refresh) model.refresh();
         }
 
         private void place(BlueprintSummary card) {
@@ -814,6 +845,7 @@ final class LibraryPage {
             }
             model.poll();
             if (interaction != null) interaction.poll();
+            if (replacement != null) replacement.poll();
         }
 
         private void leave() {
@@ -831,6 +863,7 @@ final class LibraryPage {
             closed = true;
             client.covers().show(Collections.emptyList(), null);
             if (interaction != null) interaction.close();
+            if (replacement != null) replacement.close();
         }
     }
 }

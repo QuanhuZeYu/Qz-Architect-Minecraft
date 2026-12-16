@@ -10,7 +10,7 @@ import net.minecraft.client.Minecraft;
 import club.heiqi.qz_architect.QzArchitect;
 import club.heiqi.qz_architect.client.ClientRuntime;
 import club.heiqi.qz_architect.core.library.BlueprintIdentity;
-import club.heiqi.qz_architect.core.model.ModelBlueprint;
+import club.heiqi.qz_architect.core.library.BlueprintJob;
 import club.heiqi.qz_architect.core.tool.ToolSession;
 import club.heiqi.qz_architect.platform.forge.LocalCards.Destination;
 import club.heiqi.qz_architect.platform.forge.ToolAction;
@@ -23,7 +23,7 @@ final class ModelDelivery implements AutoCloseable {
     private final BooleanSupplier current;
     private final Consumer<String> failed;
     private final Consumer<UUID> placed;
-    private ModelBlueprint generating;
+    private BlueprintJob generating;
     private BlueprintIdentity placing;
     private boolean closed;
 
@@ -36,18 +36,22 @@ final class ModelDelivery implements AutoCloseable {
         this.placed = placed;
     }
 
-    void place(ModelBlueprint model, Destination output, long[] target) {
+    void place(BlueprintJob model, Destination output, long[] target) {
         publish(model, output, id -> place(id, target, output));
     }
 
-    void template(ModelBlueprint model, Runnable draw) {
+    void save(BlueprintJob model, Consumer<BlueprintIdentity> done) {
         publish(model, Destination.LIBRARY, id -> {
             client.covers().captured(session, id);
-            draw.run();
+            done.accept(id);
         });
     }
 
-    private void publish(ModelBlueprint model, Destination output, Consumer<BlueprintIdentity> saved) {
+    void template(BlueprintJob model, Runnable draw) {
+        save(model, id -> draw.run());
+    }
+
+    private void publish(BlueprintJob model, Destination output, Consumer<BlueprintIdentity> saved) {
         generating = model;
         try {
             QzArchitect.proxy.publishModel(session, model, output, result -> client.post(() -> {
@@ -91,6 +95,10 @@ final class ModelDelivery implements AutoCloseable {
 
     boolean placing() {
         return placing != null;
+    }
+
+    void retryPlacement(long[] target) {
+        if (placing != null && active()) place(placing, target, Destination.LIBRARY);
     }
 
     int progress() {

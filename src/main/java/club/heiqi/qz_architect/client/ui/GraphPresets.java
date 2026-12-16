@@ -77,6 +77,20 @@ final class GraphPresets {
         return parameters.fields.get(key).text().get();
     }
 
+    // 只影响独立蓝图换材的空气语义，创作者始终在原图编辑参数和连线。
+    static boolean replacesSingleCard(ModelGraph graph) {
+        Node change = graph.node(graph.output);
+        if (change.op == ModelOp.OUTPUT && change.inputs.containsKey("geometry")) {
+            change = graph.node(change.inputs.get("geometry"));
+        }
+        if (change.op != ModelOp.REPLACE || !change.inputs.containsKey("geometry")) return false;
+        Node source = graph.node(change.inputs.get("geometry"));
+        while (source.op == ModelOp.REPLACE && source.inputs.containsKey("geometry")) {
+            source = graph.node(source.inputs.get("geometry"));
+        }
+        return source.op == ModelOp.BLUEPRINT && source.card != null;
+    }
+
     static ModelGraph avenue() {
         GraphPresets graph = new GraphPresets();
         Node path = graph.add(graph.node(ModelOp.PATH, 0, 0), "curve", "closed");

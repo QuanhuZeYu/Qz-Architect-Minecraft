@@ -2,6 +2,7 @@ package club.heiqi.qz_architect.client.ui;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -18,9 +19,12 @@ import net.minecraft.item.ItemStack;
 import net.minecraft.util.MovingObjectPosition;
 import net.minecraft.world.World;
 
+import club.heiqi.qz_architect.client.appearance.BlockSwatches;
 import club.heiqi.qz_architect.core.construction.ConstructionData.Interpretation;
 import club.heiqi.qz_architect.core.content.SemanticValue;
+import club.heiqi.qz_architect.core.model.ModelGraph;
 import club.heiqi.qz_architect.core.model.ModelRecipe;
+import club.heiqi.qz_architect.core.model.ModelSources;
 import club.heiqi.qz_architect.platform.forge.content.ForgeBlockContent;
 import club.heiqi.uilib.host.client.image.MinecraftImageServices;
 import club.heiqi.uilib.host.client.image.MinecraftItemSource;
@@ -32,6 +36,7 @@ import club.heiqi.uilib.ui.scene.control.SceneCommand;
 import club.heiqi.uilib.ui.scene.control.SceneImage;
 import club.heiqi.uilib.ui.scene.control.SceneSearchField;
 import club.heiqi.uilib.ui.scene.control.SceneTextField;
+import club.heiqi.uilib.ui.scene.control.SceneTooltip;
 import club.heiqi.uilib.ui.scene.edit.SceneEditState;
 import club.heiqi.uilib.ui.scene.host.ScenePageContext;
 import club.heiqi.uilib.ui.scene.image.ImageOptions;
@@ -47,23 +52,46 @@ final class ModelSamples {
 
         final ItemStack icon;
         final Interpretation material;
+        final int metadata;
 
-        Sample(ItemStack icon, Interpretation material) {
+        Sample(ItemStack icon, Interpretation material, int metadata) {
             this.icon = icon;
             this.material = material;
+            this.metadata = metadata;
         }
 
         String name() {
             ToolText.track();
-            return icon.getDisplayName();
+            try {
+                return icon.getDisplayName();
+            } catch (RuntimeException missing) {
+                return material.identity;
+            }
+        }
+
+        ModelRecipe.Material binding() {
+            return new ModelRecipe.Material(material.identity, material.localState);
+        }
+
+        boolean matches(String query) {
+            return query.isEmpty() || name().toLowerCase(Locale.ROOT).contains(query)
+                || material.identity.toLowerCase(Locale.ROOT).contains(query);
         }
     }
 
     private final List<Sample> samples = new ArrayList<>();
+    private final Map<String, Map<SemanticValue, Sample>> known = new HashMap<>();
+    private final Signal<ModelGraph> parameters;
+    private final Signal<Integer> revision;
+    private int labelRevision = -1;
+    private int labelResources = -1;
+    private final Map<String, Integer> titles = new HashMap<>();
     private final List<Sample> numbered = new ArrayList<>();
     final Signal<Sample> main, trim;
 
     ModelSamples(ReactiveDomain domain, EntityPlayer player, MovingObjectPosition hit) {
+        parameters = domain.signal(null);
+        revision = domain.signal(0);
         ForgeBlockContent host = ForgeBlockContent.snapshot();
         // 主背包按原生槽序从快捷栏开始。用同一份快照生成候选和节点槽号，不扫描装备栏。
         for (ItemStack stack : player.inventory.mainInventory) {
@@ -89,61 +117,117 @@ final class ModelSamples {
     }
 
     // 先按原图语义还原槽号，再追加背包候选。整理背包不会改变已保存的编号。
-    void restore(List<ModelRecipe.Material> bindings) {
+    void restore(ModelRecipe recipe) {
         ForgeBlockContent host = ForgeBlockContent.snapshot();
+        main.set(null);
+        trim.set(null);
         numbered.clear();
-        for (int i = 0; i < bindings.size(); i++) {
-            Sample sample = resolve(host, bindings.get(i));
+        // 参数的默认方块由节点持有。求值时临时分配的高位槽不应变成下次编辑的固定样本。
+        List<ModelRecipe.Material> fixed = new ArrayList<>(recipe.materials);
+        for (int slot : recipe.graph.materialParameters.values()) {
+            if (slot < fixed.size()) fixed.set(slot, null);
+        }
+        int end = fixed.size();
+        while (end > 0 && fixed.get(end - 1) == null) end--;
+        for (int i = 0; i < end; i++) {
+            ModelRecipe.Material binding = fixed.get(i);
+            Sample sample = binding == null ? null : resolve(host, binding.identity, binding.state);
             if (i == 0) main.set(sample);
             else if (i == 1) trim.set(sample);
             else numbered.add(sample);
         }
         for (Sample sample : samples) {
-            if (numbered.size() < 254 && !numbered.contains(sample)) numbered.add(sample);
+            if (numbered.size() < ModelRecipe.MAX_SLOTS - 2 && !numbered.contains(sample)) numbered.add(sample);
         }
     }
 
-    private Sample resolve(ForgeBlockContent host, ModelRecipe.Material binding) {
-        if (binding == null || binding.state.type != SemanticValue.Type.PROPERTIES) return null;
-        Sample existing = match(binding);
-        if (existing != null) return existing;
-        if (host.adapter(binding.identity) == null) return null;
-        int meta = host.encode(binding.identity, binding.state);
-        if (meta < 0 || meta > 15) return null;
-        String id = host.installationIdentity(binding.identity, binding.state);
-        Block block = (Block) Block.blockRegistry.getObject(id);
-        if (block == null || block == Blocks.air) return null;
-        add(host, block, meta, block.damageDropped(meta));
-        return match(binding);
+    List<Sample> candidates() {
+        return new ArrayList<>(samples);
     }
 
-    private Sample match(ModelRecipe.Material binding) {
-        for (Sample sample : samples) {
-            if (sample.material.identity.equals(binding.identity) && sample.material.localState.equals(binding.state)) {
-                return sample;
-            }
+    Sample resolve(ForgeBlockContent host, String identity, SemanticValue state) {
+        if (state.type != SemanticValue.Type.PROPERTIES) return null;
+        Sample existing = match(identity, state);
+        if (existing != null) return existing;
+        if (host.adapter(identity) == null) return null;
+        int meta = host.encode(identity, state);
+        if (meta < 0 || meta > 15) return null;
+        String id = host.installationIdentity(identity, state);
+        Block block = (Block) Block.blockRegistry.getObject(id);
+        if (block == null || block == Blocks.air) return null;
+        Sample sample = inspect(host, block, meta, block.damageDropped(meta));
+        if (sample == null || !sample.material.identity.equals(identity)
+            || !ModelSources.sameMaterialState(sample.material.localState, state)) return null;
+        return remember(sample);
+    }
+
+    private Sample match(String identity, SemanticValue state) {
+        Map<SemanticValue, Sample> variants = known.get(identity);
+        if (variants == null) return null;
+        Sample direct = variants.get(state);
+        if (direct != null) return direct;
+        for (Sample sample : variants.values()) {
+            if (ModelSources.sameMaterialState(sample.material.localState, state)) return sample;
         }
         return null;
     }
 
+    Sample resolve(ModelRecipe.Material binding) {
+        if (binding == null) return null;
+        try {
+            return resolve(ForgeBlockContent.snapshot(), binding.identity, binding.state);
+        } catch (RuntimeException unavailable) {
+            return null;
+        }
+    }
+
+    String label(Sample sample) {
+        int count = revision.get();
+        int resources = ToolText.version();
+        if (count != labelRevision || resources != labelResources) {
+            titles.clear();
+            for (Sample item : samples) titles.merge(item.name(), 1, Integer::sum);
+            labelRevision = count;
+            labelResources = resources;
+        }
+        String title = sample.name();
+        if (titles.getOrDefault(title, 0) <= 1) return title;
+        return title + " · " + sample.metadata + "  " + sample.material.identity;
+    }
+
+    Sample remember(Sample value) {
+        if (value == null) return null;
+        Sample knownValue = match(value.material.identity, value.material.localState);
+        if (knownValue != null) return knownValue;
+        samples.add(value);
+        revision.set(samples.size());
+        known.computeIfAbsent(value.material.identity, id -> new HashMap<>()).put(value.material.localState, value);
+        return value;
+    }
+
     private void add(ForgeBlockContent host, Block block, int metadata, int damage) {
-        // 楼梯、台阶和玻璃等无需标准立方体渲染；以状态能否独立还原为准。
+        remember(inspect(host, block, metadata, damage));
+    }
+
+    static Sample inspect(ForgeBlockContent host, Block block, int metadata, int damage) {
         if (block == null || block == Blocks.air || metadata < 0 || metadata > 15 || block.hasTileEntity(metadata)
-            || !block.getMaterial().isSolid() || Item.getItemFromBlock(block) == null) return;
+            || !block.getMaterial().isSolid() || Item.getItemFromBlock(block) == null) return null;
         String id = (String) Block.blockRegistry.getNameForObject(block);
-        if (id == null || host.adapter(host.semanticIdentity(id)) == null) return;
+        if (id == null || host.adapter(host.semanticIdentity(id)) == null) return null;
         try {
             Interpretation material = host.observeContent(id, metadata, null);
             if (!material.semanticComplete || material.tileEntity || material.dependent || material.hasCompanion
                 || !material.problem.isEmpty() || !id.equals(host.installationIdentity(material))
-                || host.encode(material) != metadata || host.materials(material).isEmpty()) return;
-            for (Sample sample : samples) {
-                if (sample.material.identity.equals(material.identity) && sample.material.localState.equals(material.localState)) return;
-            }
-            samples.add(new Sample(new ItemStack(block, 1, damage), material));
+                || host.encode(material) != metadata || host.materials(material).isEmpty()) return null;
+            return new Sample(new ItemStack(block, 1, damage), material, metadata);
         } catch (IOException unavailable) {
-            // 当前适配器无法无损解释该样本，其余候选仍然可用。
+            return null;
         }
+    }
+
+    void bind(ModelGraph graph) {
+        for (ModelGraph.Node node : graph.materialParameters.keySet()) resolve(node.parameter);
+        parameters.set(graph);
     }
 
     void picker(ScenePageContext page, PanelStyle ui, SceneNode parent, ReadableSignal<Boolean> busy,
@@ -181,13 +265,7 @@ final class ModelSamples {
         SceneNode grid = ui.grid(showSlots ? 12 : 10);
         section.add(grid);
         for (Sample sample : samples) {
-            SceneNode row = SceneAppearance.row(5);
-            MinecraftItemSource image = new MinecraftItemSource(sample.icon);
-            row.add(SceneImage.create(page, MinecraftImageServices.shared().images(), () -> image,
-                () -> ImageOptions.defaults().size(Size.fill(1), Size.fill(1)).tooltip(true).alt(sample.name()))
-                .bind(NodeBinding.value(() -> PanelStyle.em(page) * 2,
-                    (node, edge) -> node.size(Size.fixed(edge), Size.fixed(edge)))));
-            ui.ellipsis(PanelStyle.cell(row), sample::name, false);
+            SceneNode row = sampleRow(page, ui, sample, sample::name);
             if (slots.containsKey(sample)) ui.text(row, slots.get(sample), true);
             ReadableSignal<Boolean> selected = () -> (secondary.get() ? trim : main).get() == sample;
             ui.check(row, selected);
@@ -199,6 +277,19 @@ final class ModelSamples {
             && samples.stream().noneMatch(sample -> matches(sample, query.get())), SceneNode::visible));
     }
 
+    static SceneNode sampleRow(ScenePageContext page, PanelStyle ui, Sample sample, ReadableSignal<String> label) {
+        SceneNode row = SceneAppearance.row(5);
+        MinecraftItemSource image = new MinecraftItemSource(sample.icon);
+        // 替换后的说明会触发图像选项更新，尺寸也在同一处绑定，避免列表随选材重新排布。
+        row.add(SceneImage.create(page, MinecraftImageServices.shared().images(), () -> image, () -> {
+            Size edge = Size.fixed(PanelStyle.em(page) * 2);
+            return ImageOptions.defaults().size(edge, edge).tooltip(true).alt(label.get());
+        }));
+        SceneNode title = ui.ellipsis(PanelStyle.cell(row), label, false);
+        SceneTooltip.attach(page, title, () -> SceneTooltip.Content.text(label.get()));
+        return row;
+    }
+
     private static String name(Sample sample) {
         return sample == null ? "—" : sample.name();
     }
@@ -207,15 +298,25 @@ final class ModelSamples {
         return query.isEmpty() || sample.name().toLowerCase(Locale.ROOT).contains(query);
     }
 
-    private static ReadableSignal<String> search(ScenePageContext page, SceneNode parent, ReadableSignal<Boolean> busy) {
-        SceneEditState state = new SceneEditState(page.domain(), "");
+    static ReadableSignal<String> search(ScenePageContext page, SceneNode parent, ReadableSignal<Boolean> busy) {
+        return search(page, parent, busy, new SceneEditState(page.domain(), ""), "model_search");
+    }
+
+    static ReadableSignal<String> search(ScenePageContext page, SceneNode parent, ReadableSignal<Boolean> busy,
+        SceneEditState state, String key) {
         SceneSearchField.View field = SceneSearchField.create(page, state, page.theme(),
             submission -> state.accept(submission, submission.text), SceneTextField.SubmitPolicy.INPUT,
-            () -> ToolText.trackedText("model_search"), () -> ToolText.trackedText("search_clear"), () -> state.reset(""));
+            () -> ToolText.trackedText(key), () -> ToolText.trackedText("search_clear"), () -> state.reset(""));
         field.editor.bind(NodeBinding.semantics(() -> SceneSemantics.builder()
-            .name(ToolText.trackedText("model_search")).build()));
+            .name(ToolText.trackedText(key)).build()));
         parent.add(field.node.bind(NodeBinding.value(() -> !busy.get(), SceneNode::enabled)));
         return () -> state.text().get().trim().toLowerCase(Locale.ROOT);
+    }
+
+    Sample at(int slot) {
+        if (slot == 0) return main.get();
+        if (slot == 1) return trim.get();
+        return slot >= 2 && slot - 2 < numbered.size() ? numbered.get(slot - 2) : null;
     }
 
     Interpretation[] palette() {
@@ -226,17 +327,31 @@ final class ModelSamples {
         for (Sample sample : numbered) {
             palette.add(sample == null ? null : sample.material);
         }
-        return palette.toArray(new Interpretation[0]);
+        Interpretation[] result = palette.toArray(new Interpretation[0]);
+        ModelGraph graph = parameters.get();
+        if (graph == null || graph.materialParameters.isEmpty()) return result;
+        Interpretation[] bound = Arrays.copyOf(result, ModelRecipe.MAX_SLOTS);
+        graph.materialParameters.forEach((node, slot) -> {
+            Sample sample = resolve(node.parameter);
+            bound[slot] = sample == null ? null : sample.material;
+        });
+        return bound;
     }
 
-    /** 客户端按本次材料和蓝图内容取地图近似色。未知或非方块内容保留示意色。 */
-    void tint(int[] colors, Map<String, Integer> sources) {
-        tintSurface(colors);
-        for (int i = 0; i < numbered.size(); i++) tint(colors, i + 2, numbered.get(i));
-        for (Map.Entry<String, Integer> item : sources.entrySet()) {
-            Block block = (Block) Block.blockRegistry.getObject(item.getKey());
-            tint(colors, item.getValue(), block, 0);
+    static int sourceColor(ForgeBlockContent host, ModelSources.Appearance value, BlockSwatches swatches) {
+        try {
+            int metadata = host.encode(value.identity, value.state);
+            if (metadata < 0 || metadata > 15) return 0x929292;
+            String id = host.installationIdentity(value.identity, value.state);
+            Block block = (Block) Block.blockRegistry.getObject(id);
+            return swatches.color(block, metadata, 0x929292);
+        } catch (RuntimeException unavailable) {
+            return 0x929292;
         }
+    }
+
+    static int swatch(Sample target, BlockSwatches swatches) {
+        return swatches.color(Block.getBlockFromItem(target.icon.getItem()), target.metadata, 0x929292);
     }
 
     void tintSurface(int[] colors) {
@@ -251,8 +366,7 @@ final class ModelSamples {
 
     private static void tint(int[] colors, int index, Sample sample) {
         if (sample == null) return;
-        Item item = sample.icon.getItem();
-        tint(colors, index, Block.getBlockFromItem(item), item.getMetadata(sample.icon.getItemDamage()));
+        tint(colors, index, Block.getBlockFromItem(sample.icon.getItem()), sample.metadata);
     }
 
     private static void tint(int[] colors, int index, Block block, int metadata) {

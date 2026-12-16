@@ -84,7 +84,7 @@ final class ModelPage {
         client.loadModel(model.session, card.identity, (recipe, archives) -> {
             if (mc.currentScreen != origin || !model.current()) return;
             try {
-                model.samples.restore(recipe.materials);
+                model.samples.restore(recipe);
                 List<long[]> points = recipe.pathAt(model.parameters.start);
                 if (!points.isEmpty()) model.parameters.points.set(points);
                 model.cornerX = recipe.cornerX;
@@ -222,6 +222,7 @@ final class ModelPage {
         private final ScenePageContext page;
         private final PanelStyle ui;
         private final Signal<List<SceneNode>> graph;
+        private GraphWorkspace workspace;
         private final ReadableSignal<ModelPlacement> placement;
         private final Signal<Boolean> busy;
         private final Signal<String> feedback;
@@ -366,7 +367,7 @@ final class ModelPage {
                 draft.cornerZ = cornerZ;
             }
             SceneNode panel = PanelStyle.full(PanelStyle.column()).gap(0);
-            new GraphWorkspace(page, ui, client, draft, parameters, samples, busy, feedback, progress,
+            workspace = new GraphWorkspace(page, ui, client, draft, parameters, samples, busy, feedback, progress,
                 world.getHeight(), this::publish, this::survey, this::editPath, this::sample, panel);
             graph.set(Collections.singletonList(panel));
         }
@@ -401,8 +402,11 @@ final class ModelPage {
             }
             Interpretation[] palette = samples.palette();
             ModelRecipe recipe = recipe(palette);
+            // 独立换材保留原图要求清空的格位。多源拼接仍按节点编辑器的透明规则合成。
+            boolean replacement = GraphPresets.replacesSingleCard(recipe.graph);
             ModelBlueprint model = new ModelBlueprint(player.getUniqueID(), name, geometry, palette, session::cardFile,
-                draft.dependencies(), GraphDraft.PRESERVE, GraphDraft::transparent, recipe);
+                draft.dependencies(), GraphDraft.PRESERVE, replacement ? GraphDraft.PRESERVE::equals : GraphDraft::transparent,
+                recipe);
             begin("model_saving");
             if (recipe.dynamic) {
                 delivery.template(model, () -> SitePlacement.start(client, name, recipe, draft.dependencies(),
@@ -433,6 +437,7 @@ final class ModelPage {
                 leave();
                 return;
             }
+            if (workspace != null && nodes.get()) workspace.poll();
             if (delivery != null) {
                 progress.set(delivery.progress());
                 if (delivery.placing()) feedback.set(ToolText.text("placing"));
