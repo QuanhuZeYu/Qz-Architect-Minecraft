@@ -31,6 +31,7 @@ final class BlockPicker implements AutoCloseable {
     private final ReadableSignal<String> query;
     private final Signal<List<Entry>> shown;
     private final Signal<Boolean> searching;
+    private final Signal<Integer> columnEm;
     private final List<Entry> matching = new ArrayList<>();
     private final Signal<Sample> hovered;
     private SceneVirtualList<Entry, Sample> list;
@@ -49,6 +50,7 @@ final class BlockPicker implements AutoCloseable {
         query = ModelSamples.search(page, parent, locked, new SceneEditState(page.domain(), ""), "material_find");
         shown = page.domain().signal(Collections.emptyList());
         searching = page.domain().signal(true);
+        columnEm = page.domain().signal(10);
         hovered = page.domain().signal(null);
         parent.own(this);
     }
@@ -67,7 +69,7 @@ final class BlockPicker implements AutoCloseable {
         list = SceneVirtualList.create(page, shown, entry -> entry.sample,
             entry -> tile(entry.get(), selected, enabled, action, choose), () -> {
                 int em = PanelStyle.em(page);
-                return new SceneVirtualList.Options().grid(new SceneGrid.Policy(em * 10, 4, 4))
+                return new SceneVirtualList.Options().grid(new SceneGrid.Policy(em * columnEm.get(), 4, 4))
                     .estimatedRowHeight(em * 3).overscan(em * 3);
             });
         parent.add(PanelStyle.full(PanelStyle.row(0)).add(list.node()).add(SceneScrollbar.create(page, list.node())));
@@ -109,15 +111,30 @@ final class BlockPicker implements AutoCloseable {
         catalog.advance(version);
         List<Entry> entries = catalog.entries();
         int previous = matching.size();
+        int width = reset ? 10 : columnEm.get();
         while (cursor < entries.size()) {
             Entry entry = entries.get(cursor++);
-            if (entry.matches(words)) matching.add(entry);
+            if (!entry.matches(words)) continue;
+            matching.add(entry);
+            if (width < 15) width = Math.max(width, tileWidth(samples.compact(entry.sample)));
         }
         if (reset || previous != matching.size()) {
+            columnEm.set(width);
             shown.set(new ArrayList<>(matching));
             if (reset && list != null) list.viewport().moveToPixels(0);
         }
         searching.set(!catalog.ready());
+    }
+
+    // 网格只在候选集合更新时估算列宽。为图标、勾选和内边距保留空间，超长名称仍可悬停查看。
+    private static int tileWidth(String title) {
+        int units = 0;
+        for (int i = 0; i < title.length();) {
+            int cp = title.codePointAt(i);
+            units += cp < 128 ? 1 : 2;
+            i += Character.charCount(cp);
+        }
+        return Math.min(15, 4 + (units + 1) / 2);
     }
 
     @Override

@@ -332,12 +332,11 @@ final class GraphCanvasPaint {
     private static TextLayout fit(SceneTextMeasurer text, String value, TextStyle style, int width) {
         TextLayout line = text.layout(value, style, width, TextPolicy.SINGLE_LINE);
         if (line.width <= width || line.lines().isEmpty()) return line;
-        int variant = value.lastIndexOf(" #");
-        String tail = variant > 0 ? "…" + value.substring(variant) : "…";
+        String tail = "…";
         int room = width - width(text, tail, style);
         int end = 0;
         for (TextLayout.Cluster cluster : line.lines().get(0).clusters()) {
-            if (cluster.x + cluster.advance > room || variant > 0 && cluster.sourceEnd > variant) break;
+            if (cluster.x + cluster.advance > room) break;
             end = Math.max(end, cluster.sourceEnd);
         }
         return text.layout(value.substring(0, end) + tail, style, width, TextPolicy.SINGLE_LINE);

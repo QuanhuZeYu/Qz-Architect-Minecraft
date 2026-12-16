@@ -49,7 +49,7 @@ final class BlockCatalog {
             String namespace = separator < 0 ? id : id.substring(0, separator);
             this.origin = (namespace + " " + mod).toLowerCase(Locale.ROOT);
             this.variant = "#" + sample.metadata;
-            keywords = (sample.name() + " " + registry + " " + sample.material.identity + " " + mod)
+            keywords = (sample.keywords() + " " + registry + " " + sample.material.identity + " " + mod)
                 .toLowerCase(Locale.ROOT);
         }
 

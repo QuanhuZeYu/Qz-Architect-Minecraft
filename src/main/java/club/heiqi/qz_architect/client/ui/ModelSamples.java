@@ -57,13 +57,25 @@ final class ModelSamples {
             this.metadata = metadata;
         }
 
-        String name() {
-            ToolText.track();
-            try {
-                return icon.getDisplayName();
-            } catch (RuntimeException missing) {
-                return material.identity;
+        // 资源重载后按需更新，避免每次绘制或重建重名索引都向物品查询说明。
+        private BlockName localized;
+        private int nameVersion;
+
+        private BlockName names() {
+            int version = ToolText.version();
+            if (localized == null || version != nameVersion) {
+                localized = BlockName.resolve(icon, material);
+                nameVersion = version;
             }
+            return localized;
+        }
+
+        String name() {
+            return names().title;
+        }
+
+        String keywords() {
+            return names().keywords();
         }
 
         ModelRecipe.Material binding() {
@@ -71,7 +83,7 @@ final class ModelSamples {
         }
 
         boolean matches(String query) {
-            return query.isEmpty() || name().toLowerCase(Locale.ROOT).contains(query)
+            return query.isEmpty() || keywords().toLowerCase(Locale.ROOT).contains(query)
                 || material.identity.toLowerCase(Locale.ROOT).contains(query);
         }
     }
@@ -84,7 +96,7 @@ final class ModelSamples {
     private int labelRevision = -1;
     private int labelResources = -1;
     private final Map<String, Integer> titles = new HashMap<>();
-    private final Map<String, Integer> variants = new HashMap<>();
+    private final Map<String, Integer> captions = new HashMap<>();
     // 快捷模板只给本次建模提供初值。进入节点图后，每个部位都由图内的定义独立取值。
     private final List<Sample> imported = new ArrayList<>();
     final Signal<Sample> surface;
@@ -192,35 +204,38 @@ final class ModelSamples {
         }
     }
 
-    String label(Sample sample) {
+    private void indexNames() {
         int count = revision.get();
         int resources = ToolText.version();
-        if (count != labelRevision || resources != labelResources) {
-            titles.clear();
-            variants.clear();
-            for (Sample item : samples) {
-                String name = item.name();
-                titles.merge(name, 1, Integer::sum);
-                variants.merge(name + "\n" + item.material.identity, 1, Integer::sum);
-            }
-            labelRevision = count;
-            labelResources = resources;
-        }
-        String title = sample.name();
-        if (titles.getOrDefault(title, 0) <= 1) return title;
-        return title + " · " + sample.metadata + "  " + sample.material.identity;
+        if (count == labelRevision && resources == labelResources) return;
+        titles.clear();
+        captions.clear();
+        for (Sample sample : samples) titles.merge(sample.name(), 1, Integer::sum);
+        for (Sample sample : samples) captions.merge(caption(sample), 1, Integer::sum);
+        labelRevision = count;
+        labelResources = resources;
+    }
+
+    private String caption(Sample sample) {
+        BlockName name = sample.names();
+        return titles.getOrDefault(name.title, 0) <= 1 ? name.title : name.qualified();
     }
 
     String compact(Sample sample) {
-        String title = sample.name();
-        if (label(sample).equals(title)) return title;
+        indexNames();
+        String label = caption(sample);
+        if (captions.getOrDefault(label, 0) <= 1) return label;
         String id = sample.material.identity;
         int split = id.indexOf(':');
-        String mod = split <= 0 ? id : id.substring(0, split);
-        int count = variants.getOrDefault(title + "\n" + id, 0);
-        String suffix = count > 1 ? " #" + sample.metadata : "";
-        if (!"minecraft".equals(mod) && count < titles.getOrDefault(title, 0)) suffix = " · " + mod + suffix;
-        return title + suffix;
+        if (split <= 0 || id.startsWith("minecraft:")) return label;
+        return label + " · " + id.substring(0, split);
+    }
+
+    // 极少数第三方物品在本地化后仍完全同名，仅为语义操作保留唯一的注册标识。
+    String label(Sample sample) {
+        String label = compact(sample);
+        if (captions.getOrDefault(caption(sample), 0) <= 1) return label;
+        return label + " · " + sample.material.identity + ":" + sample.metadata;
     }
 
     Sample remember(Sample value) {

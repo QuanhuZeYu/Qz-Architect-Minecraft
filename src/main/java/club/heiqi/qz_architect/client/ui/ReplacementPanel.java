@@ -317,7 +317,7 @@ final class ReplacementPanel implements AutoCloseable {
         StringBuilder list = new StringBuilder(summary());
         changes.get().forEach((from, to) -> {
             if (list.length() > 0) list.append('\n');
-            list.append(samples.label(from)).append(" → ").append(samples.label(to)).append(" × ")
+            list.append(samples.compact(from)).append(" → ").append(samples.compact(to)).append(" × ")
                 .append(ConstructionText.count(materials.count(from)));
         });
         return list.toString();
