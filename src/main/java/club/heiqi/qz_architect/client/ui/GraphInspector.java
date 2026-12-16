@@ -1,7 +1,6 @@
 package club.heiqi.qz_architect.client.ui;
 
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.function.Consumer;
@@ -39,7 +38,6 @@ final class GraphInspector {
     private final PanelStyle ui;
     private final ScenePageContext page;
     private final GraphDraft draft;
-    private BlockPicker search;
 
     GraphInspector(GraphWorkspace editor) {
         this.editor = editor;
@@ -50,11 +48,18 @@ final class GraphInspector {
 
     private SceneNode panel(ReadableSignal<String> title, boolean back) {
         SceneNode container = PanelStyle.full(PanelStyle.column());
+        if (!back && !draft.parameters) {
+            container.gap(0);
+            editor.variables.toolbar(container);
+        }
         SceneNode content = ui.scroll(container);
-        SceneNode heading = ui.bar(content);
-        ui.strong(PanelStyle.cell(heading), title, 1.05f);
-        if (back) editor.button(heading, "graph_back", editor::showSelection);
-        ui.separator(content);
+        if (!back) editor.variables.panel(content, !draft.parameters);
+        if (title != null) {
+            SceneNode heading = ui.bar(content);
+            ui.strong(PanelStyle.cell(heading), title, 1.05f);
+            if (back) editor.button(heading, "graph_back", editor::showSelection);
+            ui.separator(content);
+        }
         editor.show(container);
         return content;
     }
@@ -67,11 +72,6 @@ final class GraphInspector {
         int id = node.id;
         SceneNode root = panel(() -> "#" + id + "   " + editor.title(node), false);
         if (node.op == ModelOp.BLUEPRINT) card(root, node);
-        if (node.op == ModelOp.MATERIAL_PARAMETER) {
-            parameterName(root, new SceneEditState(page.domain(), node.name),
-                value -> draft.edit(draft.graph.get().node(id).name(value), "name"));
-            parameterRow(root, node, false);
-        }
         if (ModelSite.input(node.op) || node.op == ModelOp.OUTPUT || node.group != null) binding(root);
         if (node.op == ModelOp.PATH || node.op == ModelOp.SITE_POINTS) path(root);
         else if (ModelSite.input(node.op)) corner(root);
@@ -106,7 +106,7 @@ final class GraphInspector {
                 editor.showSelection();
             }));
         }
-        if (!node.sockets().isEmpty()) editor.button(actions, "graph_links", () -> links(node));
+        if (!node.sockets().isEmpty() && !node.op.readsVariable()) editor.button(actions, "graph_links", () -> links(node));
         if (node.group != null) editor.button(actions, "graph_unpack", () -> editor.unpack(id));
         editor.button(actions, editor.marked.contains(id) ? "graph_unmark" : "graph_mark", () -> {
             if (!editor.marked.add(id)) editor.marked.remove(id);
@@ -116,128 +116,22 @@ final class GraphInspector {
             ui.text(root, text("graph_marked", editor.marked.toString()), true);
             editor.button(ui.actions(root), "graph_pack", () -> editor.pack(id));
         }
-        if (node.op == ModelOp.MATERIAL_PARAMETER) return;
+        if (node.op.readsVariable()) return;
         SceneEditState name = new SceneEditState(page.domain(), node.name);
         field(root, name, () -> text("graph_alias"), value -> draft.edit(draft.graph.get().node(id).name(value), "name"));
     }
 
-    void poll() {
-        if (search != null) search.poll();
-    }
-
     private void resize(int id, int count) {
-        draft.change(ModelReplacements.resize(draft.graph.get(), id, count), id);
+        ModelGraph changed = ModelReplacements.resize(draft.graph.get(), id, count);
+        draft.change(GraphValues.defaults(changed, editor.samples, id), id);
         editor.showSelection();
     }
 
-    private void parameterName(SceneNode root, SceneEditState name, Consumer<String> change) {
-        SceneNode row = ui.bar(root);
-        ui.label(row, "material_name", true);
-        SceneNode input = ui.inputEditor(name, editor.busy, submission(name, change));
-        input.bind(NodeBinding.semantics(() -> SceneSemantics.builder().name(text("material_name")).build()));
-        PanelStyle.cell(row).add(ui.fieldBox(input));
-    }
-
-    private String materialLabel(ModelGraph graph, Node node, String port) {
-        Integer source = node.inputs.get(port);
-        if (source != null) {
-            Node linked = graph.node(source);
-            return editor.title(linked);
+    private String variableLabel(Node definition) {
+        for (Node node : draft.graph.get().variables) {
+            if (node.id == definition.id) return editor.title(node);
         }
-        String value = node.value(port);
-        try {
-            int slot = Integer.parseInt(value);
-            ModelSamples.Sample current = editor.samples.at(slot);
-            if (current != null) return editor.samples.label(current) + "  ·  " + slot;
-        } catch (NumberFormatException pending) {
-            // 未输入完整的槽号仍允许从建材列表直接选取。
-        }
-        return text("material_slot", value);
-    }
-
-    private void materialPort(int id, Socket socket, ReadableSignal<String> title) {
-        Node target = draft.graph.get().node(id);
-        String port = socket.key;
-        SceneNode root = panel(title, true);
-        Integer linked = target.inputs.get(port);
-        if (linked != null) {
-            Node source = draft.graph.get().node(linked);
-            if (source.op == ModelOp.MATERIAL_PARAMETER) parameterRow(root, source, true);
-        }
-        List<Node> existing = new ArrayList<>();
-        for (Node node : draft.graph.get().nodes) {
-            if (node.op == ModelOp.MATERIAL_PARAMETER && !Integer.valueOf(node.id).equals(linked)) existing.add(node);
-        }
-        if (!existing.isEmpty()) {
-            ui.label(root, "material_use", true);
-            SceneNode options = ui.grid(9);
-            root.add(options);
-            for (Node parameter : existing) {
-                ui.button(options, () -> editor.title(parameter), ActionStyle.STANDARD,
-                    editor.command(() -> editor.connect(parameter.id, id, port)));
-            }
-        }
-        ui.heading(root, "material_new");
-        String suggested = suggestedName(target, title.get());
-        SceneEditState state = new SceneEditState(page.domain(), suggested);
-        parameterName(root, state, value -> {});
-        ui.label(root, "material_new_hint", true);
-        chooseMaterial(root, () -> null, sample -> {
-            if (!state.snapshot().get().composing) {
-                editor.parameter(id, port, state.text().get(), sample);
-            }
-        });
-        if (linked == null && target.value(port) != null) {
-            SceneEditState value = new SceneEditState(page.domain(), target.value(port));
-            field(root, value, () -> text("material_manual"), input -> {
-                Node latest = draft.graph.get().node(id);
-                draft.edit(latest.value(port, input.trim()), port);
-            });
-        }
-    }
-
-    private String suggestedName(Node target, String portName) {
-        String base = editor.title(target);
-        if (target.sockets().stream().filter(input -> input.kind == ModelOp.Kind.MATERIAL).count() > 1) {
-            base += " · " + portName;
-        }
-        for (Node node : draft.graph.get().nodes) {
-            if (node.op == ModelOp.MATERIAL_PARAMETER && node.name.equals(base)) {
-                return base + " #" + draft.graph.get().nextId();
-            }
-        }
-        return base;
-    }
-
-    private void parameterRow(SceneNode root, Node parameter, boolean showName) {
-        ModelSamples.Sample sample = editor.samples.resolve(parameter.parameter);
-        ReadableSignal<String> label = () -> {
-            String name = sample != null ? editor.samples.label(sample) : text("material_choose");
-            return showName ? editor.title(parameter) + "  ·  " + name : name;
-        };
-        SceneNode row = sample == null ? PanelStyle.column()
-            : ModelSamples.sampleRow(page, ui, sample, label);
-        if (sample == null) ui.ellipsis(row, label, false);
-        ui.entry(root, label, row, () -> false, editor.command(() -> {
-            // 单独编辑节点时，提交参数名可先于选材发生，须沿用刚提交的名称。
-            Node selected = showName ? parameter : draft.graph.get().node(parameter.id);
-            SceneNode pane = panel(() -> editor.title(selected), true);
-            chooseMaterial(pane, () -> sample, value -> {
-                ModelGraph active = draft.graph.get();
-                ModelGraph graph = active.materialParameters.containsKey(selected)
-                    ? active.parameter(selected, value.binding())
-                    : active.with(active.node(selected.id).parameter(value.binding()));
-                draft.change(graph, draft.selected.get());
-                editor.showSelection();
-            });
-        })).size(Size.fill(1), Size.natural());
-    }
-
-    private void chooseMaterial(SceneNode root, ReadableSignal<ModelSamples.Sample> selected,
-        Consumer<ModelSamples.Sample> choose) {
-        search = new BlockPicker(page, ui, editor.samples, root, editor.busy);
-        search.rows(root, selected, editor.samples::label, sample -> text("material_select", editor.samples.label(sample)),
-            sample -> editor.run(() -> choose.accept(sample)));
+        return GraphWorkspace.nodeTitle(definition);
     }
 
     private void field(SceneNode root, SceneEditState state, ReadableSignal<String> label, Consumer<String> update) {
@@ -270,30 +164,32 @@ final class GraphInspector {
         String key = socket.key;
         Integer source = node.inputs.get(key);
         String initial = node.value(key);
-        SceneNode eye = simple ? null : exposure(node.id, key, title);
+        SceneNode eye = simple || node.op.readsVariable() ? null : exposure(node.id, key, title);
         SceneNode group = PanelStyle.column();
         parent.add(group);
         SceneNode row = SceneAppearance.row(8);
         SceneNode cell = PanelStyle.cell(row);
-        if (socket.kind == ModelOp.Kind.MATERIAL && (source == null
-            || draft.graph.get().node(source).op == ModelOp.MATERIAL_PARAMETER)) {
+        ModelGraph owner = draft.graph.get();
+        Node connected = source == null ? null : owner.node(source);
+        if (socket.kind == ModelOp.Kind.MATERIAL && (connected == null || connected.op == ModelOp.BLOCK_VALUE)
+            && !node.op.readsVariable()) {
             group.add(row);
             ui.ellipsis(cell, title, true);
-            // 端口删减和撤销会先换图、后卸载旧行。行标题只能访问创建该行时的图和端口。
-            ModelGraph owner = draft.graph.get();
-            ui.button(row, () -> materialLabel(owner, node, key), ActionStyle.STANDARD,
-                editor.command(() -> materialPort(node.id, socket, title)));
-            if (source != null) editor.button(row, "graph_cut", () -> editor.disconnect(node.id, key));
+            ModelSamples.Sample current = connected == null ? editor.samples.fixed(initial) : editor.samples.current(connected);
+            editor.variables.block(group, PanelStyle.cell(row, 2), title, current,
+                sample -> draft.change(draft.graph.get().block(node.id, key, sample.binding()), node.id));
+        } else if (connected != null && connected.op.variable()) {
+            group.add(row);
+            ui.ellipsis(cell, () -> {
+                if (node.op.readsVariable()) return editor.portValue(node, socket);
+                String variable = variableLabel(connected);
+                return variable.equals(title.get()) ? variable : title.get() + "  ← " + variable;
+            }, true);
+            if (!node.op.readsVariable()) linkButton(row, title, node, socket, true);
         } else if (source != null || initial == null) {
             group.add(row);
             ui.ellipsis(cell, () -> title.get() + (source == null ? "  —" : "  ← #" + source), true);
-            editor.button(row, source == null ? "graph_link" : "graph_cut", () -> {
-                if (source == null) {
-                    choose(node, socket);
-                } else {
-                    editor.disconnect(node.id, key);
-                }
-            });
+            linkButton(row, title, node, socket, source != null);
         } else if (key.equals("curve")) {
             group.add(SceneField.create(page, page.theme(), () -> new SceneField.Labels(title.get(), "", ""), row));
             PathControls.add(ui, group, cell, editor.busy,
@@ -332,6 +228,16 @@ final class GraphInspector {
         if (eye != null) {
             row.add(eye);
         }
+    }
+
+    private void linkButton(SceneNode row, ReadableSignal<String> title, Node node, Socket socket, boolean linked) {
+        String action = linked ? "graph_cut" : "graph_link";
+        SceneNode button = ui.button(row, () -> text(action), ActionStyle.STANDARD, editor.command(() -> {
+            if (linked) editor.disconnect(node.id, socket.key);
+            else choose(node, socket);
+        }));
+        button.bind(NodeBinding.semantics(() -> SceneSemantics.builder()
+            .name(text(action) + " · " + title.get()).build()));
     }
 
     private SceneNode exposure(int id, String key, ReadableSignal<String> title) {
@@ -382,16 +288,19 @@ final class GraphInspector {
         SceneNode root = panel(() -> editor.port(target, socket), true);
         ui.label(root, "graph_choose_source", true);
         for (Node source : draft.graph.get().nodes) {
-            if (source.id == target.id || source.kind() != socket.kind) continue;
+            if (source.id == target.id || source.kind() != socket.kind || source.op == ModelOp.BLOCK_VALUE) continue;
             ui.button(root, () -> "#" + source.id + "   " + editor.title(source), ActionStyle.STANDARD,
                 editor.command(() -> editor.connect(source.id, target.id, socket.key)));
         }
     }
 
     void parameters() {
-        SceneNode root = panel(() -> text("graph_parameters"), false);
         ModelGraph graph = draft.graph.get();
         ModelSite site = graph.site();
+        boolean inputs = site.supported() || graph.nodes.stream().anyMatch(node -> node.op == ModelOp.BLUEPRINT)
+            || graph.exposed.stream().anyMatch(pin -> editable(graph, pin));
+        boolean empty = graph.activeVariables.isEmpty() && !inputs;
+        SceneNode root = panel(inputs || empty ? () -> text("graph_parameters") : null, false);
         binding(root);
         if (site.path || site.points) path(root);
         if (site.usesEndpoints()) corner(root);
@@ -399,23 +308,20 @@ final class GraphInspector {
         for (Node node : graph.nodes) {
             if (node.op == ModelOp.BLUEPRINT) card(root, node);
         }
-        if (!graph.materialParameters.isEmpty()) {
-            ui.heading(root, "material_parameters");
-            for (Node parameter : graph.materialParameters.keySet()) parameterRow(root, parameter, true);
-        } else if (graph.exposed.isEmpty() && !site.supported()) {
+        if (empty) {
             ui.label(root, "graph_empty_parameters", true);
         }
         for (Pin pin : graph.exposed) {
+            if (!editable(graph, pin)) continue;
             Node node = graph.node(pin.node);
-            if (node.inputs.containsKey(pin.port)) continue;
             port(root, node, node.socket(pin.port),
                 () -> editor.title(node) + " · " + editor.pinLabel(graph, pin), true);
         }
     }
 
-    void materials() {
-        SceneNode root = panel("model_material");
-        editor.samples.picker(page, ui, root, editor.busy, () -> true, true);
+    private static boolean editable(ModelGraph graph, Pin pin) {
+        Integer source = graph.node(pin.node).inputs.get(pin.port);
+        return source == null || graph.node(source).op == ModelOp.BLOCK_VALUE;
     }
 
     void site() {
@@ -540,15 +446,15 @@ final class GraphInspector {
         editor.button(root, "site_posts", () -> editor.installSite(GraphPresets.posts(), text("site_posts")));
         editor.button(root, "graph_avenue", () -> editor.installSite(GraphPresets.avenue(), text("graph_avenue")));
         ui.separator(root);
-        editor.button(root, "graph_from_quick", () -> editor.install(GraphPresets.from(editor.site), editor.site.name()));
-        editor.button(root, "graph_checker", () -> editor.install(GraphPresets.checker(), text("graph_checker")));
+        editor.button(root, "graph_from_quick", () -> editor.preset(GraphPresets.from(editor.site), editor.site.name()));
+        editor.button(root, "graph_checker", () -> editor.preset(GraphPresets.checker(), text("graph_checker")));
         editor.button(root, "graph_blank", () -> editor.install(GraphDraft.empty(), text("graph_blank")));
     }
 
     void outline() {
         SceneNode root = panel("graph_outline");
         ModelGraph graph = draft.graph.get();
-        for (Node node : graph.nodes) {
+        for (Node node : graph.operations) {
             String prefix = "#" + node.id + " · ";
             ui.button(root, () -> prefix + editor.title(node),
                 node.id == graph.output ? ActionStyle.PRIMARY : ActionStyle.STANDARD, editor.command(() -> {
@@ -569,7 +475,8 @@ final class GraphInspector {
         SceneNode operations = ui.grid(7);
         root.add(operations);
         for (ModelOp op : ModelOp.values()) {
-            if (op == ModelOp.GROUP) continue;
+            if (op == ModelOp.GROUP || op == ModelOp.MATERIAL || op == ModelOp.BLOCK_VALUE
+                || op.variable() || op.readsVariable()) continue;
             SceneNode options = ModelSite.input(op) ? inputs : operations;
             ui.button(options, () -> GraphWorkspace.operation(op), ActionStyle.STANDARD,
                 editor.command(() -> editor.add(op, null, "")))
@@ -613,9 +520,9 @@ final class GraphInspector {
             ui.ellipsis(root, () -> name, false);
             SceneNode actions = ui.actions(root);
             ui.rowAction(actions, "graph_open", () -> text("graph_open") + " · " + name,
-                editor.command(() -> editor.tasks.open(file, graph -> editor.install(graph, name))));
+                editor.command(() -> editor.tasks.open(file, graph -> editor.install(GraphValues.importGraph(graph, editor.samples), name))));
             ui.rowAction(actions, "graph_insert", () -> text("graph_insert") + " · " + name,
-                editor.command(() -> editor.tasks.open(file, graph -> editor.add(ModelOp.GROUP, graph, name))));
+                editor.command(() -> editor.tasks.open(file, graph -> editor.add(ModelOp.GROUP, GraphValues.importGraph(graph, editor.samples), name))));
         }
         SceneNode pages = ui.actions(root);
         if (offset > 0) {

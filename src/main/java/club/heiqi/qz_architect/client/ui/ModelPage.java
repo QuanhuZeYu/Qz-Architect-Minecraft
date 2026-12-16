@@ -89,7 +89,8 @@ final class ModelPage {
                 if (!points.isEmpty()) model.parameters.points.set(points);
                 model.cornerX = recipe.cornerX;
                 model.cornerZ = recipe.cornerZ;
-                GraphDraft draft = new GraphDraft(client.uiDomain(), recipe.graph, card.name, model.parameters);
+                GraphDraft draft = new GraphDraft(client.uiDomain(), GraphValues.importGraph(recipe.graph, model.samples),
+                    card.name, model.parameters);
                 draft.archives.addAll(archives);
                 draft.cornerX = recipe.cornerX;
                 draft.cornerZ = recipe.cornerZ;
@@ -223,6 +224,7 @@ final class ModelPage {
         private final PanelStyle ui;
         private final Signal<List<SceneNode>> graph;
         private GraphWorkspace workspace;
+        private BlockPicker quickBlocks;
         private final ReadableSignal<ModelPlacement> placement;
         private final Signal<Boolean> busy;
         private final Signal<String> feedback;
@@ -296,13 +298,38 @@ final class ModelPage {
 
         private SceneNode quickEditor(boolean materials) {
             SceneNode pane = PanelStyle.full(PanelStyle.column());
-            SceneNode edit = ui.scrollContent(pane);
-            if (materials) {
-                samples.picker(page, ui, edit, busy, parameters::needsTrim, false);
-            } else {
-                new ModelEditor(parameters, ui, edit, busy, () -> survey(parameters.form.get() == ModelParameters.Form.ROAD));
+            if (!materials) {
+                new ModelEditor(parameters, ui, ui.scrollContent(pane), busy,
+                    () -> survey(parameters.form.get() == ModelParameters.Form.ROAD));
+                return pane;
             }
+            Signal<Boolean> accent = page.domain().signal(false);
+            ReadableSignal<Boolean> detail = () -> parameters.needsTrim() && accent.get();
+            SceneNode parts = ui.actions(pane);
+            ui.choice(parts, () -> part(false), () -> !detail.get(),
+                SceneCommand.of(() -> !busy.get(), () -> accent.set(false)));
+            ui.choice(parts, () -> part(true), detail, SceneCommand.of(() -> !busy.get(), () -> accent.set(true)))
+                .bind(NodeBinding.value(parameters::needsTrim, SceneNode::visible));
+            quickBlocks = new BlockPicker(page, ui, samples, pane, busy);
+            quickBlocks.rows(pane, () -> (detail.get() ? samples.inlay : samples.surface).get(), () -> true,
+                sample -> ToolText.trackedText("material_select", samples.label(sample)),
+                sample -> (detail.get() ? samples.inlay : samples.surface).set(sample));
             return pane;
+        }
+
+        private String part(boolean accent) {
+            switch (parameters.form.get()) {
+                case ROAD:
+                    return ToolText.trackedText(accent ? "part_curb" : "part_road");
+                case FLOOR:
+                    return ToolText.trackedText(accent ? "part_inlay" : "part_floor");
+                case WALL:
+                    return ToolText.trackedText("model_wall");
+                case CYLINDER:
+                    return ToolText.trackedText("part_column");
+                default:
+                    throw new AssertionError(parameters.form.get());
+            }
         }
 
         private ModelShape shape() {
@@ -311,11 +338,11 @@ final class ModelPage {
 
         private String material(boolean secondary) {
             ModelShape shape = shape();
-            ModelSamples.Sample sample = (secondary ? samples.trim : samples.main).get();
+            ModelSamples.Sample sample = (secondary ? samples.inlay : samples.surface).get();
             if (sample == null || shape == null || secondary && !parameters.needsTrim()) return "";
             long count = secondary ? shape.accents : shape.blocks - shape.accents;
-            return ToolText.trackedText("model_part", ToolText.trackedText(secondary ? "model_trim" : "model_main"),
-                sample.name(), ConstructionText.count(count));
+            return ToolText.trackedText("model_part", part(secondary),
+                samples.compact(sample), ConstructionText.count(count));
         }
 
         private String problem() {
@@ -325,9 +352,9 @@ final class ModelPage {
             }
             if (placement.get() == null) return "";
             if (!placement.get().fits(world.getHeight())) return ToolText.trackedText("bounds");
-            if (samples.main.get() == null) return ToolText.trackedText("model_empty");
+            if (samples.surface.get() == null) return ToolText.trackedText("model_empty");
             if (parameters.needsTrim()) {
-                if (samples.trim.get() == null) return ToolText.trackedText("model_no_trim");
+                if (samples.inlay.get() == null) return ToolText.trackedText("model_no_trim");
                 if (shape().accents == 0 || shape().accents == shape().blocks / shape().sizeY)
                     return ToolText.trackedText("model_no_pattern");
             }
@@ -362,7 +389,8 @@ final class ModelPage {
         private void ensureGraph() {
             if (!graph.get().isEmpty()) return;
             if (draft == null) {
-                draft = new GraphDraft(client.uiDomain(), GraphPresets.from(parameters), parameters.name(), parameters);
+                draft = new GraphDraft(client.uiDomain(), GraphValues.preset(GraphPresets.from(parameters), samples),
+                    parameters.name(), parameters);
                 draft.cornerX = cornerX;
                 draft.cornerZ = cornerZ;
             }
@@ -377,10 +405,10 @@ final class ModelPage {
             if (closed || !current() || busy.get() || plan == null || !problem().isEmpty()) return;
             ModelShape shape = plan.shape;
             String name = ToolText.text("model_name", parameters.name(), shape.sizeX, shape.sizeY, shape.sizeZ,
-                samples.main.get().name());
+                samples.surface.get().name());
             // 直接消费右栏已核对的截面与落点，不再另编一张节点图重新计算坐标。
             Geometry geometry = ModelForms.shape(shape, 0, 0, 0, (x, y, z, i) -> 0, (x, y, z, i) -> 1);
-            ModelBlueprint model = new ModelBlueprint(player.getUniqueID(), name, geometry, samples.palette(),
+            ModelBlueprint model = new ModelBlueprint(player.getUniqueID(), name, geometry, samples.quickPalette(),
                 session::cardFile, Collections.emptyList(), GraphDraft.PRESERVE, GraphDraft::transparent);
             begin("model_preparing");
             delivery.place(model, Destination.PLACEMENT, plan.target());
@@ -438,6 +466,7 @@ final class ModelPage {
                 return;
             }
             if (workspace != null && nodes.get()) workspace.poll();
+            if (quickBlocks != null && !nodes.get()) quickBlocks.poll();
             if (delivery != null) {
                 progress.set(delivery.progress());
                 if (delivery.placing()) feedback.set(ToolText.text("placing"));

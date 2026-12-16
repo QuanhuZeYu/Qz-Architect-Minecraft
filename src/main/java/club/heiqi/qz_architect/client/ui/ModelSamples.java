@@ -2,7 +2,6 @@ package club.heiqi.qz_architect.client.ui;
 
 import java.io.IOException;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -11,7 +10,6 @@ import java.util.Map;
 import net.minecraft.block.Block;
 import net.minecraft.block.material.MapColor;
 import net.minecraft.entity.player.EntityPlayer;
-import net.minecraft.entity.player.InventoryPlayer;
 import net.minecraft.init.Blocks;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemBlock;
@@ -32,7 +30,6 @@ import club.heiqi.uilib.ui.reactive.ReactiveDomain;
 import club.heiqi.uilib.ui.reactive.ReadableSignal;
 import club.heiqi.uilib.ui.reactive.Signal;
 import club.heiqi.uilib.ui.scene.control.SceneAppearance;
-import club.heiqi.uilib.ui.scene.control.SceneCommand;
 import club.heiqi.uilib.ui.scene.control.SceneImage;
 import club.heiqi.uilib.ui.scene.control.SceneSearchField;
 import club.heiqi.uilib.ui.scene.control.SceneTextField;
@@ -45,7 +42,7 @@ import club.heiqi.uilib.ui.scene.node.SceneNode;
 import club.heiqi.uilib.ui.scene.runtime.NodeBinding;
 import club.heiqi.uilib.ui.scene.semantics.SceneSemantics;
 
-/** 右键时在游戏线程固定样本。只重复可独立编码的普通方块，不复制库存、方块实体或物品标签。 */
+/** 注册表、模板与蓝图按方块语义共用样本。预览和施工从同一张图生成本次的材料表。 */
 final class ModelSamples {
 
     static final class Sample {
@@ -79,6 +76,7 @@ final class ModelSamples {
         }
     }
 
+    final BlockCatalog catalog = new BlockCatalog(this);
     private final List<Sample> samples = new ArrayList<>();
     private final Map<String, Map<SemanticValue, Sample>> known = new HashMap<>();
     private final Signal<ModelGraph> parameters;
@@ -86,59 +84,72 @@ final class ModelSamples {
     private int labelRevision = -1;
     private int labelResources = -1;
     private final Map<String, Integer> titles = new HashMap<>();
-    private final List<Sample> numbered = new ArrayList<>();
-    final Signal<Sample> main, trim;
+    private final Map<String, Integer> variants = new HashMap<>();
+    // 快捷模板只给本次建模提供初值。进入节点图后，每个部位都由图内的定义独立取值。
+    private final List<Sample> imported = new ArrayList<>();
+    final Signal<Sample> surface;
+    final Signal<Sample> inlay;
+    private final Sample fallback;
 
     ModelSamples(ReactiveDomain domain, EntityPlayer player, MovingObjectPosition hit) {
         parameters = domain.signal(null);
         revision = domain.signal(0);
         ForgeBlockContent host = ForgeBlockContent.snapshot();
-        // 主背包按原生槽序从快捷栏开始。用同一份快照生成候选和节点槽号，不扫描装备栏。
-        for (ItemStack stack : player.inventory.mainInventory) {
-            if (stack == null || stack.stackSize <= 0 || stack.hasTagCompound()
-                || !(stack.getItem() instanceof ItemBlock)) continue;
-            Item item = stack.getItem();
-            try {
-                int damage = stack.getItemDamage();
-                add(host, Block.getBlockFromItem(item), item.getMetadata(damage), damage);
-            } catch (RuntimeException unavailable) {
-                // 第三方物品可能要求专有数据才能解析元数据，跳过该槽。
-            }
-        }
         if (hit != null && hit.typeOfHit == MovingObjectPosition.MovingObjectType.BLOCK) {
             World world = player.worldObj;
             Block block = world.getBlock(hit.blockX, hit.blockY, hit.blockZ);
             int metadata = world.getBlockMetadata(hit.blockX, hit.blockY, hit.blockZ);
             add(host, block, metadata, block.damageDropped(metadata));
         }
-        main = domain.signal(samples.isEmpty() ? null : samples.get(0));
-        trim = domain.signal(samples.size() < 2 ? null : samples.get(1));
-        numbered.addAll(samples);
+        for (ItemStack stack : player.inventory.mainInventory) {
+            if (stack == null || stack.stackSize <= 0 || stack.hasTagCompound()
+                || !(stack.getItem() instanceof ItemBlock)) continue;
+            try {
+                Item item = stack.getItem();
+                int damage = stack.getItemDamage();
+                add(host, Block.getBlockFromItem(item), item.getMetadata(damage), damage);
+            } catch (RuntimeException unavailable) {
+                // 不可独立还原的物品不参加模板取样。
+            }
+        }
+        fallback = remember(inspect(host, Blocks.stonebrick, 0, 0));
+        add(host, Blocks.brick_block, 0, 0);
+        surface = domain.signal(samples.isEmpty() ? null : samples.get(0));
+        inlay = domain.signal(samples.size() > 1 ? samples.get(1) : surface.get());
     }
 
-    // 先按原图语义还原槽号，再追加背包候选。整理背包不会改变已保存的编号。
+    // 仅为保存过编号字面量的源卡还原材料表，背包增减与变量列表都不会改变它。
     void restore(ModelRecipe recipe) {
-        ForgeBlockContent host = ForgeBlockContent.snapshot();
-        main.set(null);
-        trim.set(null);
-        numbered.clear();
-        // 参数的默认方块由节点持有。求值时临时分配的高位槽不应变成下次编辑的固定样本。
-        List<ModelRecipe.Material> fixed = new ArrayList<>(recipe.materials);
-        for (int slot : recipe.graph.materialParameters.values()) {
-            if (slot < fixed.size()) fixed.set(slot, null);
+        imported.clear();
+        for (ModelRecipe.Material value : recipe.materials) imported.add(resolve(value));
+        for (int id : recipe.graph.materialParameters.values()) {
+            if (id < imported.size()) imported.set(id, null);
         }
-        int end = fixed.size();
-        while (end > 0 && fixed.get(end - 1) == null) end--;
-        for (int i = 0; i < end; i++) {
-            ModelRecipe.Material binding = fixed.get(i);
-            Sample sample = binding == null ? null : resolve(host, binding.identity, binding.state);
-            if (i == 0) main.set(sample);
-            else if (i == 1) trim.set(sample);
-            else numbered.add(sample);
+        while (!imported.isEmpty() && imported.get(imported.size() - 1) == null) {
+            imported.remove(imported.size() - 1);
         }
+    }
+
+    Sample defaultBlock() {
+        return fallback != null ? fallback : surface.get();
+    }
+
+    Sample exampleBlock() {
         for (Sample sample : samples) {
-            if (numbered.size() < ModelRecipe.MAX_SLOTS - 2 && !numbered.contains(sample)) numbered.add(sample);
+            if (sample != defaultBlock()) return sample;
         }
+        return defaultBlock();
+    }
+
+    Sample fixed(String value) {
+        if (value == null) return null;
+        try {
+            int id = Integer.parseInt(value);
+            if (id >= 0 && id < imported.size()) return imported.get(id);
+        } catch (NumberFormatException pending) {
+            return null;
+        }
+        return defaultBlock();
     }
 
     List<Sample> candidates() {
@@ -161,7 +172,7 @@ final class ModelSamples {
         return remember(sample);
     }
 
-    private Sample match(String identity, SemanticValue state) {
+    Sample match(String identity, SemanticValue state) {
         Map<SemanticValue, Sample> variants = known.get(identity);
         if (variants == null) return null;
         Sample direct = variants.get(state);
@@ -186,13 +197,30 @@ final class ModelSamples {
         int resources = ToolText.version();
         if (count != labelRevision || resources != labelResources) {
             titles.clear();
-            for (Sample item : samples) titles.merge(item.name(), 1, Integer::sum);
+            variants.clear();
+            for (Sample item : samples) {
+                String name = item.name();
+                titles.merge(name, 1, Integer::sum);
+                variants.merge(name + "\n" + item.material.identity, 1, Integer::sum);
+            }
             labelRevision = count;
             labelResources = resources;
         }
         String title = sample.name();
         if (titles.getOrDefault(title, 0) <= 1) return title;
         return title + " · " + sample.metadata + "  " + sample.material.identity;
+    }
+
+    String compact(Sample sample) {
+        String title = sample.name();
+        if (label(sample).equals(title)) return title;
+        String id = sample.material.identity;
+        int split = id.indexOf(':');
+        String mod = split <= 0 ? id : id.substring(0, split);
+        int count = variants.getOrDefault(title + "\n" + id, 0);
+        String suffix = count > 1 ? " #" + sample.metadata : "";
+        if (!"minecraft".equals(mod) && count < titles.getOrDefault(title, 0)) suffix = " · " + mod + suffix;
+        return title + suffix;
     }
 
     Sample remember(Sample value) {
@@ -226,58 +254,43 @@ final class ModelSamples {
     }
 
     void bind(ModelGraph graph) {
+        for (ModelGraph.Node node : graph.nodes) {
+            if (node.op.storesBlock()) resolve(node.parameter);
+        }
         for (ModelGraph.Node node : graph.materialParameters.keySet()) resolve(node.parameter);
         parameters.set(graph);
     }
 
-    void picker(ScenePageContext page, PanelStyle ui, SceneNode parent, ReadableSignal<Boolean> busy,
-        ReadableSignal<Boolean> two, boolean showSlots) {
-        if (samples.isEmpty()) {
-            ui.label(parent, "model_empty", true);
-            return;
-        }
-        SceneNode section = PanelStyle.column();
-        parent.add(section);
-        Signal<Boolean> editingTrim = page.domain().signal(false);
-        ReadableSignal<Boolean> secondary = () -> two.get() && editingTrim.get();
-        SceneNode roles = ui.actions(section);
-        roles.bind(NodeBinding.value(two, SceneNode::visible));
-        ui.choice(roles, () -> (showSlots ? "0 · " : "") + ToolText.trackedText("model_main"), () -> !secondary.get(),
-            SceneCommand.of(() -> !busy.get(), () -> editingTrim.set(false)));
-        ui.choice(roles, () -> (showSlots ? "1 · " : "") + ToolText.trackedText("model_trim"), secondary,
-            SceneCommand.of(() -> !busy.get(), () -> editingTrim.set(true)));
-        ui.button(roles, () -> ToolText.trackedText("model_swap"), PanelStyle.ActionStyle.QUIET,
-            SceneCommand.of(() -> !busy.get() && main.get() != null && trim.get() != null, this::swap));
-        if (showSlots) {
-            ui.text(section, () -> "0 · " + name(main.get()) + "    /    1 · " + name(trim.get()), true);
-        } else {
-            ui.text(section, () -> ToolText.trackedText(two.get() ? "model_surface" : "model_source"), true);
-        }
-        Map<Sample, String> slots = new HashMap<>();
-        if (showSlots) {
-            for (int i = 0; i < numbered.size(); i++) {
-                Sample sample = numbered.get(i);
-                if (sample != null) slots.merge(sample, Integer.toString(i + 2), (a, b) -> a + ", " + b);
-            }
-        }
-        ReadableSignal<String> query = samples.size() > InventoryPlayer.getHotbarSize()
-            ? search(page, section, busy) : () -> "";
-        SceneNode grid = ui.grid(showSlots ? 12 : 10);
-        section.add(grid);
-        for (Sample sample : samples) {
-            SceneNode row = sampleRow(page, ui, sample, sample::name);
-            if (slots.containsKey(sample)) ui.text(row, slots.get(sample), true);
-            ReadableSignal<Boolean> selected = () -> (secondary.get() ? trim : main).get() == sample;
-            ui.check(row, selected);
-            ui.entry(grid, sample::name, row, selected,
-                SceneCommand.of(() -> !busy.get(), () -> choose(sample, secondary.get())))
-                .bind(NodeBinding.value(() -> matches(sample, query.get()), SceneNode::visible));
-        }
-        ui.label(section, "materials_no_match", true).bind(NodeBinding.value(() -> !query.get().isEmpty()
-            && samples.stream().noneMatch(sample -> matches(sample, query.get())), SceneNode::visible));
+    Sample current(ModelGraph.Node source) {
+        if (source.parameter == null) return null;
+        return match(source.parameter.identity, source.parameter.state);
+    }
+
+    Interpretation[] quickPalette() {
+        return new Interpretation[] { material(surface.get()), material(inlay.get()) };
+    }
+
+    private static Interpretation material(Sample sample) {
+        return sample == null ? null : sample.material;
+    }
+
+    Interpretation[] palette() {
+        ModelGraph graph = parameters.get();
+        if (graph == null) return new Interpretation[0];
+        int size = imported.size();
+        for (int index : graph.materialParameters.values()) size = Math.max(size, index + 1);
+        Interpretation[] result = new Interpretation[size];
+        for (int index = 0; index < imported.size(); index++) result[index] = material(imported.get(index));
+        graph.materialParameters.forEach((node, slot) -> result[slot] = material(current(node)));
+        return result;
     }
 
     static SceneNode sampleRow(ScenePageContext page, PanelStyle ui, Sample sample, ReadableSignal<String> label) {
+        return sampleRow(page, ui, sample, label, label);
+    }
+
+    static SceneNode sampleRow(ScenePageContext page, PanelStyle ui, Sample sample, ReadableSignal<String> label,
+        ReadableSignal<String> description) {
         SceneNode row = SceneAppearance.row(5);
         MinecraftItemSource image = new MinecraftItemSource(sample.icon);
         // 替换后的说明会触发图像选项更新，尺寸也在同一处绑定，避免列表随选材重新排布。
@@ -286,16 +299,8 @@ final class ModelSamples {
             return ImageOptions.defaults().size(edge, edge).tooltip(true).alt(label.get());
         }));
         SceneNode title = ui.ellipsis(PanelStyle.cell(row), label, false);
-        SceneTooltip.attach(page, title, () -> SceneTooltip.Content.text(label.get()));
+        SceneTooltip.attach(page, title, () -> SceneTooltip.Content.text(description.get()));
         return row;
-    }
-
-    private static String name(Sample sample) {
-        return sample == null ? "—" : sample.name();
-    }
-
-    private static boolean matches(Sample sample, String query) {
-        return query.isEmpty() || sample.name().toLowerCase(Locale.ROOT).contains(query);
     }
 
     static ReadableSignal<String> search(ScenePageContext page, SceneNode parent, ReadableSignal<Boolean> busy) {
@@ -311,31 +316,6 @@ final class ModelSamples {
             .name(ToolText.trackedText(key)).build()));
         parent.add(field.node.bind(NodeBinding.value(() -> !busy.get(), SceneNode::enabled)));
         return () -> state.text().get().trim().toLowerCase(Locale.ROOT);
-    }
-
-    Sample at(int slot) {
-        if (slot == 0) return main.get();
-        if (slot == 1) return trim.get();
-        return slot >= 2 && slot - 2 < numbered.size() ? numbered.get(slot - 2) : null;
-    }
-
-    Interpretation[] palette() {
-        List<Interpretation> palette = new ArrayList<>();
-        palette.add(main.get() == null ? null : main.get().material);
-        palette.add(trim.get() == null ? null : trim.get().material);
-        // 0/1 跟随主辅材，其余编号引用开页或源图中的固定样本。
-        for (Sample sample : numbered) {
-            palette.add(sample == null ? null : sample.material);
-        }
-        Interpretation[] result = palette.toArray(new Interpretation[0]);
-        ModelGraph graph = parameters.get();
-        if (graph == null || graph.materialParameters.isEmpty()) return result;
-        Interpretation[] bound = Arrays.copyOf(result, ModelRecipe.MAX_SLOTS);
-        graph.materialParameters.forEach((node, slot) -> {
-            Sample sample = resolve(node.parameter);
-            bound[slot] = sample == null ? null : sample.material;
-        });
-        return bound;
     }
 
     static int sourceColor(ForgeBlockContent host, ModelSources.Appearance value, BlockSwatches swatches) {
@@ -355,10 +335,10 @@ final class ModelSamples {
     }
 
     void tintSurface(int[] colors) {
-        tint(colors, 0, main.get());
-        tint(colors, 1, trim.get());
+        tint(colors, 0, surface.get());
+        tint(colors, 1, inlay.get());
         // 很多石材共用地图色。只调整示意图亮度，保留预览中的铺装纹路。
-        if (main.get() != null && trim.get() != null && main.get() != trim.get() && colors[0] == colors[1]) {
+        if (surface.get() != null && inlay.get() != null && surface.get() != inlay.get() && colors[0] == colors[1]) {
             int half = (colors[1] & 0xfefefe) >>> 1;
             colors[1] = (colors[1] & 0x8000) == 0 ? half + 0x7f7f7f : half;
         }
@@ -378,20 +358,5 @@ final class ModelSamples {
         } catch (RuntimeException unavailable) {
             // 部分扩展仅在真实世界和特定元数据下可查询外观。
         }
-    }
-
-    private void choose(Sample sample, boolean secondary) {
-        Signal<Sample> target = secondary ? trim : main;
-        if ((secondary ? main : trim).get() != sample) {
-            target.set(sample);
-        } else if (target.get() != null || !secondary) {
-            swap();
-        }
-    }
-
-    private void swap() {
-        Sample previous = main.get();
-        main.set(trim.get());
-        trim.set(previous);
     }
 }

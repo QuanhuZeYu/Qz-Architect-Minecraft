@@ -40,7 +40,7 @@ final class GraphDraft {
     final List<Path> archives = new ArrayList<>();
     private final Deque<ModelGraph> past = new ArrayDeque<>();
     private final Deque<ModelGraph> future = new ArrayDeque<>();
-    private String editing;
+    private Object editing;
     int cornerX, cornerZ;
     boolean parameters;
     boolean showPoints;
@@ -64,7 +64,7 @@ final class GraphDraft {
         for (Node node : graph.nodes) {
             if (node.op == ModelOp.BLUEPRINT && node.card == null) return node.id;
         }
-        return graph.nodes.get(0).id;
+        return graph.operations.get(0).id;
     }
 
     static List<long[]> relative(ModelParameters model) {
@@ -141,7 +141,11 @@ final class GraphDraft {
         change(graph.get().with(node), selected.get(), node.id + ":" + key);
     }
 
-    private void change(ModelGraph next, int focus, String key) {
+    void endEdit(Object key) {
+        if (editing == key) editing = null;
+    }
+
+    void change(ModelGraph next, int focus, Object key) {
         if (key == null || !key.equals(editing)) {
             if (past.size() == HISTORY) past.removeFirst();
             past.addLast(graph.get());
@@ -160,7 +164,7 @@ final class GraphDraft {
         ModelGraph next = source.removeLast();
         int id = selected.get();
         boolean present = false;
-        for (Node node : next.nodes) {
+        for (Node node : next.operations) {
             if (node.id == id) present = true;
         }
         show(next, present ? id : next.output);

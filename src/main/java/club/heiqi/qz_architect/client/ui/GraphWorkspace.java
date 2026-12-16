@@ -38,6 +38,7 @@ final class GraphWorkspace implements GraphCanvas.Actions {
     final GraphTasks tasks;
     final ModelParameters site;
     final ModelSamples samples;
+    final GraphVariables variables;
     final Signal<Boolean> busy;
     final Signal<String> feedback;
     final Consumer<Boolean> survey;
@@ -65,6 +66,7 @@ final class GraphWorkspace implements GraphCanvas.Actions {
         this.editPath = editPath;
         this.height = height;
         this.tasks = new GraphTasks(page, client, draft, site, busy, feedback);
+        variables = new GraphVariables(this);
         inspector = new GraphInspector(this);
         detail = page.domain().signal(Collections.emptyList());
         parameters = page.domain().signal(draft.parameters);
@@ -72,13 +74,13 @@ final class GraphWorkspace implements GraphCanvas.Actions {
         panel.add(workspace);
         controls(ui.actions(workspace));
         SceneNode body = PanelStyle.full(PanelStyle.row(workspace)).gap(12);
-        SceneNode canvas = GraphCanvas.create(page, draft, busy, this);
+        SceneNode canvas = GraphCanvas.create(page, draft, busy, this, variables);
         body.add(canvas.bind(NodeBinding.value(() -> !parameters.get(), SceneNode::visible))
             .size(Size.fill(3), Size.fill(1)));
         SceneNode right = PanelStyle.full(PanelStyle.column()).gap(12).bind(NodeBinding.value(() -> {
             int width = PanelStyle.panelWidth(page);
             return parameters.get() ? Size.fill(1) : Size.fixed(Math.min(width / 2,
-                Math.max(width / 4, PanelStyle.em(page) * 21)));
+                Math.max(width / 4, PanelStyle.em(page) * 23)));
         }, (node, width) -> node.size(width, Size.fill(1))));
         right.bind(NodeBinding.value(() -> parameters.get() ? SceneNode.Axis.ROW : SceneNode.Axis.COLUMN,
             SceneNode::axis));
@@ -168,7 +170,6 @@ final class GraphWorkspace implements GraphCanvas.Actions {
         button(bar, "graph_outline", inspector::outline);
         button(bar, "graph_presets", inspector::presets);
         button(bar, "graph_assets", inspector::assets);
-        button(bar, "model_material", inspector::materials);
         button(bar, "graph_site", inspector::site);
         commandButton(bar, "graph_undo", draft.undoable, () -> history(false));
         commandButton(bar, "graph_redo", draft.redoable, () -> history(true));
@@ -225,6 +226,14 @@ final class GraphWorkspace implements GraphCanvas.Actions {
 
     @Override
     public String title(Node node) {
+        if (node.op.readsVariable()) {
+            Integer id = node.inputs.get("variable");
+            if (id != null) {
+                for (Node variable : draft.graph.get().variables) {
+                    if (variable.id == id) return nodeTitle(variable);
+                }
+            }
+        }
         return nodeTitle(node);
     }
 
@@ -236,11 +245,13 @@ final class GraphWorkspace implements GraphCanvas.Actions {
 
     @Override
     public String port(Node node, Socket socket) {
+        if (socket.kind == ModelOp.Kind.MATERIAL && node.group == null && (node.op == ModelOp.ROAD
+            || node.op == ModelOp.FLOOR)) return GraphValues.role(node, socket.key);
         return portLabel(node, socket);
     }
 
     void poll() {
-        inspector.poll();
+        variables.poll();
     }
 
     private static String portLabel(Node node, Socket socket) {
@@ -292,6 +303,7 @@ final class GraphWorkspace implements GraphCanvas.Actions {
     }
 
     void show(SceneNode node) {
+        variables.collapse();
         detail.set(Collections.singletonList(node));
     }
 
@@ -320,7 +332,9 @@ final class GraphWorkspace implements GraphCanvas.Actions {
     public void connect(int source, int target, String input) {
         run(() -> {
             ModelGraph graph = draft.graph.get();
-            draft.change(graph.with(graph.node(target).link(input, source)), target);
+            ModelGraph next = source < 0 ? GraphValues.detach(graph, samples, target, input)
+                : graph.with(graph.node(target).link(input, source));
+            draft.change(next, target);
             showSelection();
         });
     }
@@ -355,7 +369,7 @@ final class GraphWorkspace implements GraphCanvas.Actions {
             draft.surface.set(null);
         }
         draft.dynamic.set(true);
-        install(graph, name);
+        preset(graph, name);
         if (graph.site().surface && draft.surface.get() == null) {
             draft.sampleSurface();
         }
@@ -369,19 +383,46 @@ final class GraphWorkspace implements GraphCanvas.Actions {
         mode(false);
     }
 
-    void parameter(int target, String port, String name, ModelSamples.Sample value) {
+    @Override
+    public void read(int variable, int x, int y) {
         ModelGraph graph = draft.graph.get();
-        Node owner = graph.node(target);
-        int id = graph.nextId();
-        int x = Math.max(-1000000, owner.x - 320);
-        int y = owner.y;
-        for (Node other : graph.nodes) {
-            if (Math.abs(other.x - x) < 230) y = Math.max(y, other.y + 110 + other.sockets().size() * 30);
-        }
-        Node parameter = Node.create(id, ModelOp.MATERIAL_PARAMETER, x, Math.min(y, 1000000))
-            .name(name.trim().isEmpty() ? text("material_default_name", id) : name.trim()).parameter(value.binding());
-        draft.change(graph.with(parameter).with(owner.link(port, id)), target);
+        Node definition = graph.node(variable);
+        Node reader = Node.create(graph.nextId(), definition.op.reader(), x, y).link("variable", variable);
+        draft.change(graph.with(reader), reader.id);
         showSelection();
+    }
+
+    @Override
+    public void invalidVariable() {
+        feedback.set(text("variable_mismatch"));
+    }
+
+    @Override
+    public String portValue(Node node, Socket socket) {
+        ModelGraph graph = draft.graph.get();
+        Integer source = node.inputs.get(socket.key);
+        if (source != null) {
+            Node from = graph.node(source);
+            if (from.op == ModelOp.BLOCK_VALUE) return blockName(samples.current(from));
+            if (from.op.variable()) return node.op.readsVariable() ? display(from) : nodeTitle(from);
+            return null;
+        }
+        if (socket.kind == ModelOp.Kind.MATERIAL) return blockName(samples.fixed(node.value(socket.key)));
+        return node.value(socket.key);
+    }
+
+    private String blockName(ModelSamples.Sample sample) {
+        return sample == null ? text("material_choose") : samples.compact(sample);
+    }
+
+    private String display(Node node) {
+        if (node.op.storesBlock()) return blockName(samples.current(node));
+        if (node.kind() == ModelOp.Kind.BOOLEAN) return text("1".equals(node.value("value")) ? "variable_on" : "variable_off");
+        return node.value("value");
+    }
+
+    void preset(ModelGraph graph, String name) {
+        install(GraphValues.preset(graph, samples), name);
     }
 
     void add(ModelOp op, ModelGraph group, String name) {
@@ -390,15 +431,11 @@ final class GraphWorkspace implements GraphCanvas.Actions {
         int x = anchor.x;
         int y = anchor.y + 120 + anchor.sockets().size() * 30;
         int id = graph.nextId();
-        for (Node node : graph.nodes) {
+        for (Node node : graph.operations) {
             if (Math.abs(node.x - x) < 200) y = Math.max(y, node.y + 120 + node.sockets().size() * 30);
         }
         Node node = group == null ? Node.create(id, op, x, y) : Node.group(id, group, x, y, name);
-        if (op == ModelOp.MATERIAL_PARAMETER) {
-            node = node.name(text("material_default_name", id));
-            if (samples.main.get() != null) node = node.parameter(samples.main.get().binding());
-        }
-        draft.change(graph.with(node), node.id);
+        draft.change(GraphValues.defaults(graph.with(node), samples, node.id), node.id);
         mode(false);
     }
 }

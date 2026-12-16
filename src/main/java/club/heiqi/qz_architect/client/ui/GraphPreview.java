@@ -3,6 +3,7 @@ package club.heiqi.qz_architect.client.ui;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -16,6 +17,8 @@ import java.util.function.Supplier;
 
 import club.heiqi.qz_architect.client.appearance.BlockSwatches;
 import club.heiqi.qz_architect.client.ui.ModelSamples.Sample;
+import club.heiqi.qz_architect.client.ui.GraphPreviewRaster.Angle;
+import club.heiqi.qz_architect.client.ui.GraphPreviewRaster.Frame;
 import club.heiqi.qz_architect.core.construction.ConstructionData.Interpretation;
 import club.heiqi.qz_architect.core.model.Geometry;
 import club.heiqi.qz_architect.core.model.ModelFiles;
@@ -35,6 +38,7 @@ import club.heiqi.uilib.ui.scene.image.ImageOptions;
 import club.heiqi.uilib.ui.scene.image.ImageSource;
 import club.heiqi.uilib.ui.scene.layout.Size;
 import club.heiqi.uilib.ui.scene.node.SceneNode;
+import club.heiqi.uilib.ui.scene.runtime.NodeBinding;
 
 /** 只保留最新一轮请求。蓝图文件和像素归后台，页面只接收成图和统计。 */
 final class GraphPreview implements AutoCloseable {
@@ -55,163 +59,184 @@ final class GraphPreview implements AutoCloseable {
     private final Signal<ImageSource> image;
     private final Signal<ReadableSignal<String>> caption;
     private volatile long revision;
-    private Comparison comparison;
+    private final MaterialViewport viewport;
     private BlockSwatches swatches = new BlockSwatches();
-    private int resources;
-    private Map<Sample, Sample> replacements;
+    private Comparison comparison;
+    private Angle angle = Angle.HOME;
+    private Style style = Style.ORIGINAL;
 
-    private GraphPreview(ScenePageContext page, ToolSession session, Supplier<List<Path>> dependencies, Consumer<String> issue,
-        Executor main) {
+    static final class Style {
+        static final Style ORIGINAL = new Style(Collections.emptyMap(), null, null);
+        final Map<Sample, Sample> changes;
+        final Sample source, hover;
+
+        Style(Map<Sample, Sample> changes, Sample source, Sample hover) {
+            this.changes = changes;
+            this.source = source;
+            this.hover = hover;
+        }
+    }
+
+    private GraphPreview(ScenePageContext page, ToolSession session, Supplier<List<Path>> dependencies,
+        Consumer<String> issue, Executor main, MaterialViewport viewport) {
         this.main = main;
         this.session = session;
         this.dependencies = dependencies;
         this.issue = issue;
+        this.viewport = viewport;
         image = page.domain().signal(BLANK);
         caption = page.domain().signal(() -> ToolText.trackedText("graph_preview_idle"));
     }
 
     static SceneNode create(ScenePageContext page, ReadableSignal<Geometry> geometry,
         ToolSession session, Supplier<List<Path>> dependencies, ModelSamples samples, Consumer<String> issue, Executor main) {
-        return create(page, geometry, session, dependencies, samples, issue, main, null);
+        return create(page, geometry, session, dependencies, samples, issue, main, null, null);
     }
 
     static SceneNode create(ScenePageContext page, ReadableSignal<Geometry> geometry,
         ToolSession session, Supplier<List<Path>> dependencies, ModelSamples samples, Consumer<String> issue, Executor main,
-        ReadableSignal<Map<Sample, Sample>> showResult) {
-        GraphPreview preview = new GraphPreview(page, session, dependencies, issue, main);
+        MaterialViewport viewport, ReadableSignal<Style> style) {
+        GraphPreview preview = new GraphPreview(page, session, dependencies, issue, main, viewport);
         Owner owner = page.scope().child();
         SceneAppearance appearance = new SceneAppearance(page, page.theme());
         page.domain().effect(owner, () -> {
-            int version = ToolText.version();
-            if (preview.resources != version) {
-                preview.comparison = null;
-                preview.resources = version;
-                preview.swatches = new BlockSwatches();
-            }
-            if (showResult == null) {
-                preview.request(geometry.get(), appearance.colors.get(), samples.palette(), false);
-            } else {
-                preview.compare(geometry.get(), appearance.colors.get(), showResult.get());
-            }
+            ToolText.track();
+            Interpretation[] palette = viewport == null ? samples.palette() : new Interpretation[0];
+            preview.request(geometry.get(), appearance.colors.get(), palette, samples);
         });
         ReadableSignal<String> label = page.domain().computed(owner, () -> preview.caption.get().get());
-        SceneNode column = PanelStyle.full(PanelStyle.column()).padding(8).own(appearance.scope).own(preview).own(owner);
-        column.add(SceneImage.create(page, MinecraftImageServices.shared().images(), preview.image,
-            () -> ImageOptions.defaults().size(Size.fill(1), Size.fill(1)).alt(label.get()))
-            .size(Size.fill(1), Size.fill(1)));
+        SceneNode column = PanelStyle.full(PanelStyle.column()).padding(6).own(appearance.scope).own(preview).own(owner);
+        if (viewport == null) {
+            column.add(SceneImage.create(page, MinecraftImageServices.shared().images(), preview.image,
+                () -> ImageOptions.defaults().size(Size.fill(1), Size.fill(1)).alt(label.get()))
+                .size(Size.fill(1), Size.fill(1)));
+        } else {
+            page.domain().effect(owner, () -> {
+                preview.style = style.get();
+                preview.angle = viewport.angle.get();
+                if (preview.comparison != null) preview.comparison.paint();
+            });
+            column.add(new SceneNode().control(viewport).clip(true).clickFocus(true).focusable(true)
+                .bind(NodeBinding.hoverWithin(0, (node, inside) -> viewport.inside(inside)))
+                .size(Size.fill(1), Size.fill(1)));
+        }
         column.add(appearance.ellipsis(label, .9f, true).size(Size.fill(1), Size.natural()));
         return column;
     }
 
-    // 独立换材只有一个固定的蓝图输入。首轮采集格位，之后只重映射被选中的局部状态。
-    private void compare(Geometry geometry, SceneAppearance.Palette colors, Map<Sample, Sample> selected) {
-        replacements = selected;
-        if (comparison == null) {
-            request(geometry, colors, new Interpretation[0], true);
-        } else {
-            long ticket = ++revision;
-            worker.getQueue().clear();
-            comparison.paint(selected, () -> revision == ticket);
-        }
-    }
-
-    private void request(Geometry geometry, SceneAppearance.Palette colors, Interpretation[] palette, boolean compare) {
+    private void request(Geometry geometry, SceneAppearance.Palette colors, Interpretation[] palette, ModelSamples samples) {
         long ticket = ++revision;
+        comparison = null;
+        swatches = new BlockSwatches();
         worker.getQueue().clear();
-        // 换材始终是同一张底图。新图到达前留住上帧，比较时不闪白。
-        if (!compare || geometry == null) image.set(BLANK);
         if (geometry == null) {
+            image.set(BLANK);
             caption.set(() -> ToolText.trackedText("graph_preview_idle"));
             main.execute(() -> {
-                if (revision == ticket) {
-                    issue.accept("");
-                }
+                if (revision == ticket) issue.accept("");
             });
             return;
         }
         caption.set(() -> ToolText.trackedText("graph_preview_loading"));
         List<Path> archives = dependencies.get();
-        worker.execute(() -> render(geometry, colors, archives, palette, compare, () -> revision == ticket));
+        worker.execute(() -> render(geometry, colors, archives, palette, samples, () -> revision == ticket));
     }
 
     private void render(Geometry geometry, SceneAppearance.Palette colors, List<Path> archives, Interpretation[] palette,
-        boolean compare, BooleanSupplier active) {
+        ModelSamples samples, BooleanSupplier active) {
         GraphPreviewRaster result;
         try (ModelFiles files = new ModelFiles(session::cardFile, archives, active);
             ModelSources sources = new ModelSources(files, active, GraphDraft::transparent)) {
             sources.palette(palette);
-            result = GraphPreviewRaster.draw(geometry, colors, sources, active, compare);
+            result = GraphPreviewRaster.read(geometry, sources, active, viewport != null);
         } catch (IOException | RuntimeException failure) {
             main.execute(() -> {
-                if (active.getAsBoolean()) {
-                    image.set(BLANK);
-                    caption.set(() -> ToolText.trackedText("graph_preview_failed"));
-                    String message = failure.getMessage();
-                    issue.accept(message == null || message.isEmpty() ? ToolText.text("graph_preview_failed") : message);
-                }
+                if (!active.getAsBoolean()) return;
+                image.set(BLANK);
+                caption.set(() -> ToolText.trackedText("graph_preview_failed"));
+                String message = failure.getMessage();
+                issue.accept(message == null || message.isEmpty() ? ToolText.text("graph_preview_failed") : message);
             });
             return;
         }
         if (result == null || !active.getAsBoolean()) return;
         main.execute(() -> {
-            if (!active.getAsBoolean()) return;
-            if (compare) {
-                comparison = new Comparison(result, true);
-                comparison.paint(replacements, active);
-            } else {
-                new Comparison(result, false).paint(Collections.emptyMap(), active);
-            }
+            if (active.getAsBoolean()) new Comparison(result, colors, samples).prepare(active);
         });
     }
 
     private final class Comparison {
         private final GraphPreviewRaster base;
-        private final boolean compare;
+        private final ModelSamples samples;
         private final ForgeBlockContent host = ForgeBlockContent.snapshot();
         private final Iterator<Map.Entry<Appearance, Integer>> remaining;
         private final int[] original;
+        private Frame frame;
 
-        Comparison(GraphPreviewRaster base, boolean compare) {
+        Comparison(GraphPreviewRaster base, SceneAppearance.Palette colors, ModelSamples samples) {
             this.base = base;
-            this.compare = compare;
+            this.samples = samples;
             remaining = base.materials().entrySet().iterator();
-            original = base.palette();
+            original = base.palette(colors);
         }
 
-        void paint(Map<Sample, Sample> selected, BooleanSupplier active) {
+        void prepare(BooleanSupplier active) {
             if (!active.getAsBoolean()) return;
             if (remaining.hasNext()) {
                 Map.Entry<Appearance, Integer> entry = remaining.next();
                 original[entry.getValue()] = ModelSamples.sourceColor(host, entry.getKey(), swatches);
-                // 每次回执只解析一种宿主纹理，沿用客户端的逐帧回调预算。
-                main.execute(() -> paint(selected, active));
+                main.execute(() -> prepare(active));
                 return;
             }
-            int[] palette = original.clone();
-            selected.forEach((from, to) -> {
-                int color = ModelSamples.swatch(to, swatches);
-                base.materials().forEach((value, index) -> {
-                    if (value.identity.equals(from.material.identity)
-                        && ModelSources.sameMaterialState(value.state, from.material.localState)) {
-                        palette[index] = color;
-                    }
-                });
-            });
-            GraphPreview.this.paint(base, palette, compare, active);
+            comparison = this;
+            paint();
         }
-    }
 
-    private void paint(GraphPreviewRaster result, int[] palette, boolean compare, BooleanSupplier active) {
-        worker.execute(() -> {
+        void paint() {
+            long ticket = ++revision;
+            worker.getQueue().clear();
+            int[] palette = original.clone();
+            boolean[] focus = style.source == null || style.hover != null ? null : new boolean[palette.length];
+            Map<Sample, Integer> tints = new IdentityHashMap<>();
+            style.changes.forEach((from, to) -> tints.put(from, ModelSamples.swatch(to, swatches)));
+            if (style.hover != null) tints.put(style.source, ModelSamples.swatch(style.hover, swatches));
+            if (focus != null || !tints.isEmpty()) {
+                base.materials().forEach((value, index) -> {
+                    Sample source = samples.match(value.identity, value.state);
+                    Integer color = tints.get(source);
+                    if (color != null) palette[index] = color;
+                    if (focus != null && source == style.source) focus[index] = true;
+                });
+            }
+            Angle desired = angle;
+            Frame cached = frame;
+            worker.execute(() -> draw(desired, cached, palette, focus, () -> revision == ticket));
+        }
+
+        private void draw(Angle desired, Frame cached, int[] palette, boolean[] focus, BooleanSupplier active) {
             if (!active.getAsBoolean()) return;
-            ImageSource picture = result.image(palette);
+            Frame result;
+            if (cached != null && cached.angle == desired) {
+                result = cached;
+            } else {
+                result = base.new Frame(desired, viewport == null ? 512 : 1024);
+                if (!result.project(active)) return;
+            }
+            ImageContent picture = result.image(palette, focus, active);
+            if (picture == null || !active.getAsBoolean()) return;
             main.execute(() -> {
                 if (!active.getAsBoolean()) return;
-                image.set(picture);
-                caption.set(compare ? () -> ToolText.trackedText("replace_preview") : result::description);
+                frame = result;
+                if (viewport == null) {
+                    image.set(ImageSource.bitmap(picture));
+                    caption.set(base::description);
+                } else {
+                    viewport.present(result, picture);
+                    caption.set(viewport::hint);
+                }
                 issue.accept("");
             });
-        });
+        }
     }
 
     @Override

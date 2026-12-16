@@ -36,6 +36,8 @@ final class GraphCanvasPaint {
     private static final int GRID_TILE = 16;
     private static final SceneMesh DOTS = dotTile();
     private static final SceneStroke WIRE = new SceneStroke(3);
+    private static final SceneMesh CLEAR = ScenePath.builder().moveTo(-6, -6).lineTo(6, 6)
+        .moveTo(-6, 6).lineTo(6, -6).build().strokeMesh(new SceneStroke(2), ERROR);
     private static final SceneMesh ROUND = ScenePath.ellipse(0, 0, 6, 6).fillMesh(ERROR);
     private static final SceneMesh DIAMOND = ScenePath.builder().moveTo(0, -7).lineTo(7, 0)
         .lineTo(0, 7).lineTo(-7, 0).close().build().fillMesh(ERROR);
@@ -59,7 +61,7 @@ final class GraphCanvasPaint {
         em = theme.textStyle.logicalEm / 16;
         title = theme.textStyle.withEm(20).withColor(palette.text);
         label = theme.textStyle.withEm(17).withColor(palette.text);
-        for (Node node : graph.nodes) {
+        for (Node node : graph.operations) {
             cards.add(new Card(node, actions, node.id == graph.output));
             left = Math.min(left, node.x);
             top = Math.min(top, node.y);
@@ -68,7 +70,8 @@ final class GraphCanvasPaint {
             int index = 0;
             for (Socket socket : node.sockets()) {
                 Integer source = node.inputs.get(socket.key);
-                if (source != null) {
+                if (source != null && !graph.node(source).op.variable()
+                    && graph.node(source).op != ModelOp.BLOCK_VALUE) {
                     Node from = graph.node(source);
                     links.add(new Link(from, node, index));
                     // 回接曲线可能超出两端节点；适配范围包含控制点的凸包。
@@ -247,7 +250,7 @@ final class GraphCanvasPaint {
     private final class Card {
         final Node node;
         final String name;
-        final String[] ports;
+        final String[] ports, values;
         final boolean output;
         PaintPlan plan;
         boolean highlighted;
@@ -257,8 +260,11 @@ final class GraphCanvasPaint {
             this.output = output;
             name = actions.title(node);
             ports = new String[node.sockets().size()];
+            values = new String[ports.length];
             for (int i = 0; i < ports.length; i++) {
-                ports[i] = actions.port(node, node.sockets().get(i));
+                Socket socket = node.sockets().get(i);
+                ports[i] = actions.port(node, socket);
+                values[i] = actions.portValue(node, socket);
             }
         }
 
@@ -295,26 +301,51 @@ final class GraphCanvasPaint {
                 Socket socket = node.sockets().get(i);
                 int y = inputY(i);
                 boolean linked = node.inputs.containsKey(socket.key);
-                String value = node.values.getOrDefault(socket.key, socket.initial);
-                int end = linked ? CLEAR_X - 14 : WIDTH - 10;
-                if (linked) {
-                    caption(body, text, "×", title, CLEAR_X - 8, y, 16, true);
+                String value = values[i];
+                boolean removable = linked && value == null;
+                int end = removable ? CLEAR_X - 14 : WIDTH - 10;
+                if (removable) {
+                    body.add(PaintCommand.path(CLEAR.transformed(SceneTransform.translation(CLEAR_X, y)), null,
+                        palette.text));
                 } else if (value != null) {
-                    int space = Math.min(78, Math.max(36, 12 + value.length() * 10));
-                    rounded(body, end - space, y - 11, space, 22, 5, palette.canvas);
-                    caption(body, text, value, label, end - space + 4, y, space - 8, true);
-                    end -= space + 6;
+                    // 同名字块靠末尾的变体编号区分。按实际字体测量，读取节点整行只显示值。
+                    boolean read = node.op.readsVariable();
+                    int available = read ? WIDTH - 20 : end - 20 - Math.min(64, width(text, ports[i], label));
+                    int space = Math.min(available, Math.max(36, width(text, value, label) + 12));
+                    int x = read ? (WIDTH - space) / 2 : end - space;
+                    rounded(body, x, y - 11, space, 22, 5, palette.canvas);
+                    caption(body, text, value, label, x + 5, y, space - 10, true);
+                    if (read) continue;
+                    end = x - 6;
                 }
                 caption(body, text, ports[i], label, 14, y, end - 14, false);
-                port(body, 0, y, socket.kind);
+                if (!node.op.readsVariable()) port(body, 0, y, socket.kind);
             }
             return body.build();
         }
     }
 
+    private static int width(SceneTextMeasurer text, String value, TextStyle style) {
+        return text.layout(value, style, WIDTH, TextPolicy.SINGLE_LINE).width;
+    }
+
+    private static TextLayout fit(SceneTextMeasurer text, String value, TextStyle style, int width) {
+        TextLayout line = text.layout(value, style, width, TextPolicy.SINGLE_LINE);
+        if (line.width <= width || line.lines().isEmpty()) return line;
+        int variant = value.lastIndexOf(" #");
+        String tail = variant > 0 ? "…" + value.substring(variant) : "…";
+        int room = width - width(text, tail, style);
+        int end = 0;
+        for (TextLayout.Cluster cluster : line.lines().get(0).clusters()) {
+            if (cluster.x + cluster.advance > room || variant > 0 && cluster.sourceEnd > variant) break;
+            end = Math.max(end, cluster.sourceEnd);
+        }
+        return text.layout(value.substring(0, end) + tail, style, width, TextPolicy.SINGLE_LINE);
+    }
+
     private static void caption(PaintPlanBuilder body, SceneTextMeasurer text, String value, TextStyle style,
         int x, int y, int width, boolean center) {
-        TextLayout line = text.layout(value, style, width, TextPolicy.SINGLE_LINE);
+        TextLayout line = fit(text, value, style, width);
         int left = center ? x + Math.max(0, (width - line.width) / 2) : x;
         LayoutBox at = new LayoutBox(left, y - line.height / 2, line.width, line.height);
         body.add(PaintCommand.text(at, new LayoutBox(x, y - ROW / 2, width, ROW), line));

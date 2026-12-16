@@ -6,11 +6,14 @@ import java.util.List;
 
 import club.heiqi.qz_architect.core.model.ModelGraph;
 import club.heiqi.qz_architect.core.model.ModelGraph.Node;
+import club.heiqi.qz_architect.core.model.ModelOp;
 import club.heiqi.qz_architect.core.model.ModelOp.Socket;
 import club.heiqi.uilib.ui.reactive.ReadableSignal;
 import club.heiqi.uilib.ui.reactive.Signal;
 import club.heiqi.uilib.ui.scene.control.SceneAppearance;
 import club.heiqi.uilib.ui.scene.control.SceneControl;
+import club.heiqi.uilib.ui.scene.control.SceneDragDrop;
+import club.heiqi.uilib.ui.scene.control.SceneDroppable;
 import club.heiqi.uilib.ui.scene.geometry.SceneTransform;
 import club.heiqi.uilib.ui.scene.host.ScenePageContext;
 import club.heiqi.uilib.ui.scene.input.SceneEditEvent;
@@ -34,6 +37,9 @@ final class GraphCanvas implements SceneControl {
         void move(int id, int x, int y);
         void connect(int source, int target, String input);
         void disconnect(int target, String input);
+        void read(int variable, int x, int y);
+        void invalidVariable();
+        String portValue(Node node, Socket socket);
         String title(Node node);
         String port(Node node, Socket socket);
     }
@@ -54,10 +60,15 @@ final class GraphCanvas implements SceneControl {
     private final Signal<Boolean> overview;
     private final Signal<Hit> pending;
     private final Signal<Drag> drag;
+    private ReadableSignal<SceneDragDrop.Snapshot<Integer>> variable;
+    private LayoutBox canvasBox;
 
-    static SceneNode create(ScenePageContext page, GraphDraft draft, ReadableSignal<Boolean> busy, Actions actions) {
+    static SceneNode create(ScenePageContext page, GraphDraft draft, ReadableSignal<Boolean> busy, Actions actions,
+        GraphVariables variables) {
         SceneAppearance ui = new SceneAppearance(page, page.theme());
         GraphCanvas canvas = new GraphCanvas(page, draft, busy, actions, ui);
+        canvas.variable = variables.drag.snapshot();
+        variables.canvas(canvas);
         SceneNode bar = SceneAppearance.row(4);
         bar.add(ui.ellipsis(() -> ToolText.trackedText("graph_canvas_hint"), .9f, true)
             .size(Size.fill(1), Size.natural()));
@@ -66,7 +77,8 @@ final class GraphCanvas implements SceneControl {
         bar.add(ui.action(() -> ToolText.trackedText("graph_fit"), null, canvas::fit, SceneAppearance.Role.OUTLINE));
         SceneNode surface = new SceneNode().size(Size.fill(1), Size.fill(1)).clip(true).control(canvas)
             .clickFocus(true).focusable(true).onEscape(canvas::cancel);
-        return PanelStyle.full(PanelStyle.column()).own(ui.scope).add(surface).add(bar);
+        SceneNode target = SceneDroppable.create(page, variables.drag, GraphVariables.CANVAS, surface);
+        return PanelStyle.full(PanelStyle.column()).own(ui.scope).add(target.size(Size.fill(1), Size.fill(1))).add(bar);
     }
 
     private GraphCanvas(ScenePageContext page, GraphDraft draft,
@@ -85,7 +97,7 @@ final class GraphCanvas implements SceneControl {
 
     @Override
     public List<ReadableSignal<?>> paintDependencies(SceneNode node) {
-        return Arrays.asList(drawing, selected, camera, overview, pending, drag, busy);
+        return Arrays.asList(drawing, selected, camera, overview, pending, drag, busy, variable);
     }
 
     @Override
@@ -241,18 +253,20 @@ final class GraphCanvas implements SceneControl {
         }
     }
 
-    private static Hit hit(Node node, double x, double y) {
+    private Hit hit(Node node, double x, double y) {
         double dx = x - node.x;
         double dy = y - node.y;
         if (Math.abs(dx - WIDTH) <= HIT && Math.abs(dy - OUTPUT_Y) <= HIT) {
             return new Hit(node, Part.OUTPUT, -1);
         }
         int row = (int) Math.floor((dy - HEADER) / ROW);
-        if (row >= 0 && row < node.sockets().size()) {
+        if (!node.op.readsVariable() && row >= 0 && row < node.sockets().size()) {
             if (Math.abs(dx) <= HIT) {
                 return new Hit(node, Part.INPUT, row);
             }
-            if (Math.abs(dx - CLEAR_X) <= HIT && node.inputs.containsKey(node.sockets().get(row).key)) {
+            Integer source = node.inputs.get(node.sockets().get(row).key);
+            if (source != null && Math.abs(dx - CLEAR_X) <= HIT && !graph.get().node(source).op.variable()
+                && graph.get().node(source).op != ModelOp.BLOCK_VALUE) {
                 return new Hit(node, Part.CLEAR, row);
             }
         }
@@ -265,7 +279,7 @@ final class GraphCanvas implements SceneControl {
     private Hit hit(double x, double y) {
         Node focus = current();
         Hit result = hit(focus, x, y);
-        List<Node> nodes = graph.get().nodes;
+        List<Node> nodes = graph.get().operations;
         for (int i = nodes.size() - 1; result == null && i >= 0; i--) {
             Node node = nodes.get(i);
             if (node != focus) {
@@ -329,7 +343,7 @@ final class GraphCanvas implements SceneControl {
             } else if (!release) {
                 drag.set(new Drag(null, hold.x, hold.y, dx, dy));
             }
-        } else if (busy.get() || !graph.get().nodes.contains(start.node)) {
+        } else if (busy.get() || !graph.get().operations.contains(start.node)) {
             cancel();
         } else if (!release) {
             drag.set(new Drag(start, hold.x, hold.y, x - hold.x, y - hold.y));
@@ -367,9 +381,42 @@ final class GraphCanvas implements SceneControl {
         }
     }
 
+    // 用屏幕上最后绘制的同一视口换算落点，缩放或平移后仍允许拖到整行输入。
+    void drop(int id, int x, int y) {
+        LayoutBox box = canvasBox;
+        if (box == null || busy.get() || !box.contains(x, y)) return;
+        SceneTransform inverse = view(box).transform(box).inverse();
+        double worldX = inverse.x(x, y);
+        double worldY = inverse.y(x, y);
+        Hit destination = hit(worldX, worldY);
+        if (destination == null) {
+            actions.read(id, (int) Math.round(worldX - WIDTH / 2.0), (int) Math.round(worldY - OUTPUT_Y));
+            return;
+        }
+        Hit port = variablePort(box, id, x, y);
+        if (port == null) actions.invalidVariable();
+        else actions.connect(id, port.node.id, port.socket().key);
+    }
+
+    private Hit variablePort(LayoutBox box, int id, int x, int y) {
+        SceneTransform inverse = view(box).transform(box).inverse();
+        double worldY = inverse.y(x, y);
+        Hit destination = hit(inverse.x(x, y), worldY);
+        if (destination == null) return null;
+        Node node = destination.node;
+        int row = (int) Math.floor((worldY - node.y - HEADER) / ROW);
+        if (node.op.readsVariable() || row < 0 || row >= node.sockets().size()) return null;
+        if (graph.get().node(id).kind() != node.sockets().get(row).kind) return null;
+        return new Hit(node, Part.INPUT, row);
+    }
+
     private Hit activePort() {
+        SceneDragDrop.Snapshot<Integer> value = variable.get();
+        if (value.active && value.target != null && canvasBox != null) {
+            return variablePort(canvasBox, value.source, value.x, value.y);
+        }
         Hit hit = pending.get();
-        return hit != null && !busy.get() && graph.get().nodes.contains(hit.node) ? hit : null;
+        return hit != null && !busy.get() && graph.get().operations.contains(hit.node) ? hit : null;
     }
 
     @Override
@@ -388,7 +435,7 @@ final class GraphCanvas implements SceneControl {
         if (!next && event.command != SceneEditEvent.Command.LEFT && event.command != SceneEditEvent.Command.UP) {
             return false;
         }
-        List<Node> nodes = graph.get().nodes;
+        List<Node> nodes = graph.get().operations;
         int index = Math.floorMod(nodes.indexOf(current()) + (next ? 1 : -1), nodes.size());
         cancel();
         actions.select(nodes.get(index).id);
@@ -399,6 +446,7 @@ final class GraphCanvas implements SceneControl {
     public void preparePaint(SceneNode node, SceneGeometryView geometry, SceneTextMeasurer text, long revision) {
         GraphCanvasPaint paint = drawing.get();
         LayoutBox box = geometry.get(node).box;
+        canvasBox = box;
         paint.prepare(text, revision, box, view(box).transform(box), current(), drag.get(), activePort());
     }
 
