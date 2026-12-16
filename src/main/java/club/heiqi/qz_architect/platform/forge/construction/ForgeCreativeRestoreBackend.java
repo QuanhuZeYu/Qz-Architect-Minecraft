@@ -894,12 +894,19 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
         return new Work(phase, x, y, z, identity, metadata, tag, tile, target);
     }
 
-    private CreativeRestoreJob.Operation rejected(int phase, String message) {
+    /** 工作台只显示受影响的对象，具体字节数保留在首次错误的日志里。 */
+    private static CreativeRestoreJob.CapabilityGap oversized(String subject, long required, long limit) {
+        return new CreativeRestoreJob.CapabilityGap(
+            subject + "占用的内存过多，已跳过这一项",
+            new IOException("复原工作区不足，需要 " + required + " 字节，上限 " + limit + " 字节"));
+    }
+
+    private CreativeRestoreJob.Operation rejected(int phase, long required, long limit) {
         return new CreativeRestoreJob.Operation() {
 
             @Override
             public boolean prepare(long deadline) throws IOException {
-                throw new CreativeRestoreJob.CapabilityGap(message);
+                throw oversized(phase == 1 ? "方块附加数据" : "邻居更新", required, limit);
             }
 
             @Override
@@ -1021,7 +1028,7 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
                 if (phase == 1) {
                     if (!skipTile(spool, deadline)) break;
                 } else spool.skip();
-                operations.add(rejected(phase, "后续动作超过当前快照额度 phase=" + phase));
+                operations.add(rejected(phase, required, limit));
                 occupied += 512;
                 continue;
             }
@@ -1064,7 +1071,7 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
             long bodyMinimum = sourceMinimum(reader.recordMemoryBytes(reader.entityReference(entityOrdinal)), 0);
             long admission = Math.max(bodyMinimum, entityMinimum);
             if (admission > limit) {
-                problem(new CreativeRestoreJob.CapabilityGap("单条实体工作集超过快照额度 ordinal=" + entityOrdinal));
+                problem(oversized("第 " + (entityOrdinal + 1) + " 个实体", admission, limit));
                 entityOrdinal++;
                 entityMinimum = 0;
                 continue;
@@ -1085,8 +1092,7 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
             } catch (NeedsBytes needed) {
                 // Next扩容会归还整份preparing额度；只保留同一ordinal及最低需求，不跨片持有解码树。
                 if (needed.minimum > limit) {
-                    problem(new CreativeRestoreJob.CapabilityGap("单条实体解释工作集超过当前快照额度 ordinal=" + entityOrdinal
-                        + " 需要=" + needed.minimum));
+                    problem(oversized("第 " + (entityOrdinal + 1) + " 个实体", needed.minimum, limit));
                     entityOrdinal++;
                     entityMinimum = 0;
                     continue;
@@ -1178,7 +1184,8 @@ final class ForgeCreativeRestoreBackend implements CreativeRestoreJob.Backend {
                 if (needed.minimum > limit) {
                     deferred = null;
                     deferredMinimum = 0;
-                    problem(new CreativeRestoreJob.CapabilityGap("单格恢复工作集超过当前快照额度，需要=" + needed.minimum));
+                    String location = "(" + point[0] + ", " + point[1] + ", " + point[2] + ")";
+                    problem(oversized("位置 " + location + " 的方块", needed.minimum, limit));
                     continue;
                 }
                 if (!prepared.isEmpty()) return publishUnit(limit);

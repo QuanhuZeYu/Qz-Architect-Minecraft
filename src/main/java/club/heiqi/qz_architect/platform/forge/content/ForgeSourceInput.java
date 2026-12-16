@@ -6,6 +6,7 @@ import net.minecraft.block.Block;
 import net.minecraft.item.Item;
 import net.minecraft.nbt.NBTTagCompound;
 
+import club.heiqi.qz_architect.content.BuiltinContentSemantics;
 import club.heiqi.qz_architect.content.vanilla.VanillaSpatialContracts;
 import club.heiqi.qz_architect.core.content.ContentRecord;
 import club.heiqi.qz_architect.core.content.ContentRegistry;
@@ -69,6 +70,15 @@ public final class ForgeSourceInput implements ContentSemantics.InputMapper {
     @Override
     public boolean acceptsBudget(ContentRecord record) {
         return accepts(record) || source(record) != null;
+    }
+
+    @Override
+    public long interpretationWorkspaceBytes(ContentSemantics context, ContentRecord record) {
+        // SOURCE 的输出身份可能改变，扩展也可能引入嵌套内容，仍由注册快照给出上界。
+        if (!ContentRecord.ENTRY.equals(record.ref.partition) || extensions.find(record.contract) != null) {
+            return context.maximumInterpretationBytes();
+        }
+        return BuiltinContentSemantics.legacyBlockWorkspaceBytes(context, record);
     }
 
     @Override

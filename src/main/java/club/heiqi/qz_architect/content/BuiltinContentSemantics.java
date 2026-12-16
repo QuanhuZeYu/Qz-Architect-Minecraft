@@ -23,6 +23,8 @@ public final class BuiltinContentSemantics implements club.heiqi.qz_architect.co
     /** 与空气不同，保留格不要求现场为空，任何施工模式都不写入。 */
     public static final String PRESERVE = "qz:preserve";
 
+    private static final ContentSemantics.Capability BLOCKS = vanillaBlocks();
+
     public BuiltinContentSemantics() {}
 
     public void install() {
@@ -54,7 +56,21 @@ public final class BuiltinContentSemantics implements club.heiqi.qz_architect.co
         });
         club.heiqi.qz_architect.content.vanilla.VanillaPlaceableEntities.install();
         club.heiqi.qz_architect.content.vanilla.VanillaVehicles.install();
-        ContentSemantics.Capability capability = new ContentSemantics.Capability() {
+        for (String identity : VanillaSpatialContracts.identities().keySet()) {
+            ContentSemantics.register(identity, "qz:vanilla", null, BLOCKS);
+        }
+    }
+
+    /** 旧版普通格的输入只补缺省标记。仅在当前快照仍由本提供者解释时复用其逐项声明。 */
+    public static long legacyBlockWorkspaceBytes(ContentSemantics context, ContentRecord record) {
+        if (context.capability(record.contract) != BLOCKS || VanillaSpatialContracts.blockEntity(record.contract)) {
+            return context.maximumInterpretationBytes();
+        }
+        return BLOCKS.interpretationWorkspaceBytes(context, record);
+    }
+
+    private static ContentSemantics.Capability vanillaBlocks() {
+        return new ContentSemantics.Capability() {
 
             @Override
             public long interpretationWorkspaceBytes(ContentSemantics context, ContentRecord record) {
@@ -147,8 +163,6 @@ public final class BuiltinContentSemantics implements club.heiqi.qz_architect.co
                 return next;
             }
         };
-        for (String identity : VanillaSpatialContracts.identities()
-            .keySet()) ContentSemantics.register(identity, "qz:vanilla", null, capability);
     }
 
     /** 本提供者的transform会按这两类形状调用外部能力；新增委托入口须同步保持工作区声明保守。 */

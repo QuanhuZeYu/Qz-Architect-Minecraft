@@ -63,6 +63,7 @@ public final class ServerRuntime implements ToolSession.Backend {
     private final PlacementSources placements;
     private final Path temporary;
     private static final int MAX_CAPTURE_JOBS = 8;
+    private static final long MIB = 1024L * 1024;
     // 元信息与保存、目录管理、捕获封装、建造和材料解算分别由独立后台工作者执行；队满时报告拒绝。
     private final AtomicInteger temporaryWorkers = new AtomicInteger(5);
     private final SessionWorker metadataWorker = new SessionWorker(
@@ -116,6 +117,13 @@ public final class ServerRuntime implements ToolSession.Backend {
     private volatile boolean closed;
     private volatile int backgroundDelayMillis;
 
+    private static SnapshotBudget singleplayerBudget(JobScheduler scheduler) {
+        // 普通批只多读一个小窗口。含机器或嵌套内容的单项可借用共享余量，释放后其他作业继续。
+        long prefetch = 8 * MIB;
+        long ceiling = Math.max(2 * prefetch, Math.min(128 * MIB, Runtime.getRuntime().maxMemory() / 64));
+        return new SnapshotBudget(scheduler, ceiling, prefetch);
+    }
+
     public ServerRuntime(Path root, Path libraryRoot, BooleanSupplier privateSingleplayer) throws IOException {
         this(root, libraryRoot, java.util.Objects.requireNonNull(privateSingleplayer), null);
     }
@@ -132,7 +140,7 @@ public final class ServerRuntime implements ToolSession.Backend {
         this.privateSingleplayer = privateSingleplayer;
         this.remote = remote;
         scheduler = remote == null ? new JobScheduler() : remote.scheduler();
-        snapshotBudget = remote == null ? new SnapshotBudget(scheduler, 8L * 1024 * 1024) : remote.budget();
+        snapshotBudget = remote == null ? singleplayerBudget(scheduler) : remote.budget();
         driver = remote == null ? new ForgeJobDriver(scheduler, this::pump, this::checkpoint) : null;
         cards = remote == null ? new BlueprintIndex(libraryRoot) : new BlueprintIndex(libraryRoot, remote::storageLimit);
         placements = remote == null ? new PlacementSources(root) : null;

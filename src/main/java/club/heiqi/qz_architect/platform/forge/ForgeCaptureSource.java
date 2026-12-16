@@ -421,8 +421,7 @@ public final class ForgeCaptureSource implements CaptureJob.Source {
             long base = 256L + identity.length() * 2L + sourceClass.length() * 2L;
             if (base > availableBytes - occupied) {
                 if (!snapshots.isEmpty()) break;
-                throw new CaptureJob.SnapshotSpaceException(
-                    "单实体快照超过当前bytes=" + availableBytes + "，UUID=" + entity.getUniqueID());
+                throw oversizedEntity(entity, availableBytes);
             }
             int maximum = (int) Math.min(ValueCodec.MAX_BYTES / 2, (availableBytes - occupied - base) / 4);
             java.util.UUID source = entity.getUniqueID();
@@ -435,7 +434,7 @@ public final class ForgeCaptureSource implements CaptureJob.Source {
                 CompressedStreamTools.write(tag, new DataOutputStream(bytes));
             } catch (CaptureJob.SnapshotSpaceException tooLarge) {
                 if (!snapshots.isEmpty()) break;
-                throw tooLarge;
+                throw oversizedEntity(entity, availableBytes);
             }
             byte[] nbt = bytes.bytes();
             occupied += base + nbt.length * 4L;
@@ -463,8 +462,18 @@ public final class ForgeCaptureSource implements CaptureJob.Source {
     }
 
     private static CaptureJob.SnapshotSpaceException tooLarge(int x, int y, int z, long bytes) {
-        return new CaptureJob.SnapshotSpaceException(
-            "单格快照超过当前可用bytes=" + bytes + "或来源片段限额，位置：" + x + "," + y + "," + z);
+        CaptureJob.SnapshotSpaceException error = new CaptureJob.SnapshotSpaceException(
+            "位置 (" + x + ", " + y + ", " + z + ") 的方块数据过大，请移出选区后再捕获");
+        error.initCause(new IOException("方块数据超过单片段上限或捕获余量 " + bytes + " 字节"));
+        return error;
+    }
+
+    private static CaptureJob.SnapshotSpaceException oversizedEntity(net.minecraft.entity.Entity entity, long bytes) {
+        CaptureJob.SnapshotSpaceException error = new CaptureJob.SnapshotSpaceException(
+            "位置 (" + (int) Math.floor(entity.posX) + ", " + (int) Math.floor(entity.posY) + ", "
+                + (int) Math.floor(entity.posZ) + ") 的实体数据过大，请移出选区后再捕获");
+        error.initCause(new IOException("实体数据超过单片段上限或捕获余量 " + bytes + " 字节，UUID=" + entity.getUniqueID()));
+        return error;
     }
 
     /** 限制序列化缓冲增长；第三方 writeToNBT 构造 tag 的瞬时内存仍由平台能力负责。 */
