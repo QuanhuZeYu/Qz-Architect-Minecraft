@@ -73,7 +73,7 @@ final class ReplacementPanel implements AutoCloseable {
         Runnable back, Consumer<BlueprintIdentity> complete, Consumer<UUID> placed) {
         this.page = page;
         this.complete = complete;
-        ui = new PanelStyle(page, ToolText::trackedText, ToolMark.LIBRARY, true);
+        ui = new PanelStyle(page, ToolText::trackedText, ToolMark.LIBRARY, true, client.workbench());
         this.client = client;
         this.card = card;
         this.target = target.clone();

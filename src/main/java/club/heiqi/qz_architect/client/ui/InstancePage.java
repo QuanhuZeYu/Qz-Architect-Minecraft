@@ -77,7 +77,8 @@ final class InstancePage {
     static InstancePanel panel(ScenePageContext page, ClientRuntime client, UUID instance, Runnable back,
         Runnable close, InstancePanel.Section initial) {
         client.workspace().select(instance);
-        return new InstancePanel(page, new GamePort(client), instance, ToolText::trackedText, back, close, initial);
+        return new InstancePanel(page, new GamePort(client), instance, ToolText::trackedText, back, close, initial,
+            client.workbench());
     }
 
     private static final class Screen extends MinecraftSceneScreen {

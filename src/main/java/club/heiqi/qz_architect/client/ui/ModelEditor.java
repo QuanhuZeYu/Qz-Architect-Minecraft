@@ -96,7 +96,7 @@ final class ModelEditor {
 
     private SceneNode field(Dimension key) {
         SceneEditState field = model.fields.get(key);
-        return ui.field(field, () -> {
+        return ui.dimension(field, () -> {
             String label = key == Dimension.SCALE && model.pattern.get() == PavingPattern.BORDER
                 ? "model_edge" : key.label;
             String error = field.snapshot().get().composing ? "" : model.problem(key, field.text().get());
@@ -105,6 +105,6 @@ final class ModelEditor {
             String error = model.problem(key, submission.text);
             if (error.isEmpty()) field.accept(submission, submission.text);
             else field.reject(submission, error);
-        });
+        }, value -> model.clamp(key, value));
     }
 }

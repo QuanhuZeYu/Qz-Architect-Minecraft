@@ -1,40 +1,50 @@
 package club.heiqi.qz_architect.client.ui;
 
+import club.heiqi.uilib.ui.reactive.ReadableSignal;
 import club.heiqi.uilib.ui.scene.control.SceneAppearance;
 import club.heiqi.uilib.ui.scene.node.SceneNode;
 
-/** 底板透出现场；操作条可能盖在世界和热栏数字上，单独提高底色遮盖度。 */
+/** 不透明度只作用于背景层。嵌套面板降低第二层遮盖，前景、节点和输入框保留原色。 */
 final class PanelSurface {
-
-    private static final int BASE_OPACITY = 0x9C;
-    private static final int CARD_OPACITY = 0xB8;
-    private static final int BAR_OPACITY = 0xEA;
-
     private PanelSurface() {}
 
-    static SceneNode panel(SceneAppearance appearance, SceneNode content) {
+    static SceneNode panel(SceneAppearance appearance, SceneNode content, ReadableSignal<Integer> opacity) {
         return appearance.panel(content, () -> {
             SceneAppearance.Palette colors = appearance.colors.get();
-            return alpha(colors.dark ? colors.background : colors.surface, BASE_OPACITY);
-        }, () -> alpha(appearance.colors.get().border, 0xB0));
+            if (colors.source.workbench) return alpha(colors.background, opacity.get());
+            return withAlpha(colors.dark ? colors.background : colors.surface, 0x9c);
+        }, () -> withAlpha(appearance.colors.get().border, 0xb0));
     }
 
-    static SceneNode card(SceneAppearance appearance, SceneNode content) {
-        return card(appearance, content, CARD_OPACITY);
+    static SceneNode card(SceneAppearance appearance, SceneNode content, ReadableSignal<Integer> opacity) {
+        return card(appearance, content, opacity, false);
     }
 
-    static SceneNode bar(SceneAppearance appearance, SceneNode content) {
-        return card(appearance, content, BAR_OPACITY);
+    static SceneNode bar(SceneAppearance appearance, SceneNode content, ReadableSignal<Integer> opacity) {
+        return card(appearance, content, opacity, true);
     }
 
-    private static SceneNode card(SceneAppearance appearance, SceneNode content, int opacity) {
+    private static SceneNode card(SceneAppearance appearance, SceneNode content, ReadableSignal<Integer> opacity,
+        boolean bar) {
         return appearance.card(content, () -> {
             SceneAppearance.Palette colors = appearance.colors.get();
-            return alpha(colors.dark ? colors.surface : colors.background, opacity);
+            if (!colors.source.workbench) {
+                return withAlpha(colors.dark ? colors.surface : colors.background, bar ? 0xea : 0xb8);
+            }
+            int percent = opacity.get();
+            return bar ? alpha(colors.surface, percent) : layer(colors.surface, percent);
         }, () -> 0);
     }
 
-    private static int alpha(int color, int opacity) {
-        return (color & 0x00FFFFFF) | (opacity << 24);
+    static int layer(int color, int percent) {
+        return alpha(color, percent * percent / 100);
+    }
+
+    private static int alpha(int color, int percent) {
+        return withAlpha(color, (percent * 255 + 50) / 100);
+    }
+
+    private static int withAlpha(int color, int alpha) {
+        return (color & 0x00ffffff) | (alpha << 24);
     }
 }

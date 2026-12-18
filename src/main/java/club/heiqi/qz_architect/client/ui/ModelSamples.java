@@ -334,14 +334,24 @@ final class ModelSamples {
             if (metadata < 0 || metadata > 15) return 0x929292;
             String id = host.installationIdentity(value.identity, value.state);
             Block block = (Block) Block.blockRegistry.getObject(id);
-            return swatches.color(block, metadata, 0x929292);
+            return swatch(block, metadata, swatches);
         } catch (RuntimeException unavailable) {
             return 0x929292;
         }
     }
 
     static int swatch(Sample target, BlockSwatches swatches) {
-        return swatches.color(Block.getBlockFromItem(target.icon.getItem()), target.metadata, 0x929292);
+        return swatch(Block.getBlockFromItem(target.icon.getItem()), target.metadata, swatches);
+    }
+
+    private static int swatch(Block block, int metadata, BlockSwatches swatches) {
+        // 草方块的侧面纹理是泥土，树叶纹理依赖世界染色。无世界预览沿用快速铺设的表面色。
+        if (block == Blocks.grass || block == Blocks.leaves || block == Blocks.leaves2) {
+            int[] color = { 0x929292 };
+            tint(color, 0, block, metadata);
+            return color[0];
+        }
+        return swatches.color(block, metadata, 0x929292);
     }
 
     void tintSurface(int[] colors) {

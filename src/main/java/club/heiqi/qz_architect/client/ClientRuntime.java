@@ -29,6 +29,7 @@ import net.minecraftforge.common.MinecraftForge;
 
 import club.heiqi.qz_architect.client.item.ToolMotion;
 import club.heiqi.qz_architect.client.ui.ToolText;
+import club.heiqi.qz_architect.client.ui.WorkbenchPreferences;
 import club.heiqi.qz_architect.core.construction.ConstructionIssue;
 import club.heiqi.qz_architect.core.construction.ConstructionReport;
 import club.heiqi.qz_architect.core.construction.SiteInspection;
@@ -217,18 +218,30 @@ public final class ClientRuntime {
 
     /** 游戏级配置独立保存；后台写入配置事实源，回执在客户端域释放全局在途状态。 */
     public void configureDiagnostics(boolean debug, boolean efficiency, int toolReach, Consumer<Outcome<Void>> reply) {
-        java.util.Objects.requireNonNull(reply, "诊断配置回执");
-        if (diagnosticsSaving.get()) throw new IllegalStateException("诊断配置正在保存，请稍后重试");
+        saveSettings(() -> ArchitectDiagnostics.save(debug, efficiency, toolReach, () -> true), reply);
+    }
+
+    private interface SaveSettings {
+        void write() throws IOException;
+    }
+
+    public WorkbenchPreferences workbench() {
+        return workbench;
+    }
+
+    private void saveSettings(SaveSettings settings, Consumer<Outcome<Void>> reply) {
+        java.util.Objects.requireNonNull(reply, "配置回执");
+        if (diagnosticsSaving.get()) throw new IllegalStateException("配置正在保存，请稍后重试");
         diagnosticsSaving.set(true);
         try {
             clientWriter.execute(() -> {
                 Outcome<Void> result;
                 try {
-                    ArchitectDiagnostics.save(debug, efficiency, toolReach, () -> true);
+                    settings.write();
                     result = Outcome.ok(null);
                 } catch (IOException | RuntimeException error) {
                     org.apache.logging.log4j.LogManager.getLogger("Qz-Architect")
-                        .error("诊断配置保存失败", error);
+                        .error("建筑师配置保存失败", error);
                     result = Outcome.failed(
                         error.getMessage() == null ? error.getClass()
                             .getSimpleName() : error.getMessage());
@@ -436,6 +449,7 @@ public final class ClientRuntime {
     private club.heiqi.uilib.ui.reactive.Signal<Integer> resourceRevision;
     private club.heiqi.uilib.ui.reactive.Signal<Integer> previewRevision;
     private Signal<Boolean> diagnosticsSaving;
+    private WorkbenchPreferences workbench;
     private long appearanceRevision;
     private final IResourceManagerReloadListener reload = manager -> returned.add(() -> {
         resourceRevision.set(resourceRevision.get() + 1);
@@ -571,6 +585,10 @@ public final class ClientRuntime {
             resourceRevision = uiDomain.signal(0);
             previewRevision = uiDomain.signal(0);
             diagnosticsSaving = uiDomain.signal(false);
+            workbench = new WorkbenchPreferences(uiDomain, ArchitectDiagnostics.dark(), ArchitectDiagnostics.opacity(),
+                ArchitectDiagnostics.MIN_OPACITY, (dark, opacity, finished) -> saveSettings(
+                    () -> ArchitectDiagnostics.saveAppearance(dark, opacity),
+                    result -> finished.accept(result.success() ? "" : result.error)));
             projection = new SiteProjection(this);
             siteHud = new SiteHud(uiDomain, toolController);
             workspace = new ClientInstanceWorkspace(uiDomain, () -> {

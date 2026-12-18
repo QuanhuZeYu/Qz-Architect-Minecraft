@@ -50,16 +50,16 @@ final class InstancePanel implements AutoCloseable {
 
     InstancePanel(ScenePageContext page, InstancePort port, UUID instance, PanelText text, Runnable onLeave,
         Section initial) {
-        this(page, port, instance, text, onLeave, onLeave, initial);
+        this(page, port, instance, text, onLeave, onLeave, initial, null);
     }
 
     InstancePanel(ScenePageContext page, InstancePort port, UUID instance, PanelText text, Runnable onLeave,
-        Runnable close, Section initial) {
+        Runnable close, Section initial, WorkbenchPreferences preferences) {
         this.page = page;
         this.text = text;
         this.onLeave = onLeave;
         this.port = port;
-        ui = new PanelStyle(page, text, ToolMark.INSTANCE, port.hasWorldView());
+        ui = new PanelStyle(page, text, ToolMark.INSTANCE, port.hasWorldView(), preferences);
         model = new InstanceInteraction(page, port, instance, text);
         inspection = new SiteInspectionModel(page, model, port);
         display = new InstanceDisplayModel(page, model, port, text);

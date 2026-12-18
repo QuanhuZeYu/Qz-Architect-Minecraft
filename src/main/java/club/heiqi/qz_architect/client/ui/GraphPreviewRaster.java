@@ -98,6 +98,9 @@ final class GraphPreviewRaster {
 
     static final class Angle {
         static final Angle HOME = new Angle(Math.PI / 4, Math.PI / 6);
+        static final Angle FRONT = new Angle(0, 0);
+        static final Angle SIDE = new Angle(Math.PI / 2, 0);
+        static final Angle TOP = new Angle(0, Math.PI / 2);
         final double yaw, pitch;
 
         Angle(double yaw, double pitch) {

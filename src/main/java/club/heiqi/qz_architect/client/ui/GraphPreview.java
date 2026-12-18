@@ -26,24 +26,18 @@ import club.heiqi.qz_architect.core.model.ModelSources;
 import club.heiqi.qz_architect.core.model.ModelSources.Appearance;
 import club.heiqi.qz_architect.core.tool.ToolSession;
 import club.heiqi.qz_architect.platform.forge.content.ForgeBlockContent;
-import club.heiqi.uilib.host.client.image.MinecraftImageServices;
 import club.heiqi.uilib.ui.reactive.Owner;
 import club.heiqi.uilib.ui.reactive.ReadableSignal;
 import club.heiqi.uilib.ui.reactive.Signal;
 import club.heiqi.uilib.ui.scene.control.SceneAppearance;
-import club.heiqi.uilib.ui.scene.control.SceneImage;
 import club.heiqi.uilib.ui.scene.host.ScenePageContext;
 import club.heiqi.uilib.ui.scene.image.ImageContent;
-import club.heiqi.uilib.ui.scene.image.ImageOptions;
-import club.heiqi.uilib.ui.scene.image.ImageSource;
 import club.heiqi.uilib.ui.scene.layout.Size;
 import club.heiqi.uilib.ui.scene.node.SceneNode;
 import club.heiqi.uilib.ui.scene.runtime.NodeBinding;
 
 /** 只保留最新一轮请求。蓝图文件和像素归后台，页面只接收成图和统计。 */
 final class GraphPreview implements AutoCloseable {
-
-    private static final ImageSource BLANK = ImageSource.bitmap(new ImageContent(1, 1, new byte[4]));
 
     private final ThreadPoolExecutor worker = new ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS,
         new ArrayBlockingQueue<>(1), action -> {
@@ -56,7 +50,6 @@ final class GraphPreview implements AutoCloseable {
     private final ToolSession session;
     private final Supplier<List<Path>> dependencies;
     private final Consumer<String> issue;
-    private final Signal<ImageSource> image;
     private final Signal<ReadableSignal<String>> caption;
     private volatile long revision;
     private final MaterialViewport viewport;
@@ -94,13 +87,13 @@ final class GraphPreview implements AutoCloseable {
         this.dependencies = dependencies;
         this.issue = issue;
         this.viewport = viewport;
-        image = page.domain().signal(BLANK);
         caption = page.domain().signal(() -> ToolText.trackedText("graph_preview_idle"));
     }
 
     static SceneNode create(ScenePageContext page, ReadableSignal<Input> input,
         ToolSession session, Supplier<List<Path>> dependencies, ModelSamples samples, Consumer<String> issue, Executor main) {
-        return create(page, input, session, dependencies, samples, issue, main, null, null);
+        return create(page, input, session, dependencies, samples, issue, main,
+            new MaterialViewport(page), () -> Style.ORIGINAL);
     }
 
     static SceneNode create(ScenePageContext page, ReadableSignal<Input> input,
@@ -115,20 +108,17 @@ final class GraphPreview implements AutoCloseable {
         });
         ReadableSignal<String> label = page.domain().computed(owner, () -> preview.caption.get().get());
         SceneNode column = PanelStyle.full(PanelStyle.column()).padding(6).own(appearance.scope).own(preview).own(owner);
-        if (viewport == null) {
-            column.add(SceneImage.create(page, MinecraftImageServices.shared().images(), preview.image,
-                () -> ImageOptions.defaults().size(Size.fill(1), Size.fill(1)).alt(label.get()))
-                .size(Size.fill(1), Size.fill(1)));
-        } else {
-            page.domain().effect(owner, () -> {
-                preview.style = style.get();
-                preview.angle = viewport.angle.get();
-                if (preview.comparison != null) preview.comparison.paint();
-            });
-            column.add(new SceneNode().control(viewport).clip(true).clickFocus(true).focusable(true)
-                .bind(NodeBinding.hoverWithin(0, (node, inside) -> viewport.inside(inside)))
-                .size(Size.fill(1), Size.fill(1)));
-        }
+        page.domain().effect(owner, () -> {
+            preview.style = style.get();
+            preview.angle = viewport.angle.get();
+            if (preview.comparison != null) preview.comparison.paint();
+        });
+        if (!viewport.picking()) column.add(viewport.controls(page, appearance));
+        column.add(new SceneNode().control(viewport).clip(true).clickFocus(true).focusable(true)
+            .bind(PanelStyle.viewportClip(page))
+            .bind(viewport.shortcuts(page))
+            .bind(NodeBinding.hoverWithin(0, (node, inside) -> viewport.inside(inside)))
+            .size(Size.fill(1), Size.fill(1)));
         column.add(appearance.ellipsis(label, .9f, true).size(Size.fill(1), Size.natural()));
         return column;
     }
@@ -136,10 +126,10 @@ final class GraphPreview implements AutoCloseable {
     private void request(Input input, SceneAppearance.Palette colors, ModelSamples samples) {
         long ticket = ++revision;
         comparison = null;
+        viewport.clear();
         swatches = new BlockSwatches();
         worker.getQueue().clear();
         if (input == null) {
-            image.set(BLANK);
             caption.set(() -> ToolText.trackedText("graph_preview_idle"));
             main.execute(() -> {
                 if (revision == ticket) issue.accept("");
@@ -157,11 +147,12 @@ final class GraphPreview implements AutoCloseable {
         try (ModelFiles files = new ModelFiles(session::cardFile, archives, active);
             ModelSources sources = new ModelSources(files, active, GraphDraft::transparent)) {
             sources.palette(input.palette);
-            result = GraphPreviewRaster.read(input.geometry, sources, active, viewport != null);
+            // 只有换材需要逐格拾取。节点图切换视角时只重投影已有采样。
+            result = GraphPreviewRaster.read(input.geometry, sources, active, viewport.picking());
         } catch (IOException | RuntimeException failure) {
             main.execute(() -> {
                 if (!active.getAsBoolean()) return;
-                image.set(BLANK);
+                viewport.clear();
                 caption.set(() -> ToolText.trackedText("graph_preview_failed"));
                 String message = failure.getMessage();
                 issue.accept(message == null || message.isEmpty() ? ToolText.text("graph_preview_failed") : message);
@@ -228,7 +219,7 @@ final class GraphPreview implements AutoCloseable {
             if (cached != null && cached.angle == desired) {
                 result = cached;
             } else {
-                result = base.new Frame(desired, viewport == null ? 512 : 1024);
+                result = base.new Frame(desired, viewport.picking() ? 1024 : 512);
                 if (!result.project(active)) return;
             }
             ImageContent picture = result.image(palette, focus, active);
@@ -236,13 +227,8 @@ final class GraphPreview implements AutoCloseable {
             main.execute(() -> {
                 if (!active.getAsBoolean()) return;
                 frame = result;
-                if (viewport == null) {
-                    image.set(ImageSource.bitmap(picture));
-                    caption.set(base::description);
-                } else {
-                    viewport.present(result, picture);
-                    caption.set(viewport::hint);
-                }
+                viewport.present(result, picture);
+                caption.set(viewport.picking() ? viewport::hint : base::description);
                 issue.accept("");
             });
         }

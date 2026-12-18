@@ -30,6 +30,7 @@ import club.heiqi.qz_architect.platform.forge.LocalCards.Destination;
 import club.heiqi.uilib.ui.host.minecraft.MinecraftSceneScreen;
 import club.heiqi.uilib.ui.reactive.ReadableSignal;
 import club.heiqi.uilib.ui.reactive.Signal;
+import club.heiqi.uilib.ui.scene.control.SceneAppearance;
 import club.heiqi.uilib.ui.scene.control.SceneCommand;
 import club.heiqi.uilib.ui.scene.control.SceneTabs;
 import club.heiqi.uilib.ui.scene.host.ScenePageContext;
@@ -238,11 +239,11 @@ final class ModelPage {
             feedback = page.domain().signal("");
             progress = page.domain().signal(-1);
             this.page = page;
-            ui = new PanelStyle(page, ToolText::trackedText, ToolMark.MODEL, true);
+            ui = new PanelStyle(page, ToolText::trackedText, ToolMark.MODEL, true, client.workbench());
             placement = parameters.placement(page);
             SceneNode panel = PanelStyle.full(PanelStyle.column());
             ui.surface(panel);
-            SceneNode tools = PanelStyle.row(0).size(Size.natural(), Size.natural());
+            SceneNode tools = SceneAppearance.row(6).size(Size.natural(), Size.natural());
             SceneNode modes = ui.tabs(tools);
             ui.choice(modes, () -> ToolText.trackedText("graph_quick"), () -> !nodes.get(),
                 SceneCommand.of(() -> !busy.get(), () -> switchView(false)));

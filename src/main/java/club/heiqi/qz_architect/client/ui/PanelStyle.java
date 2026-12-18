@@ -3,23 +3,28 @@ package club.heiqi.qz_architect.client.ui;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.Consumer;
+import java.util.function.IntUnaryOperator;
 
 import club.heiqi.uilib.ui.reactive.ReadableSignal;
 import club.heiqi.uilib.ui.reactive.Signal;
 import club.heiqi.uilib.ui.scene.control.SceneAppearance;
 import club.heiqi.uilib.ui.scene.control.SceneCommand;
+import club.heiqi.uilib.ui.scene.control.SceneControlMetrics;
 import club.heiqi.uilib.ui.scene.control.SceneDensity;
 import club.heiqi.uilib.ui.scene.control.SceneField;
 import club.heiqi.uilib.ui.scene.control.SceneGrid;
 import club.heiqi.uilib.ui.scene.control.SceneIconButton;
 import club.heiqi.uilib.ui.scene.control.SceneLabel;
 import club.heiqi.uilib.ui.scene.control.SceneScrollArea;
+import club.heiqi.uilib.ui.scene.control.SceneSlider;
 import club.heiqi.uilib.ui.scene.control.SceneSwitch;
 import club.heiqi.uilib.ui.scene.control.SceneTabs;
 import club.heiqi.uilib.ui.scene.control.SceneTextField;
 import club.heiqi.uilib.ui.scene.control.SceneTextPolicy;
+import club.heiqi.uilib.ui.scene.control.SceneTheme;
 import club.heiqi.uilib.ui.scene.control.SceneTooltip;
 import club.heiqi.uilib.ui.scene.edit.SceneEditState;
+import club.heiqi.uilib.ui.scene.geometry.SceneShape;
 import club.heiqi.uilib.ui.scene.host.ScenePageContext;
 import club.heiqi.uilib.ui.scene.layout.SceneLayouts;
 import club.heiqi.uilib.ui.scene.layout.Size;
@@ -27,6 +32,7 @@ import club.heiqi.uilib.ui.scene.motion.EntranceOptions;
 import club.heiqi.uilib.ui.scene.motion.SceneMotion;
 import club.heiqi.uilib.ui.scene.node.SceneNode;
 import club.heiqi.uilib.ui.scene.runtime.NodeBinding;
+import club.heiqi.uilib.ui.scene.semantics.SceneSemantics;
 import club.heiqi.uilib.ui.scene.text.FontStyle;
 
 /** 页面共用的视觉层级与空间规则；输入、绘制和动效仍由 UILib 标准控件负责。 */
@@ -46,15 +52,22 @@ final class PanelStyle {
     private final Signal<Boolean> peeking;
     private final ToolMark tool;
     private final boolean sceneAvailable;
+    private final WorkbenchPreferences preferences;
+    private final Signal<Boolean> styling;
+    private final ReadableSignal<Integer> opacity;
+    private final SceneNode opacitySlider;
 
     PanelStyle(ScenePageContext page, PanelText text) {
-        this(page, text, null, false);
+        this(page, text, null, false, null);
     }
 
-    PanelStyle(ScenePageContext page, PanelText text, ToolMark tool, boolean sceneAvailable) {
+    PanelStyle(ScenePageContext page, PanelText text, ToolMark tool, boolean sceneAvailable, WorkbenchPreferences preferences) {
         this.page = page;
         this.tool = tool;
         this.sceneAvailable = sceneAvailable;
+        this.preferences = preferences;
+        styling = page.domain().signal(false);
+        if (preferences != null) page.theme(() -> SceneTheme.workbench(preferences.dark.get()));
         peeking = page.domain().signal(false);
         this.text = java.util.Objects.requireNonNull(text);
         // 按舒适密度的基准字号判断，避免密度变化反过来触发自己的断点。
@@ -64,6 +77,22 @@ final class PanelStyle {
             return compact ? SceneDensity.COMPACT : SceneDensity.COMFORTABLE;
         });
         appearance = new SceneAppearance(page, page.theme());
+        if (preferences == null) {
+            opacitySlider = null;
+            opacity = () -> 100;
+        } else {
+            opacitySlider = SceneSlider.create(page, () -> new SceneSlider.Model(preferences.minimum, 100, 1,
+                preferences.opacity.get(), true), value -> {},
+                value -> preferences.apply(preferences.dark.get(), (int) Math.round(value)))
+                .bind(NodeBinding.semantics(() -> SceneSemantics.builder().name(text.text("panel_opacity")).build()));
+            ReadableSignal<SceneSlider.Preview> preview = SceneSlider.preview(opacitySlider);
+            opacity = page.domain().computed(appearance.scope, () -> preview.get().active
+                ? (int) Math.round(preview.get().value) : preferences.opacity.get());
+        }
+    }
+
+    ReadableSignal<Integer> opacity() {
+        return opacity;
     }
 
     static SceneNode column() {
@@ -108,6 +137,11 @@ final class PanelStyle {
                     .get().textStyle.logicalEm));
     }
 
+    static NodeBinding viewportClip(ScenePageContext page) {
+        return NodeBinding.value(() -> page.theme().get().metrics(SceneControlMetrics.Kind.CARD).radius,
+            (node, radius) -> node.clip(SceneShape.roundRect(radius)));
+    }
+
     // 宿主尺寸为 framebuffer 像素；安全边距同时跟随窗口和字号，所有页面共用同一内容宽度。
     private static int inset(ScenePageContext page, int available, int percent) {
         return Math.min(available / 4, Math.max(Math.max(8, em(page) * 3 / 4), available * percent / 100));
@@ -131,7 +165,7 @@ final class PanelStyle {
     }
 
     private SceneNode pane(SceneNode content) {
-        return PanelSurface.card(appearance, content);
+        return PanelSurface.card(appearance, content, opacity);
     }
 
     SceneNode workspace(SceneNode content) {
@@ -153,13 +187,17 @@ final class PanelStyle {
     }
 
     boolean resume() {
+        if (!peeking.get() && styling.get()) {
+            styling.set(false);
+            return true;
+        }
         if (!peeking.get()) return false;
         peeking.set(false);
         return true;
     }
 
     SceneNode window(SceneNode content, ReadableSignal<Boolean> naturalHeight) {
-        SceneNode normal = frame(page, content, naturalHeight)
+        SceneNode normal = frame(page, content, naturalHeight, opacity)
             .bind(NodeBinding.value(() -> !peeking.get(), SceneNode::visible));
         SceneNode reveal = column()
             .bind(NodeBinding.value(() -> panelWidth(page), (node, width) -> node.size(Size.fixed(width), node.height())))
@@ -172,11 +210,12 @@ final class PanelStyle {
     }
 
     static SceneNode frame(ScenePageContext page, SceneNode content) {
-        return frame(page, content, () -> false);
+        return frame(page, content, () -> false, () -> 100);
     }
 
     /** 材料表有最小高度；极短窗口保留工作区高度，超出部分由外层滚动。 */
-    private static SceneNode frame(ScenePageContext page, SceneNode content, ReadableSignal<Boolean> naturalHeight) {
+    private static SceneNode frame(ScenePageContext page, SceneNode content, ReadableSignal<Boolean> naturalHeight,
+        ReadableSignal<Integer> opacity) {
         content.bind(
             NodeBinding.value(
                 () -> {
@@ -186,7 +225,7 @@ final class PanelStyle {
                 },
                 (node, height) -> node.size(Size.fill(1), height)));
         SceneAppearance appearance = new SceneAppearance(page, page.theme());
-        SceneNode surface = PanelSurface.panel(appearance, content)
+        SceneNode surface = PanelSurface.panel(appearance, content, opacity)
             .padding(1)
             .own(appearance.scope);
         SceneNode viewport = SceneScrollArea.create(page, surface)
@@ -373,8 +412,13 @@ final class PanelStyle {
         return entry(parent, label, content, selected, command);
     }
 
+    SceneNode tool(SceneNode parent, EditorTool symbol, SceneCommand command) {
+        return attach(parent, symbol.button(page, appearance, command, () -> false));
+    }
+
     private int accent() {
         SceneAppearance.Palette colors = appearance.colors.get();
+        if (colors.source.workbench) return colors.accent;
         return tool == null ? colors.text : tool.accent(colors);
     }
 
@@ -448,6 +492,11 @@ final class PanelStyle {
             titles.add(context);
         }
         if (tools != null) top.add(tools);
+        if (preferences != null) {
+            SceneCommand toggle = SceneCommand.of(() -> true, () -> styling.set(!styling.get()));
+            top.add(EditorTool.THEME.button(page, appearance, toggle, styling));
+            appearanceControls(header);
+        }
         if (tool != null && sceneAvailable) {
             button(top, () -> text.text("peek_world"), ActionStyle.QUIET,
                 SceneCommand.of(() -> !peeking.get(), () -> peeking.set(true)));
@@ -465,13 +514,40 @@ final class PanelStyle {
         panel.add(appearance.line());
     }
 
+    private void appearanceControls(SceneNode parent) {
+        SceneNode settings = column().bind(NodeBinding.value(styling, SceneNode::visible));
+        parent.add(settings);
+        SceneNode row = bar(settings);
+        ReadableSignal<Boolean> ready = () -> true;
+        SceneNode themes = tabs(row);
+        choice(themes, () -> text.text("panel_dark"), preferences.dark,
+            SceneCommand.of(ready, () -> preferences.apply(true, preferences.opacity.get())));
+        choice(themes, () -> text.text("panel_light"), () -> !preferences.dark.get(),
+            SceneCommand.of(ready, () -> preferences.apply(false, preferences.opacity.get())));
+        label(row, "panel_opacity", false);
+        cell(row).add(opacitySlider);
+        appearancePercent(row);
+        button(row, () -> text.text("settings_defaults"), ActionStyle.QUIET,
+            SceneCommand.of(ready, () -> preferences.apply(true, 100)));
+        text(settings, () -> preferences.error.get().isEmpty() ? ""
+            : text.text("settings_save_failed", preferences.error.get()), false);
+    }
+
+    private void appearancePercent(SceneNode row) {
+        text(row, () -> opacity.get() + "%", false).bind(NodeBinding.value(() -> em(page) * 3,
+            (node, width) -> node.size(Size.fixed(width), Size.natural())));
+    }
+
     /** 工具栏的短控件按共同中线排列；可变长信息放在可收缩的 cell 中。 */
     SceneNode bar(SceneNode parent) {
         return attach(parent, SceneAppearance.row(8));
     }
 
     SceneNode inset(SceneNode node) {
-        return node.bind(NodeBinding.value(() -> shortViewport(page) ? 7 : em(page), SceneNode::padding));
+        return node.bind(NodeBinding.value(() -> {
+            if (page.theme().get().workbench) return Math.max(6, em(page) / 2);
+            return shortViewport(page) ? 7 : em(page);
+        }, SceneNode::padding));
     }
 
     SceneNode strong(SceneNode parent, ReadableSignal<String> title, float scale) {
@@ -503,7 +579,7 @@ final class PanelStyle {
 
     SceneNode footer(SceneNode parent) {
         SceneNode footer = inset(column());
-        attach(parent, PanelSurface.bar(appearance, footer));
+        attach(parent, PanelSurface.bar(appearance, footer, opacity));
         return footer;
     }
 
@@ -522,6 +598,22 @@ final class PanelStyle {
         Consumer<SceneEditState.Submission> submit, ReadableSignal<String> placeholder) {
         SceneNode editor = editor(state, readonly, submit, SceneTextField.SubmitPolicy.INPUT, placeholder);
         return SceneField.create(page, page.theme(), labels, new SceneField.Content(fieldBox(editor), editor, null))
+            .size(Size.fill(1), Size.natural());
+    }
+
+    SceneNode numberBox(SceneNode input, SceneEditState field, ReadableSignal<String> label,
+        ReadableSignal<Boolean> busy, IntUnaryOperator clamp, IntegerDrag.Change change) {
+        SceneNode row = SceneAppearance.row(3);
+        cell(row).add(fieldBox(input));
+        row.add(IntegerDrag.create(page, appearance, field, label, busy, clamp, change));
+        return row;
+    }
+
+    SceneNode dimension(SceneEditState field, ReadableSignal<SceneField.Labels> labels, ReadableSignal<Boolean> busy,
+        Consumer<SceneEditState.Submission> submit, IntUnaryOperator clamp) {
+        SceneNode input = inputEditor(field, busy, submit);
+        SceneNode row = numberBox(input, field, () -> labels.get().name, busy, clamp, (value, phase) -> {});
+        return SceneField.create(page, page.theme(), labels, new SceneField.Content(row, input, null))
             .size(Size.fill(1), Size.natural());
     }
 

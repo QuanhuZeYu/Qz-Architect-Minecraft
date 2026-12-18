@@ -94,7 +94,7 @@ final class CapturePage {
         private String sessionProblem = "";
 
         Surface(ScenePageContext page, ClientRuntime client, ToolController controller) {
-            ui = new PanelStyle(page, ToolText::trackedText, ToolMark.CAPTURE, true);
+            ui = new PanelStyle(page, ToolText::trackedText, ToolMark.CAPTURE, true, client.workbench());
             this.client = client;
             this.controller = controller;
             session = client.session();

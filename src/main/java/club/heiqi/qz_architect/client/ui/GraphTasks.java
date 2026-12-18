@@ -66,7 +66,7 @@ final class GraphTasks implements AutoCloseable {
         problem = page.domain().signal("");
         previewError = page.domain().signal("");
         page.own(this);
-        page.domain().effect(page.scope(), () -> refresh(draft.graph.get(), GraphDraft.relative(site)));
+        page.domain().effect(page.scope(), () -> refresh(draft.evaluationGraph(), GraphDraft.relative(site)));
     }
 
     private void refresh(ModelGraph graph, List<long[]> path) {

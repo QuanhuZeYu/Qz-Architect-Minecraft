@@ -7,7 +7,6 @@ import java.util.List;
 import java.util.function.BiConsumer;
 
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.GuiScreen;
 
 import club.heiqi.qz_architect.client.CaptureCamera;
 import club.heiqi.qz_architect.client.CaptureScene;
@@ -277,16 +276,16 @@ final class SelectionDiagram extends HandleCanvas {
             cancel();
             return;
         }
-        if (event.kind == ScenePointerEvent.Kind.DOWN && event.button == 0 && area.contains(event.x, event.y)) {
+        if (event.kind == ScenePointerEvent.Kind.DOWN && area.contains(event.x, event.y)) {
             LayoutBox box = viewport(area);
-            boolean pan = GuiScreen.isShiftKeyDown();
-            boolean pick = !pan && editable.get() && box.contains(event.x, event.y);
+            boolean pan = event.shift;
+            boolean pick = event.button == ScenePointerEvent.PRIMARY && !pan && editable.get() && box.contains(event.x, event.y);
             int hit = pick ? hit(box, event.preciseX, event.preciseY) : -1;
             if (hit >= 0) active.set(hit);
             grab = new Grab(event, box, this, hit, pan);
             return;
         }
-        boolean up = event.kind == ScenePointerEvent.Kind.UP && event.button == 0;
+        boolean up = event.kind == ScenePointerEvent.Kind.UP;
         if (grab == null || (!up && event.kind != ScenePointerEvent.Kind.MOVE)) return;
         Grab held = grab;
         if (held.corner >= 0 && !editable.get()) {
@@ -360,7 +359,7 @@ final class SelectionDiagram extends HandleCanvas {
         LayoutBox box = viewport(geometry.get(node).box);
         if (!box.contains(event.x, event.y) || event.delta == 0) return false;
         int step = Integer.signum(event.delta);
-        if (GuiScreen.isShiftKeyDown()) {
+        if (event.shift) {
             if (focused && editable.get()) nudge(1, step);
         } else {
             double x = (event.preciseX - box.x) / box.width - .5;
@@ -368,6 +367,11 @@ final class SelectionDiagram extends HandleCanvas {
             camera.set(camera.get().zoom(step, x, y));
         }
         return true;
+    }
+
+    @Override
+    public boolean capturesAuxiliaryButton(SceneNode node, int button) {
+        return button == ScenePointerEvent.MIDDLE;
     }
 
     @Override

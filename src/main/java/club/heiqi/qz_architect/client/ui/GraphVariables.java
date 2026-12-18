@@ -38,6 +38,7 @@ final class GraphVariables {
     private final PanelStyle ui;
     private final ScenePageContext page;
     private final ModelSamples samples;
+    private final Signal<Boolean> folded;
     private GraphCanvas canvas;
     private BlockPicker picker;
     private SceneNode pickerOwner;
@@ -54,6 +55,7 @@ final class GraphVariables {
         ui = editor.ui;
         page = editor.page;
         samples = editor.samples;
+        folded = page.domain().signal(PanelStyle.shortViewport(page));
         drag = SceneDragDrop.create(page, SceneDragDrop.Collision.POINTER, drop -> {
             if (drop.target == CANVAS && canvas != null) {
                 editor.run(() -> canvas.drop(drop.source, drop.x, drop.y));
@@ -93,7 +95,11 @@ final class GraphVariables {
 
     void toolbar(SceneNode parent) {
         SceneNode title = ui.bar(parent).padding(5);
-        ui.strong(title, () -> text("variables"), 1.05f).size(Size.natural(), Size.natural());
+        ui.button(title, () -> (folded.get() ? "▸ " : "▾ ") + text("variables"), ActionStyle.QUIET,
+            editor.command(() -> {
+                collapse();
+                folded.set(!folded.get());
+            }));
         SceneNode choices = ui.actions(PanelStyle.cell(title));
         addButton(choices, ModelOp.MATERIAL_PARAMETER, "variable_block");
         addButton(choices, ModelOp.INTEGER_PARAMETER, "variable_integer");
@@ -112,8 +118,10 @@ final class GraphVariables {
         for (Node variable : graph.activeVariables) {
             if (!graph.variables.contains(variable)) row(section, variable, false);
         }
-        if (editing && !graph.variables.isEmpty()) ui.label(section, "variable_drag_hint", true);
-        if (editing) ui.separator(parent);
+        if (editing) {
+            if (!graph.variables.isEmpty()) ui.separator(section);
+            section.bind(NodeBinding.value(() -> !folded.get() && !graph.variables.isEmpty(), SceneNode::visible));
+        }
     }
 
     private void addButton(SceneNode parent, ModelOp type, String key) {
@@ -122,6 +130,7 @@ final class GraphVariables {
             Node node = Node.create(graph.nextId(), type, 0, 0).name(GraphValues.unique(graph, text(key)));
             if (type.storesBlock() && samples.defaultBlock() != null) node = node.parameter(samples.defaultBlock().binding());
             draft.change(graph.with(node), draft.selected.get());
+            folded.set(false);
             added = node.id;
             try {
                 editor.showSelection();
@@ -172,7 +181,7 @@ final class GraphVariables {
     }
 
     private void nameField(SceneNode cell, Signal<Node> value, ReadableSignal<String> title) {
-        editField(cell, title, () -> text("variable_name", title.get()), added == value.get().id, (field, candidate) -> {
+        editField(cell, title, () -> text("variable_name", title.get()), added == value.get().id, null, (field, candidate) -> {
             if (candidate.isEmpty()) return text("variable_empty");
             for (Node other : draft.graph.get().variables) {
                 if (other != value.get() && other.name.equals(candidate)) return text("variable_duplicate");
@@ -184,7 +193,13 @@ final class GraphVariables {
 
     private void numberField(SceneNode cell, Signal<Node> value, ReadableSignal<String> title) {
         ReadableSignal<String> number = () -> value.get().value("value");
-        editField(cell, number, () -> text("variable_number", title.get()), false, (field, candidate) -> {
+        IntegerDrag.Change adjust = (candidate, phase) -> {
+            Node original = value.get();
+            Node next = original.value("value", candidate);
+            draft.adjust(phase, () -> draft.graph.get().definition(original, next));
+            if (phase == IntegerDrag.Phase.COMMIT) value.set(next);
+        };
+        editField(cell, number, () -> text("variable_number", title.get()), false, adjust, (field, candidate) -> {
             try {
                 String parsed = Integer.toString(Integer.parseInt(candidate));
                 if (!parsed.equals(number.get())) update(value, value.get().value("value", parsed), field);
@@ -197,7 +212,7 @@ final class GraphVariables {
 
     /** 编辑中保留组字、空串与负号。提交或移开焦点后，字段必须显示图里正在使用的值。 */
     private void editField(SceneNode cell, ReadableSignal<String> stored, ReadableSignal<String> name,
-        boolean selectName, BiFunction<SceneEditState, String, String> apply) {
+        boolean selectName, IntegerDrag.Change adjust, BiFunction<SceneEditState, String, String> apply) {
         SceneEditState field = new SceneEditState(page.domain(), stored.get());
         SceneNode input = ui.inputEditor(field, editor.busy, submission -> {
             if (!field.accept(submission, submission.text)) return;
@@ -212,7 +227,8 @@ final class GraphVariables {
             if (submission.complete || editing == null) finish();
         });
         input.bind(NodeBinding.semantics(() -> SceneSemantics.builder().name(name.get()).build()));
-        cell.add(ui.fieldBox(input));
+        cell.add(adjust == null ? ui.fieldBox(input)
+            : ui.numberBox(input, field, name, editor.busy, candidate -> candidate, adjust));
         if (selectName) {
             field.select(0, stored.get().length());
             pendingName = input;

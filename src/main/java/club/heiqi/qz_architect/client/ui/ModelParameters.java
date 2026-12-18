@@ -170,25 +170,33 @@ final class ModelParameters {
         }
     }
 
-    String problem(Dimension key, String text) {
-        int min = 1, max = RoadFootprint.MAX_SPAN;
+    private static int minimum(Dimension key) {
+        if (key == Dimension.RISE) return -RoadFootprint.MAX_SPAN;
+        return key == Dimension.BORDER ? 0 : 1;
+    }
+
+    private int maximum(Dimension key) {
         switch (key) {
-            case RISE:
-                min = -max;
-                break;
             case SHELL:
-                max = value(Dimension.RADIUS);
-                break;
+                return value(Dimension.RADIUS);
             case ROAD_WIDTH:
-                max = RoadFootprint.MAX_WIDTH;
-                break;
+                return RoadFootprint.MAX_WIDTH;
             case BORDER:
-                min = 0;
-                max = (Math.max(1, value(Dimension.ROAD_WIDTH)) - 1) / 2;
-                break;
+                return (Math.max(1, value(Dimension.ROAD_WIDTH)) - 1) / 2;
             default:
-                break;
+                return RoadFootprint.MAX_SPAN;
         }
+    }
+
+    int clamp(Dimension key, int candidate) {
+        int min = minimum(key);
+        int max = maximum(key);
+        return max < min ? candidate : Math.max(min, Math.min(max, candidate));
+    }
+
+    String problem(Dimension key, String text) {
+        int min = minimum(key);
+        int max = maximum(key);
         int parsed = parse(text);
         return max < min || parsed >= min && parsed <= max ? "" : ToolText.trackedText("model_range", min, max);
     }

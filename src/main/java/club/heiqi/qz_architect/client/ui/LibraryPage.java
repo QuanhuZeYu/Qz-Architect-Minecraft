@@ -123,7 +123,7 @@ final class LibraryPage {
         Surface(ScenePageContext page, ClientRuntime client, long[] target, double[] look, boolean instances) {
             this.page = page;
             this.client = client;
-            ui = new PanelStyle(page, ToolText::trackedText, ToolMark.LIBRARY, true);
+            ui = new PanelStyle(page, ToolText::trackedText, ToolMark.LIBRARY, true, client.workbench());
             model = new LibraryBrowser(page, client, target, look);
             instanceTab = page.domain()
                 .signal(instances);

@@ -5,7 +5,9 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Deque;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 import club.heiqi.qz_architect.core.model.Bounds;
 import club.heiqi.qz_architect.core.model.ModelCurve;
@@ -30,11 +32,12 @@ final class GraphDraft {
     private final ModelParameters site;
     final Signal<Boolean> evaluatedArc;
     final Signal<ModelGraph> graph;
-    final Signal<Boolean> darkCanvas;
+    private final Signal<ModelGraph> adjustment;
     final Signal<Boolean> dynamic;
     final Signal<ModelSurface> surface;
     final Signal<String> surfaceProblem;
     final Signal<Integer> selected;
+    final Signal<Set<Integer>> selection;
     final Signal<Boolean> undoable, redoable;
     final SceneEditState name;
     final List<Path> archives = new ArrayList<>();
@@ -50,11 +53,12 @@ final class GraphDraft {
         this.site = site;
         evaluatedArc = domain.signal(null);
         graph = domain.signal(initial);
-        darkCanvas = domain.signal(true);
+        adjustment = domain.signal(null);
         dynamic = domain.signal(true);
         surface = domain.signal(null);
         surfaceProblem = domain.signal("");
         selected = domain.signal(focus(initial));
+        selection = domain.signal(Collections.singleton(selected.get()));
         name = new SceneEditState(domain, title);
         undoable = domain.signal(false);
         redoable = domain.signal(false);
@@ -133,8 +137,43 @@ final class GraphDraft {
         return form == ModelCurve.Form.ARC && arc != null ? ModelCurve.Form.POLYLINE : form;
     }
 
+    /** 拖动中的参数只给求值器预览，松开时写入正式图和一次历史。 */
+    ModelGraph evaluationGraph() {
+        ModelGraph temporary = adjustment.get();
+        return temporary == null ? graph.get() : temporary;
+    }
+
+    void adjust(IntegerDrag.Phase phase, java.util.function.Supplier<ModelGraph> next) {
+        if (phase == IntegerDrag.Phase.PREVIEW) {
+            adjustment.set(next.get());
+            return;
+        }
+        adjustment.set(null);
+        if (phase == IntegerDrag.Phase.COMMIT) change(next.get(), selected.get());
+    }
+
     void change(ModelGraph next, int focus) {
         change(next, focus, null);
+    }
+
+    /** 属性面板始终对应选区中的活动节点。选区只保存可见操作，不包含变量定义与内部材料值。 */
+    void select(int focus, Set<Integer> ids) {
+        selected.set(focus);
+        Set<Integer> next = new LinkedHashSet<>(ids);
+        next.add(focus);
+        selection.set(Collections.unmodifiableSet(next));
+    }
+
+    void translate(int focus, Set<Integer> ids, int dx, int dy) {
+        if (dx != 0 || dy != 0) {
+            ModelGraph previous = graph.get();
+            List<Node> nodes = new ArrayList<>(previous.nodes.size());
+            for (Node node : previous.nodes) {
+                nodes.add(ids.contains(node.id) ? node.at(Math.addExact(node.x, dx), Math.addExact(node.y, dy)) : node);
+            }
+            change(new ModelGraph(nodes, previous.output, previous.exposed), focus);
+        }
+        select(focus, ids);
     }
 
     void edit(Node node, String key) {
@@ -171,8 +210,15 @@ final class GraphDraft {
     }
 
     private void show(ModelGraph next, int focus) {
+        adjustment.set(null);
+        Set<Integer> keep = new LinkedHashSet<>();
+        if (selection.get().contains(focus)) {
+            for (Node node : next.operations) {
+                if (selection.get().contains(node.id)) keep.add(node.id);
+            }
+        }
         graph.set(next);
-        selected.set(focus);
+        select(focus, keep);
         undoable.set(!past.isEmpty());
         redoable.set(!future.isEmpty());
     }

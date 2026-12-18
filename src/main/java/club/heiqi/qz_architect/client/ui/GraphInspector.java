@@ -1,8 +1,12 @@
 package club.heiqi.qz_architect.client.ui;
 
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 import java.util.function.Consumer;
 
 import club.heiqi.qz_architect.client.ModelSurvey;
@@ -18,10 +22,12 @@ import club.heiqi.qz_architect.core.model.ModelReplacements;
 import club.heiqi.qz_architect.core.model.ModelRecipe;
 import club.heiqi.qz_architect.core.model.ModelSite;
 import club.heiqi.qz_architect.core.model.PavingPattern;
+import club.heiqi.uilib.ui.reactive.Owner;
 import club.heiqi.uilib.ui.reactive.ReadableSignal;
 import club.heiqi.uilib.ui.scene.control.SceneAppearance;
 import club.heiqi.uilib.ui.scene.control.SceneCommand;
 import club.heiqi.uilib.ui.scene.control.SceneField;
+import club.heiqi.uilib.ui.scene.control.SceneTooltip;
 import club.heiqi.uilib.ui.scene.edit.SceneEditState;
 import club.heiqi.uilib.ui.scene.host.ScenePageContext;
 import club.heiqi.uilib.ui.scene.layout.SceneLayouts;
@@ -58,6 +64,7 @@ final class GraphInspector {
             SceneNode heading = ui.bar(content);
             ui.strong(PanelStyle.cell(heading), title, 1.05f);
             if (back) editor.button(heading, "graph_back", editor::showSelection);
+            else if (!draft.parameters && draft.selection.get().size() > 1) grouping(heading);
             ui.separator(content);
         }
         editor.show(container);
@@ -66,6 +73,18 @@ final class GraphInspector {
 
     private SceneNode panel(String title) {
         return panel(() -> text(title), true);
+    }
+
+    private void grouping(SceneNode heading) {
+        Integer output = editor.groupOutput();
+        if (output == null) {
+            ui.label(heading, "graph_multi_output", true);
+            return;
+        }
+        Node exit = draft.graph.get().node(output);
+        SceneNode action = ui.button(heading, () -> text("graph_pack", output), ActionStyle.STANDARD,
+            editor.command(() -> editor.pack(output)));
+        SceneTooltip.attach(page, action, () -> SceneTooltip.Content.text(text("graph_exit", editor.title(exit))));
     }
 
     void inspect(Node node) {
@@ -101,21 +120,12 @@ final class GraphInspector {
         if (node.id != draft.graph.get().output) {
             ui.button(actions, () -> text("graph_delete"), ActionStyle.DANGER, editor.command(() -> {
                 ModelGraph next = draft.graph.get().without(id);
-                editor.marked.remove(id);
                 draft.change(next, next.output);
                 editor.showSelection();
             }));
         }
         if (!node.sockets().isEmpty() && !node.op.readsVariable()) editor.button(actions, "graph_links", () -> links(node));
         if (node.group != null) editor.button(actions, "graph_unpack", () -> editor.unpack(id));
-        editor.button(actions, editor.marked.contains(id) ? "graph_unmark" : "graph_mark", () -> {
-            if (!editor.marked.add(id)) editor.marked.remove(id);
-            editor.showSelection();
-        });
-        if (!editor.marked.isEmpty()) {
-            ui.text(root, text("graph_marked", editor.marked.toString()), true);
-            editor.button(ui.actions(root), "graph_pack", () -> editor.pack(id));
-        }
         if (node.op.readsVariable()) return;
         SceneEditState name = new SceneEditState(page.domain(), node.name);
         field(root, name, () -> text("graph_alias"), value -> draft.edit(draft.graph.get().node(id).name(value), "name"));
@@ -220,7 +230,11 @@ final class GraphInspector {
                 draft.edit(current.value(key, inputText.trim()), key);
             }));
             // 标题和错误留给字段；图标只与输入框共用中线，窄窗也不拆行。
-            cell.add(ui.fieldBox(input));
+            cell.add(ui.numberBox(input, value, title, editor.busy, candidate -> candidate, (next, phase) ->
+                draft.adjust(phase, () -> {
+                    ModelGraph graph = draft.graph.get();
+                    return graph.with(graph.node(node.id).value(key, next));
+                })));
             group.add(SceneField.create(page, page.theme(),
                 () -> new SceneField.Labels(title.get(), "", PanelStyle.error(value)),
                 new SceneField.Content(row, input, null)));
@@ -249,7 +263,7 @@ final class GraphInspector {
         }));
     }
 
-    private String choice(String key, String value) {
+    static String choice(String key, String value) {
         if ("pattern".equals(key)) {
             for (PavingPattern option : PavingPattern.values()) {
                 if (value.equals(Integer.toString(option.ordinal()))) return ModelParameters.patternName(option);
@@ -451,40 +465,98 @@ final class GraphInspector {
         editor.button(root, "graph_blank", () -> editor.install(GraphDraft.empty(), text("graph_blank")));
     }
 
+    private void search(SceneNode root, SceneEditState state, String key, Runnable confirm) {
+        SceneNode input = ui.confirmEditor(state, editor.busy, submission(state, value -> confirm.run()));
+        root.add(SceneField.create(page, page.theme(), () -> new SceneField.Labels(text(key), "", ""),
+            new SceneField.Content(ui.fieldBox(input), input, null)).size(Size.fill(1), Size.natural()));
+        editor.focus(input);
+    }
+
     void outline() {
         SceneNode root = panel("graph_outline");
         ModelGraph graph = draft.graph.get();
+        SceneEditState search = new SceneEditState(page.domain(), "");
+        ReadableSignal<Set<Integer>> matches = page.domain().computed(rootScope(root), () -> {
+            String query = query(search);
+            Set<Integer> selected = new LinkedHashSet<>();
+            for (Node node : graph.operations) {
+                if (matches(node, query)) selected.add(node.id);
+            }
+            return selected;
+        });
+        search(root, search, "graph_find", () -> {
+            if (!matches.get().isEmpty()) editor.locate(matches.get().iterator().next());
+        });
+        ui.label(root, "graph_no_match", true).bind(NodeBinding.value(() -> matches.get().isEmpty(), SceneNode::visible));
         for (Node node : graph.operations) {
-            String prefix = "#" + node.id + " · ";
-            ui.button(root, () -> prefix + editor.title(node),
-                node.id == graph.output ? ActionStyle.PRIMARY : ActionStyle.STANDARD, editor.command(() -> {
-                    draft.selected.set(node.id);
-                    editor.mode(false);
-                }));
+            ReadableSignal<String> title = () -> "#" + node.id + "   " + editor.title(node);
+            ui.choice(root, title, () -> draft.selection.get().contains(node.id), editor.command(() -> editor.locate(node.id)))
+                .bind(NodeBinding.value(() -> matches.get().contains(node.id), SceneNode::visible));
         }
+    }
+
+    private Owner rootScope(SceneNode root) {
+        Owner scope = page.scope().child();
+        root.own(scope);
+        return scope;
+    }
+
+    private static String query(SceneEditState search) {
+        return search.text().get().trim().toLowerCase(Locale.ROOT);
+    }
+
+    private boolean matches(Node node, String query) {
+        if (query.isEmpty()) return true;
+        String id = Integer.toString(node.id);
+        if (query.startsWith("#")) return id.equals(query.substring(1));
+        if (id.equals(query) || contains(editor.title(node), query) || matches(node.op, query)) return true;
+        for (Socket socket : node.sockets()) {
+            if (contains(socket.key, query) || contains(editor.port(node, socket), query)) return true;
+        }
+        return false;
+    }
+
+    private static boolean contains(String name, String query) {
+        return name.toLowerCase(Locale.ROOT).contains(query);
+    }
+
+    private static boolean matches(ModelOp op, String query) {
+        return contains(GraphWorkspace.operation(op), query) || contains(op.name(), query);
     }
 
     void palette() {
         SceneNode root = panel("graph_add");
         SceneEditState search = new SceneEditState(page.domain(), "");
-        field(root, search, () -> text("graph_search"), input -> {});
-        ui.heading(root, "site_inputs");
-        SceneNode inputs = ui.grid(7);
-        root.add(inputs);
-        ui.heading(root, "site_operations");
-        SceneNode operations = ui.grid(7);
-        root.add(operations);
+        List<ModelOp> options = new ArrayList<>();
         for (ModelOp op : ModelOp.values()) {
             if (op == ModelOp.GROUP || op == ModelOp.MATERIAL || op == ModelOp.BLOCK_VALUE
                 || op.variable() || op.readsVariable()) continue;
-            SceneNode options = ModelSite.input(op) ? inputs : operations;
-            ui.button(options, () -> GraphWorkspace.operation(op), ActionStyle.STANDARD,
-                editor.command(() -> editor.add(op, null, "")))
-                .bind(NodeBinding.value(() -> {
-                    String query = search.text().get().trim();
-                    return GraphWorkspace.operation(op).contains(query)
-                        || op.name().contains(query.toUpperCase(java.util.Locale.ROOT));
-                }, SceneNode::visible));
+            options.add(op);
+        }
+        options.sort((a, b) -> Boolean.compare(ModelSite.input(b), ModelSite.input(a)));
+        ReadableSignal<Set<ModelOp>> matches = page.domain().computed(rootScope(root), () -> {
+            String query = query(search);
+            Set<ModelOp> visible = new LinkedHashSet<>();
+            for (ModelOp op : options) {
+                if (matches(op, query)) visible.add(op);
+            }
+            return visible;
+        });
+        search(root, search, "graph_search", () -> {
+            if (!matches.get().isEmpty()) editor.run(() -> editor.add(matches.get().iterator().next(), null, ""));
+        });
+        ui.label(root, "graph_no_match", true).bind(NodeBinding.value(() -> matches.get().isEmpty(), SceneNode::visible));
+        for (boolean input : new boolean[] { true, false }) {
+            ReadableSignal<Boolean> present = () -> matches.get().stream().anyMatch(op -> ModelSite.input(op) == input);
+            ui.heading(root, input ? "site_inputs" : "site_operations").bind(NodeBinding.value(present, SceneNode::visible));
+            SceneNode group = ui.grid(7).bind(NodeBinding.value(present, SceneNode::visible));
+            root.add(group);
+            for (ModelOp op : options) {
+                if (ModelSite.input(op) != input) continue;
+                ui.button(group, () -> GraphWorkspace.operation(op), ActionStyle.STANDARD,
+                    editor.command(() -> editor.add(op, null, "")))
+                    .bind(NodeBinding.value(() -> matches.get().contains(op), SceneNode::visible));
+            }
         }
     }
 

@@ -29,7 +29,7 @@ final class SiteHandlePage extends MinecraftSceneScreen {
     private double[] view;
 
     SiteHandlePage(ClientRuntime client, SitePlacement placement, SiteEdits edits) {
-        this(client, placement, new Controls(placement, edits));
+        this(client, placement, new Controls(placement, edits, client.workbench()));
     }
 
     private SiteHandlePage(ClientRuntime client, SitePlacement placement, Controls controls) {
@@ -75,6 +75,7 @@ final class SiteHandlePage extends MinecraftSceneScreen {
     }
 
     private static final class Controls implements SiteCanvas.Actions {
+        private final WorkbenchPreferences preferences;
         private final SitePlacement placement;
         private final SiteEdits edits;
         private SiteHandlePage screen;
@@ -87,13 +88,14 @@ final class SiteHandlePage extends MinecraftSceneScreen {
         private int pointIndex;
         private Signal<String> status, error;
 
-        Controls(SitePlacement placement, SiteEdits edits) {
+        Controls(SitePlacement placement, SiteEdits edits, WorkbenchPreferences preferences) {
+            this.preferences = preferences;
             this.placement = placement;
             this.edits = edits;
         }
 
         void mount(ScenePageContext page) {
-            ui = new PanelStyle(page, ToolText::trackedText, ToolMark.MODEL, true);
+            ui = new PanelStyle(page, ToolText::trackedText, ToolMark.MODEL, true, preferences);
             model = page.domain().signal(edits.model());
             camera = page.domain().signal(null);
             active = page.domain().signal(edits.selected());

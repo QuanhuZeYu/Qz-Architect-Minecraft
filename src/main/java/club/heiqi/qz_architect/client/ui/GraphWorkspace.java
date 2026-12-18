@@ -1,7 +1,6 @@
 package club.heiqi.qz_architect.client.ui;
 
 import java.util.Collections;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -21,9 +20,9 @@ import club.heiqi.qz_architect.core.model.ModelGroups;
 import club.heiqi.qz_architect.core.model.ModelOp;
 import club.heiqi.qz_architect.core.model.ModelOp.Socket;
 import club.heiqi.qz_architect.core.model.ModelReplacements;
-import club.heiqi.uilib.ui.reactive.ReadableSignal;
 import club.heiqi.uilib.ui.reactive.Signal;
 import club.heiqi.uilib.ui.scene.control.SceneCommand;
+import club.heiqi.uilib.ui.scene.control.SceneTooltip;
 import club.heiqi.uilib.ui.scene.host.ScenePageContext;
 import club.heiqi.uilib.ui.scene.layout.Size;
 import club.heiqi.uilib.ui.scene.node.SceneNode;
@@ -43,7 +42,8 @@ final class GraphWorkspace implements GraphCanvas.Actions {
     final Signal<String> feedback;
     final Consumer<Boolean> survey;
     private final Consumer<ModelSurvey.PathEdit> editPath;
-    final Set<Integer> marked = new LinkedHashSet<>();
+    private final GraphCanvas canvas;
+    private SceneNode focusAfterMount;
     private final Signal<List<SceneNode>> detail;
     private final Signal<Boolean> parameters;
     private final int height;
@@ -69,14 +69,14 @@ final class GraphWorkspace implements GraphCanvas.Actions {
         inspector = new GraphInspector(this);
         detail = page.domain().signal(Collections.emptyList());
         parameters = page.domain().signal(draft.parameters);
-        SceneNode workspace = ui.inset(PanelStyle.full(PanelStyle.column())).gap(12);
+        SceneNode workspace = ui.inset(PanelStyle.full(PanelStyle.column())).gap(6);
         panel.add(workspace);
+        canvas = new GraphCanvas(page, draft, busy, this, variables, ui.opacity());
         controls(ui.actions(workspace));
-        SceneNode body = PanelStyle.full(PanelStyle.row(workspace)).gap(12);
-        SceneNode canvas = GraphCanvas.create(page, draft, busy, this, variables);
-        body.add(canvas.bind(NodeBinding.value(() -> !parameters.get(), SceneNode::visible))
+        SceneNode body = PanelStyle.full(PanelStyle.row(workspace)).gap(6);
+        body.add(canvas.root.bind(NodeBinding.value(() -> !parameters.get(), SceneNode::visible))
             .size(Size.fill(3), Size.fill(1)));
-        SceneNode right = PanelStyle.full(PanelStyle.column()).gap(12).bind(NodeBinding.value(() -> {
+        SceneNode right = PanelStyle.full(PanelStyle.column()).gap(6).bind(NodeBinding.value(() -> {
             int width = PanelStyle.panelWidth(page);
             return parameters.get() ? Size.fill(1) : Size.fixed(Math.min(width / 2,
                 Math.max(width / 4, PanelStyle.em(page) * 23)));
@@ -139,10 +139,7 @@ final class GraphWorkspace implements GraphCanvas.Actions {
             .bind(NodeBinding.value(this::needsPoints, SceneNode::visible));
         ui.button(actions, () -> text("graph_locate"), ActionStyle.STANDARD, command(() -> {
             Integer id = tasks.failedNode.get();
-            if (id != null) {
-                draft.selected.set(id);
-                mode(false);
-            }
+            if (id != null) locate(id);
         })).bind(NodeBinding.value(() -> !needsPoints() && tasks.failedNode.get() != null, SceneNode::visible));
         return panel;
     }
@@ -162,20 +159,41 @@ final class GraphWorkspace implements GraphCanvas.Actions {
         SceneNode modes = ui.tabs(bar);
         ui.choice(modes, () -> text("graph_nodes"), () -> !parameters.get(), command(() -> mode(false)));
         ui.choice(modes, () -> text("graph_parameters"), parameters, command(() -> mode(true)));
-        button(bar, "graph_add", () -> {
-            mode(false);
-            inspector.palette();
-        });
-        button(bar, "graph_outline", inspector::outline);
+        tool(bar, "graph_add", "Shift A", () -> search(true));
+        tool(bar, "graph_outline", "Ctrl F", () -> search(false));
         button(bar, "graph_presets", inspector::presets);
         button(bar, "graph_assets", inspector::assets);
         button(bar, "graph_site", inspector::site);
-        commandButton(bar, "graph_undo", draft.undoable, () -> history(false));
-        commandButton(bar, "graph_redo", draft.redoable, () -> history(true));
+        SceneNode history = ui.tabs(bar);
+        ui.tool(history, EditorTool.UNDO, SceneCommand.of(() -> !busy.get() && draft.undoable.get(), () -> history(false)));
+        ui.tool(history, EditorTool.REDO, SceneCommand.of(() -> !busy.get() && draft.redoable.get(), () -> history(true)));
     }
 
-    private void history(boolean redo) {
-        marked.clear();
+    private void tool(SceneNode bar, String key, String shortcut, Runnable action) {
+        SceneNode button = ui.button(bar, () -> text(key), ActionStyle.STANDARD, command(action));
+        SceneTooltip.attach(page, button, () -> SceneTooltip.Content.text(text(key), shortcut));
+    }
+
+    @Override
+    public void search(boolean add) {
+        canvas.cancel();
+        if (parameters.get()) mode(false);
+        if (add) inspector.palette();
+        else inspector.outline();
+    }
+
+    void locate(int id) {
+        draft.select(id, Collections.singleton(id));
+        mode(false);
+        canvas.frameSelection();
+        focusAfterMount = canvas.surface;
+    }
+
+    @Override
+    public void history(boolean redo) {
+        if (busy.get() || !(redo ? draft.redoable : draft.undoable).get()) return;
+        canvas.cancel();
+        feedback.set("");
         draft.history(redo);
         showSelection();
     }
@@ -185,6 +203,7 @@ final class GraphWorkspace implements GraphCanvas.Actions {
     }
 
     void mode(boolean parameterView) {
+        canvas.cancel();
         draft.parameters = parameterView;
         parameters.set(parameterView);
         showSelection();
@@ -251,6 +270,16 @@ final class GraphWorkspace implements GraphCanvas.Actions {
 
     void poll() {
         variables.poll();
+        if (focusAfterMount == null) return;
+        if (focusAfterMount.destroyed()) focusAfterMount = null;
+        else if (focusAfterMount.runtime() == page.runtime()) {
+            page.runtime().focusRouter().navigateTo(page.runtime().captureMount(focusAfterMount));
+            focusAfterMount = null;
+        }
+    }
+
+    void focus(SceneNode node) {
+        focusAfterMount = node;
     }
 
     private static String portLabel(Node node, Socket socket) {
@@ -292,11 +321,6 @@ final class GraphWorkspace implements GraphCanvas.Actions {
         }
     }
 
-    private void commandButton(SceneNode parent, String key, ReadableSignal<Boolean> enabled, Runnable run) {
-        ui.button(parent, () -> text(key), ActionStyle.QUIET, SceneCommand.of(() -> !busy.get() && enabled.get(),
-            () -> run(run)));
-    }
-
     void button(SceneNode parent, String key, Runnable action) {
         ui.button(parent, () -> text(key), ActionStyle.STANDARD, command(action));
     }
@@ -312,18 +336,10 @@ final class GraphWorkspace implements GraphCanvas.Actions {
     }
 
     @Override
-    public void select(int id) {
-        if (busy.get() || id < 0) return;
-        feedback.set("");
-        draft.selected.set(id);
-        showSelection();
-    }
-
-    @Override
-    public void move(int id, int x, int y) {
+    public void select(int id, Set<Integer> ids, int dx, int dy) {
         run(() -> {
-            ModelGraph graph = draft.graph.get();
-            draft.change(graph.with(graph.node(id).at(x, y)), id);
+            draft.translate(id, ids, dx, dy);
+            showSelection();
         });
     }
 
@@ -343,19 +359,32 @@ final class GraphWorkspace implements GraphCanvas.Actions {
         connect(-1, target, input);
     }
 
+    /** 组只能有一个输出。没有外连时由活动节点决定，有外连时沿用原出口。 */
+    Integer groupOutput() {
+        Set<Integer> ids = draft.selection.get();
+        ModelGraph graph = draft.graph.get();
+        Integer output = ids.contains(graph.output) ? graph.output : null;
+        for (Node node : graph.nodes) {
+            if (ids.contains(node.id)) continue;
+            for (Integer source : node.inputs.values()) {
+                if (!ids.contains(source)) continue;
+                if (output != null && !output.equals(source)) return null;
+                output = source;
+            }
+        }
+        return output == null ? draft.selected.get() : output;
+    }
+
     void pack(int id) {
-        Set<Integer> ids = new LinkedHashSet<>(marked);
-        ids.add(id);
+        Set<Integer> ids = draft.selection.get();
         ModelGraph graph = draft.graph.get();
         ModelGraph result = ModelGroups.pack(graph, ids, id, title(graph.node(id)) + " · " + operation(ModelOp.GROUP));
-        marked.clear();
         draft.change(result, id);
         showSelection();
     }
 
     void unpack(int id) {
         ModelGraph result = ModelGroups.unpack(draft.graph.get(), id);
-        marked.clear();
         draft.change(result, result.output);
         showSelection();
     }
@@ -376,8 +405,9 @@ final class GraphWorkspace implements GraphCanvas.Actions {
     }
 
     void install(ModelGraph graph, String name) {
-        marked.clear();
         draft.change(graph, GraphDraft.focus(graph));
+        draft.select(draft.selected.get(), Collections.singleton(draft.selected.get()));
+        canvas.resetView();
         draft.name.reset(name);
         mode(false);
     }
@@ -389,6 +419,11 @@ final class GraphWorkspace implements GraphCanvas.Actions {
         Node reader = Node.create(graph.nextId(), definition.op.reader(), x, y).link("variable", variable);
         draft.change(graph.with(reader), reader.id);
         showSelection();
+    }
+
+    @Override
+    public void invalidLink() {
+        feedback.set(text("graph_link_invalid"));
     }
 
     @Override
@@ -407,7 +442,11 @@ final class GraphWorkspace implements GraphCanvas.Actions {
             return null;
         }
         if (socket.kind == ModelOp.Kind.MATERIAL) return blockName(samples.fixed(node.value(socket.key)));
-        return node.value(socket.key);
+        String value = node.value(socket.key);
+        if (value == null) return null;
+        if (socket.kind == ModelOp.Kind.BOOLEAN) return text("1".equals(value) ? "variable_on" : "variable_off");
+        if (socket.key.equals("curve")) return text("model_curve_" + PathControls.form(value).name().toLowerCase(Locale.ROOT));
+        return GraphInspector.choice(socket.key, value);
     }
 
     private String blockName(ModelSamples.Sample sample) {
@@ -436,5 +475,7 @@ final class GraphWorkspace implements GraphCanvas.Actions {
         Node node = group == null ? Node.create(id, op, x, y) : Node.group(id, group, x, y, name);
         draft.change(GraphValues.defaults(graph.with(node), samples, node.id), node.id);
         mode(false);
+        canvas.frameSelection();
+        focusAfterMount = canvas.surface;
     }
 }
