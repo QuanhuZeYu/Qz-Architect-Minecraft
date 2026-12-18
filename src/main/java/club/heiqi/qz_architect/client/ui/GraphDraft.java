@@ -41,9 +41,9 @@ final class GraphDraft {
     final Signal<Boolean> undoable, redoable;
     final SceneEditState name;
     final List<Path> archives = new ArrayList<>();
-    private final Deque<ModelGraph> past = new ArrayDeque<>();
-    private final Deque<ModelGraph> future = new ArrayDeque<>();
-    private Object editing;
+    private final Deque<HistoryEntry> past = new ArrayDeque<>();
+    private final Deque<HistoryEntry> future = new ArrayDeque<>();
+    private SceneEditState editing;
     int cornerX, cornerZ;
     boolean parameters;
     boolean showPoints;
@@ -176,49 +176,79 @@ final class GraphDraft {
         select(focus, ids);
     }
 
-    void edit(Node node, String key) {
-        change(graph.get().with(node), selected.get(), node.id + ":" + key);
+    void edit(Node node, SceneEditState field) {
+        change(graph.get().with(node), selected.get(), field);
     }
 
-    void endEdit(Object key) {
-        if (editing == key) editing = null;
+    void endEdit(SceneEditState field) {
+        if (editing == field) editing = null;
     }
 
-    void change(ModelGraph next, int focus, Object key) {
-        if (key == null || !key.equals(editing)) {
-            if (past.size() == HISTORY) past.removeFirst();
-            past.addLast(graph.get());
+    /** 图和选区均不可变。只有切换整张图才回退模型名与现场绑定，普通编辑保留后来的命名。 */
+    private static final class HistoryEntry {
+        final ModelGraph graph;
+        final int focus;
+        final Set<Integer> ids;
+        final String modelName;
+        final boolean dynamic, parameters;
+
+        HistoryEntry(GraphDraft draft, boolean replace) {
+            graph = draft.graph.get();
+            focus = draft.selected.get();
+            ids = draft.selection.get();
+            modelName = replace ? draft.name.text().get() : null;
+            dynamic = draft.dynamic.get();
+            parameters = draft.parameters;
         }
-        editing = key;
+    }
+
+    private void remember(boolean replace) {
+        if (past.size() == HISTORY) past.removeFirst();
+        past.addLast(new HistoryEntry(this, replace));
         future.clear();
-        show(next, focus);
     }
 
-    void history(boolean redo) {
-        Deque<ModelGraph> source = redo ? future : past;
-        Deque<ModelGraph> target = redo ? past : future;
-        if (source.isEmpty()) return;
+    void replace(ModelGraph next, String title) {
+        remember(true);
         editing = null;
-        target.addLast(graph.get());
-        ModelGraph next = source.removeLast();
-        int id = selected.get();
-        boolean present = false;
-        for (Node node : next.operations) {
-            if (node.id == id) present = true;
-        }
-        show(next, present ? id : next.output);
+        int focus = focus(next);
+        show(next, focus, Collections.singleton(focus));
+        name.reset(title);
     }
 
-    private void show(ModelGraph next, int focus) {
-        adjustment.set(null);
+    void change(ModelGraph next, int focus, SceneEditState field) {
+        if (field == null || field != editing) remember(false);
+        editing = field;
         Set<Integer> keep = new LinkedHashSet<>();
         if (selection.get().contains(focus)) {
             for (Node node : next.operations) {
                 if (selection.get().contains(node.id)) keep.add(node.id);
             }
         }
+        show(next, focus, keep);
+    }
+
+    boolean history(boolean redo) {
+        Deque<HistoryEntry> source = redo ? future : past;
+        Deque<HistoryEntry> target = redo ? past : future;
+        if (source.isEmpty()) return false;
+        editing = null;
+        HistoryEntry next = source.removeLast();
+        boolean replace = next.modelName != null;
+        target.addLast(new HistoryEntry(this, replace));
+        show(next.graph, next.focus, next.ids);
+        if (replace) {
+            name.reset(next.modelName);
+            dynamic.set(next.dynamic);
+            parameters = next.parameters;
+        }
+        return replace;
+    }
+
+    private void show(ModelGraph next, int focus, Set<Integer> ids) {
+        adjustment.set(null);
         graph.set(next);
-        select(focus, keep);
+        select(focus, ids);
         undoable.set(!past.isEmpty());
         redoable.set(!future.isEmpty());
     }

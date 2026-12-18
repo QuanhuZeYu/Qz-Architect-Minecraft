@@ -557,7 +557,9 @@ final class GraphCanvas implements SceneControl {
         boolean move = frame.gesture.mode == Mode.MOVE;
         int dx = move ? (int) frame.dx : 0;
         int dy = move ? (int) frame.dy : 0;
-        actions.select(focus, frame.ids, dx, dy);
+        // 多选中的节点可以直接拖动整组，原地松开才收为单选。
+        boolean single = move && !frame.moved && !frame.gesture.extend && !frame.gesture.keyboard;
+        actions.select(focus, single ? Collections.singleton(focus) : frame.ids, dx, dy);
         Camera view = frame.gesture.view;
         camera.set(new Camera(view.x, view.y, view.scale, current()));
     }

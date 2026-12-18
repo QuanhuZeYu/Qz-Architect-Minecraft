@@ -194,7 +194,10 @@ final class GraphWorkspace implements GraphCanvas.Actions {
         if (busy.get() || !(redo ? draft.redoable : draft.undoable).get()) return;
         canvas.cancel();
         feedback.set("");
-        draft.history(redo);
+        if (draft.history(redo)) {
+            canvas.resetView();
+            parameters.set(draft.parameters);
+        }
         showSelection();
     }
 
@@ -396,8 +399,8 @@ final class GraphWorkspace implements GraphCanvas.Actions {
             draft.cornerZ = 6;
             draft.surface.set(null);
         }
-        draft.dynamic.set(true);
         preset(graph, name);
+        draft.dynamic.set(true);
         if (graph.site().surface && draft.surface.get() == null) {
             draft.sampleSurface();
         }
@@ -405,10 +408,8 @@ final class GraphWorkspace implements GraphCanvas.Actions {
     }
 
     void install(ModelGraph graph, String name) {
-        draft.change(graph, GraphDraft.focus(graph));
-        draft.select(draft.selected.get(), Collections.singleton(draft.selected.get()));
+        draft.replace(graph, name);
         canvas.resetView();
-        draft.name.reset(name);
         mode(false);
     }
 

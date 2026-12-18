@@ -128,7 +128,10 @@ final class GraphInspector {
         if (node.group != null) editor.button(actions, "graph_unpack", () -> editor.unpack(id));
         if (node.op.readsVariable()) return;
         SceneEditState name = new SceneEditState(page.domain(), node.name);
-        field(root, name, () -> text("graph_alias"), value -> draft.edit(draft.graph.get().node(id).name(value), "name"));
+        field(root, name, () -> text("graph_alias"), value -> {
+            Node current = draft.graph.get().node(id);
+            if (!current.name.equals(value)) draft.edit(current.name(value), name);
+        });
     }
 
     private void resize(int id, int count) {
@@ -154,6 +157,7 @@ final class GraphInspector {
             if (state.accept(submission, submission.text)) {
                 editor.feedback.set("");
                 update.accept(submission.text);
+                if (submission.complete) draft.endEdit(state);
             }
         };
     }
@@ -227,7 +231,8 @@ final class GraphInspector {
             SceneEditState value = new SceneEditState(page.domain(), initial);
             SceneNode input = ui.inputEditor(value, editor.busy, submission(value, inputText -> {
                 Node current = draft.graph.get().node(node.id);
-                draft.edit(current.value(key, inputText.trim()), key);
+                String next = inputText.trim();
+                if (!current.value(key).equals(next)) draft.edit(current.value(key, next), value);
             }));
             // 标题和错误留给字段；图标只与输入框共用中线，窄窗也不拆行。
             cell.add(ui.numberBox(input, value, title, editor.busy, candidate -> candidate, (next, phase) ->
