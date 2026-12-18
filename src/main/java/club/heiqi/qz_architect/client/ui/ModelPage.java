@@ -416,7 +416,7 @@ final class ModelPage {
 
         private void sample(boolean adjust) {
             if (closed || !current() || busy.get()) return;
-            Interpretation[] palette = samples.palette();
+            Interpretation[] palette = samples.palette(draft.graph.get());
             ModelRecipe source = recipe(palette);
             SitePlacement.start(client, draft.name.text().get(), source, draft.dependencies(), palette,
                 input -> applySample(source, input), feedback::set, adjust ? parameters.start : null);
@@ -428,7 +428,7 @@ final class ModelPage {
                 feedback.set(ToolText.text("bounds"));
                 return;
             }
-            Interpretation[] palette = samples.palette();
+            Interpretation[] palette = samples.palette(draft.graph.get());
             ModelRecipe recipe = recipe(palette);
             // 独立换材保留原图要求清空的格位。多源拼接仍按节点编辑器的透明规则合成。
             boolean replacement = GraphPresets.replacesSingleCard(recipe.graph);

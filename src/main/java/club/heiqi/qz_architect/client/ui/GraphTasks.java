@@ -2,6 +2,7 @@ package club.heiqi.qz_architect.client.ui;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -9,6 +10,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 import club.heiqi.qz_architect.client.ClientRuntime;
+import club.heiqi.qz_architect.core.construction.ConstructionData.Interpretation;
 import club.heiqi.qz_architect.core.model.Geometry;
 import club.heiqi.qz_architect.core.model.ModelArchive;
 import club.heiqi.qz_architect.core.model.ModelCompiler;
@@ -34,9 +36,11 @@ final class GraphTasks implements AutoCloseable {
     private final ToolSession session;
     private final Path directory;
     private final GraphDraft draft;
+    private final ModelSamples samples;
     private final Signal<Boolean> busy;
     private final Signal<String> feedback;
     final Signal<Evaluation> result;
+    final Signal<GraphPreview.Input> preview;
     final ReadableSignal<Geometry> geometry;
     final Signal<Boolean> compiling;
     final Signal<Integer> failedNode;
@@ -46,14 +50,16 @@ final class GraphTasks implements AutoCloseable {
     private Runnable pending;
 
     GraphTasks(ScenePageContext page, ClientRuntime client, GraphDraft draft, ModelParameters site,
-        Signal<Boolean> busy, Signal<String> feedback) {
+        ModelSamples samples, Signal<Boolean> busy, Signal<String> feedback) {
         this.client = client;
         this.session = client.session();
         this.directory = client.imports.resolveSibling("models");
         this.draft = draft;
+        this.samples = samples;
         this.busy = busy;
         this.feedback = feedback;
         result = page.domain().signal(null);
+        preview = page.domain().signal(null);
         geometry = page.domain().computed(page.scope(), () -> result.get() == null ? null : result.get().geometry);
         compiling = page.domain().signal(true);
         failedNode = page.domain().signal(null);
@@ -65,6 +71,7 @@ final class GraphTasks implements AutoCloseable {
 
     private void refresh(ModelGraph graph, List<long[]> path) {
         long ticket = ++revision;
+        samples.bind(graph);
         int dx = draft.dx();
         int dz = draft.dz();
         ModelSurface surface = draft.surface.get();
@@ -72,13 +79,13 @@ final class GraphTasks implements AutoCloseable {
         problem.set("");
         failedNode.set(null);
         draft.evaluatedArc.set(null);
-        // 只移动或改名时，编译器会复用上次几何；保留原图，避免重读蓝图和重绘。
         compiling.set(true);
         pending = () -> {
             try {
                 Evaluation evaluation = compiler.evaluate(graph, path, dx, dz, surface);
                 client.post(() -> {
                     if (ticket != revision) return;
+                    updatePreview(graph, evaluation.geometry);
                     result.set(evaluation);
                     draft.evaluatedArc.set(evaluation.arc);
                     compiling.set(false);
@@ -86,6 +93,7 @@ final class GraphTasks implements AutoCloseable {
             } catch (RuntimeException error) {
                 client.post(() -> {
                     if (ticket != revision) return;
+                    preview.set(null);
                     result.set(null);
                     compiling.set(false);
                     if (error instanceof ModelCompiler.Problem) failedNode.set(((ModelCompiler.Problem) error).node);
@@ -94,6 +102,14 @@ final class GraphTasks implements AutoCloseable {
             }
         };
         worker.execute(pending);
+    }
+
+    private void updatePreview(ModelGraph graph, Geometry geometry) {
+        // 槽号只属于本次求值。复用几何时仍可能换了建材，二者都未变才沿用预览。
+        Interpretation[] palette = samples.palette(graph);
+        GraphPreview.Input previous = preview.get();
+        if (previous != null && previous.geometry == geometry && Arrays.equals(previous.palette, palette)) return;
+        preview.set(new GraphPreview.Input(geometry, palette));
     }
 
     void save(boolean bundle, Consumer<Path> saved) {

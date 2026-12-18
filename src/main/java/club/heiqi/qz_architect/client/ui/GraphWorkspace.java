@@ -59,13 +59,12 @@ final class GraphWorkspace implements GraphCanvas.Actions {
         this.draft = draft;
         this.site = site;
         this.samples = samples;
-        page.domain().effect(page.scope(), () -> samples.bind(draft.graph.get()));
         this.busy = busy;
         this.feedback = feedback;
         this.survey = survey;
         this.editPath = editPath;
         this.height = height;
-        this.tasks = new GraphTasks(page, client, draft, site, busy, feedback);
+        this.tasks = new GraphTasks(page, client, draft, site, samples, busy, feedback);
         variables = new GraphVariables(this);
         inspector = new GraphInspector(this);
         detail = page.domain().signal(Collections.emptyList());
@@ -85,7 +84,7 @@ final class GraphWorkspace implements GraphCanvas.Actions {
         right.bind(NodeBinding.value(() -> parameters.get() ? SceneNode.Axis.ROW : SceneNode.Axis.COLUMN,
             SceneNode::axis));
         body.add(right);
-        SceneNode preview = GraphPreview.create(page, tasks.geometry, client.session(), draft::dependencies,
+        SceneNode preview = GraphPreview.create(page, tasks.preview, client.session(), draft::dependencies,
             samples, tasks.previewError::set, client::post);
         SceneNode output = PanelStyle.full(PanelStyle.column());
         output.add(preview.bind(NodeBinding.value(() -> !hasIssue(), SceneNode::visible)));

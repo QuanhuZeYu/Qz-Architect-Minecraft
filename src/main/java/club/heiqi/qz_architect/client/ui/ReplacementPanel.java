@@ -15,6 +15,7 @@ import net.minecraft.entity.player.EntityPlayer;
 import club.heiqi.qz_architect.client.ClientRuntime;
 import club.heiqi.qz_architect.client.ui.ModelSamples.Sample;
 import club.heiqi.qz_architect.client.ui.PanelStyle.ActionStyle;
+import club.heiqi.qz_architect.core.construction.ConstructionData.Interpretation;
 import club.heiqi.qz_architect.core.library.BlueprintIdentity;
 import club.heiqi.qz_architect.core.library.BlueprintSummary;
 import club.heiqi.qz_architect.core.model.Geometry;
@@ -139,7 +140,8 @@ final class ReplacementPanel implements AutoCloseable {
             () -> !locked(), viewport::reset));
         SceneTooltip.attach(page, fit, () -> SceneTooltip.Content.text(text("replace_look")));
         ui.ellipsis(preview, previewError, true);
-        preview.add(GraphPreview.create(page, () -> original, session, Collections::emptyList, samples,
+        GraphPreview.Input input = new GraphPreview.Input(original, new Interpretation[0]);
+        preview.add(GraphPreview.create(page, () -> input, session, Collections::emptyList, samples,
             previewError::set, client::post, viewport, this::style));
         stage.add(ui.workspace(preview).size(Size.fill(1), Size.fill(3)));
         stage.add(sources());

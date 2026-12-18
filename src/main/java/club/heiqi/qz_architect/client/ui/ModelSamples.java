@@ -91,7 +91,6 @@ final class ModelSamples {
     final BlockCatalog catalog = new BlockCatalog(this);
     private final List<Sample> samples = new ArrayList<>();
     private final Map<String, Map<SemanticValue, Sample>> known = new HashMap<>();
-    private final Signal<ModelGraph> parameters;
     private final Signal<Integer> revision;
     private int labelRevision = -1;
     private int labelResources = -1;
@@ -104,7 +103,6 @@ final class ModelSamples {
     private final Sample fallback;
 
     ModelSamples(ReactiveDomain domain, EntityPlayer player, MovingObjectPosition hit) {
-        parameters = domain.signal(null);
         revision = domain.signal(0);
         ForgeBlockContent host = ForgeBlockContent.snapshot();
         if (hit != null && hit.typeOfHit == MovingObjectPosition.MovingObjectType.BLOCK) {
@@ -273,7 +271,6 @@ final class ModelSamples {
             if (node.op.storesBlock()) resolve(node.parameter);
         }
         for (ModelGraph.Node node : graph.materialParameters.keySet()) resolve(node.parameter);
-        parameters.set(graph);
     }
 
     Sample current(ModelGraph.Node source) {
@@ -289,9 +286,7 @@ final class ModelSamples {
         return sample == null ? null : sample.material;
     }
 
-    Interpretation[] palette() {
-        ModelGraph graph = parameters.get();
-        if (graph == null) return new Interpretation[0];
+    Interpretation[] palette(ModelGraph graph) {
         int size = imported.size();
         for (int index : graph.materialParameters.values()) size = Math.max(size, index + 1);
         Interpretation[] result = new Interpretation[size];

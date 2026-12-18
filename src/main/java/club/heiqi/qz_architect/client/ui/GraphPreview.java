@@ -65,6 +65,16 @@ final class GraphPreview implements AutoCloseable {
     private Angle angle = Angle.HOME;
     private Style style = Style.ORIGINAL;
 
+    static final class Input {
+        final Geometry geometry;
+        final Interpretation[] palette;
+
+        Input(Geometry geometry, Interpretation[] palette) {
+            this.geometry = geometry;
+            this.palette = palette;
+        }
+    }
+
     static final class Style {
         static final Style ORIGINAL = new Style(Collections.emptyMap(), null, null);
         final Map<Sample, Sample> changes;
@@ -88,12 +98,12 @@ final class GraphPreview implements AutoCloseable {
         caption = page.domain().signal(() -> ToolText.trackedText("graph_preview_idle"));
     }
 
-    static SceneNode create(ScenePageContext page, ReadableSignal<Geometry> geometry,
+    static SceneNode create(ScenePageContext page, ReadableSignal<Input> input,
         ToolSession session, Supplier<List<Path>> dependencies, ModelSamples samples, Consumer<String> issue, Executor main) {
-        return create(page, geometry, session, dependencies, samples, issue, main, null, null);
+        return create(page, input, session, dependencies, samples, issue, main, null, null);
     }
 
-    static SceneNode create(ScenePageContext page, ReadableSignal<Geometry> geometry,
+    static SceneNode create(ScenePageContext page, ReadableSignal<Input> input,
         ToolSession session, Supplier<List<Path>> dependencies, ModelSamples samples, Consumer<String> issue, Executor main,
         MaterialViewport viewport, ReadableSignal<Style> style) {
         GraphPreview preview = new GraphPreview(page, session, dependencies, issue, main, viewport);
@@ -101,8 +111,7 @@ final class GraphPreview implements AutoCloseable {
         SceneAppearance appearance = new SceneAppearance(page, page.theme());
         page.domain().effect(owner, () -> {
             ToolText.track();
-            Interpretation[] palette = viewport == null ? samples.palette() : new Interpretation[0];
-            preview.request(geometry.get(), appearance.colors.get(), palette, samples);
+            preview.request(input.get(), appearance.colors.get(), samples);
         });
         ReadableSignal<String> label = page.domain().computed(owner, () -> preview.caption.get().get());
         SceneNode column = PanelStyle.full(PanelStyle.column()).padding(6).own(appearance.scope).own(preview).own(owner);
@@ -124,12 +133,12 @@ final class GraphPreview implements AutoCloseable {
         return column;
     }
 
-    private void request(Geometry geometry, SceneAppearance.Palette colors, Interpretation[] palette, ModelSamples samples) {
+    private void request(Input input, SceneAppearance.Palette colors, ModelSamples samples) {
         long ticket = ++revision;
         comparison = null;
         swatches = new BlockSwatches();
         worker.getQueue().clear();
-        if (geometry == null) {
+        if (input == null) {
             image.set(BLANK);
             caption.set(() -> ToolText.trackedText("graph_preview_idle"));
             main.execute(() -> {
@@ -139,16 +148,16 @@ final class GraphPreview implements AutoCloseable {
         }
         caption.set(() -> ToolText.trackedText("graph_preview_loading"));
         List<Path> archives = dependencies.get();
-        worker.execute(() -> render(geometry, colors, archives, palette, samples, () -> revision == ticket));
+        worker.execute(() -> render(input, colors, archives, samples, () -> revision == ticket));
     }
 
-    private void render(Geometry geometry, SceneAppearance.Palette colors, List<Path> archives, Interpretation[] palette,
+    private void render(Input input, SceneAppearance.Palette colors, List<Path> archives,
         ModelSamples samples, BooleanSupplier active) {
         GraphPreviewRaster result;
         try (ModelFiles files = new ModelFiles(session::cardFile, archives, active);
             ModelSources sources = new ModelSources(files, active, GraphDraft::transparent)) {
-            sources.palette(palette);
-            result = GraphPreviewRaster.read(geometry, sources, active, viewport != null);
+            sources.palette(input.palette);
+            result = GraphPreviewRaster.read(input.geometry, sources, active, viewport != null);
         } catch (IOException | RuntimeException failure) {
             main.execute(() -> {
                 if (!active.getAsBoolean()) return;

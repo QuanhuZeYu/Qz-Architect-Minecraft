@@ -626,7 +626,7 @@ final class LibraryBrowser implements AutoCloseable {
                     bindings.bind(recipe.graph);
                     long[] origin = adjust ? ModelPage.adjustmentOrigin(ToolReach.hit(Minecraft.getMinecraft()), target)
                         : null;
-                    SitePlacement.start(client, card.name, recipe, archives, bindings.palette(), null,
+                    SitePlacement.start(client, card.name, recipe, archives, bindings.palette(recipe.graph), null,
                         LibraryBrowser.this::failRoute, origin);
                 } catch (RuntimeException invalid) {
                     failRoute(invalid.getMessage());
