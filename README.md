@@ -2,17 +2,17 @@
 
 把建筑保存成一张带预览图的 PNG，带到另一个存档，先对照投影，再决定怎么建。也可以直接画道路、铺地板，或用几何节点做可重复编辑的模型。
 
-**Minecraft 1.7.10 · Forge · GTNH 2.9.0**　|　[0.1.0-beta1 更新说明](.changelogs/0.1.0-beta1.md) · [下载主模组](https://github.com/QuanhuZeYu/Qz-Architect-Minecraft/releases) · [选装扩展](https://github.com/QuanhuZeYu/Qz-Architect-GTNH)
+**Minecraft 1.7.10 · Forge · GTNH 2.9.0**　|　[0.1.0-beta2 更新说明](.changelogs/0.1.0-beta2.md) · [下载主模组](https://github.com/QuanhuZeYu/Qz-Architect-Minecraft/releases) · [选装扩展](https://github.com/QuanhuZeYu/Qz-Architect-GTNH)
 
 [安装](#安装) · [第一次使用](#第一次使用) · [材料与施工](#材料与施工) · [参数建模](#参数建模) · [蓝图文件](#蓝图文件) · [独立服务器](#独立服务器)
 
 ## 安装
 
-首个 Beta 的配套版本如下。若发行页还没有对应版本，请等配套发布，旧版 UILib beta5 不能替代。关闭游戏再把所需文件放进当前实例的 `mods`，建议先在新存档试用。
+beta2 的配套版本如下。若发行页还没有对应版本，请等配套发布，旧版 UILib beta5 不能替代。关闭游戏再把所需文件放进当前实例的 `mods`，建议先在新存档试用。
 
 | 需要什么 | 安装方法 |
 | --- | --- |
-| 建筑师主模组 | `qz_architect-0.1.0-beta1.jar`，已内置建筑师核心 |
+| 建筑师主模组 | `qz_architect-0.1.0-beta2.jar`，已内置建筑师核心 |
 | [UILib 5.0.0-beta6](https://github.com/QuanhuZeYu/Qz-UILib/releases) | 选 Forge 1.7.10 完整 ZIP。先移出旧版 UILib，再把 ZIP 内的 **全部 JAR** 一起装入 |
 | [UniMixins 0.3.1](https://github.com/LegacyModdingMC/UniMixins/releases/tag/0.3.1) | 只保留一份 `+unimixins-all-1.7.10-0.3.1.jar` |
 | GTNH 2.9.0 或 LWJGL3 环境 | 另装 [UILib Compat 1.0.0-beta4](https://github.com/QuanhuZeYu/Qz-UILib-Compat/releases)，替换旧版 Compat |
