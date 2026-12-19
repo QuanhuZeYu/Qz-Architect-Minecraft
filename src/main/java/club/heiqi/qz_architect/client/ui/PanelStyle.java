@@ -481,7 +481,7 @@ final class PanelStyle {
     void titleBar(SceneNode panel, ReadableSignal<String> title, ReadableSignal<String> subtitle,
         SceneNode tools, Runnable close) {
         SceneNode header = inset(column());
-        panel.add(header);
+        panel.add(appearance.panel(header, PanelSurface.toolbarBackground(appearance, opacity), () -> 0));
         SceneNode top = bar(header);
         if (tool != null) top.add(tool.node(page, appearance));
         SceneNode titles = cell(top).gap(2);

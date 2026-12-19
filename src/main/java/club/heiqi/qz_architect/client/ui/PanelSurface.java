@@ -24,13 +24,14 @@ final class PanelSurface {
         return card(appearance, content, opacity, true);
     }
 
-    /** 画布下的工具与提示沿用面板底色，不透明时省去这一层。 */
-    static SceneNode toolbar(SceneAppearance appearance, SceneNode content, ReadableSignal<Integer> opacity) {
-        return appearance.card(content, () -> {
+    /** 标题与画布工具栏沿用面板底色，面板不透明时省去这一层。 */
+    static ReadableSignal<Integer> toolbarBackground(SceneAppearance appearance, ReadableSignal<Integer> opacity) {
+        return () -> {
             SceneAppearance.Palette colors = appearance.colors.get();
-            if (!colors.source.workbench || opacity.get() == 100) return 0;
-            return textBackground(colors.background, opacity.get());
-        }, () -> 0);
+            int percent = opacity.get();
+            if (!colors.source.workbench || percent == 100) return 0;
+            return textBackground(colors.background, percent);
+        };
     }
 
     private static SceneNode card(SceneAppearance appearance, SceneNode content, ReadableSignal<Integer> opacity,

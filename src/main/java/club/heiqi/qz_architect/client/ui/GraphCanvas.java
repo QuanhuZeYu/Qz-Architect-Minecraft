@@ -120,7 +120,8 @@ final class GraphCanvas implements SceneControl {
         bar.add(EditorTool.FRAME.button(page, ui, command(this::frameSelection), () -> false));
         bar.add(EditorTool.FIT.button(page, ui, command(this::fit), () -> false));
         root = PanelStyle.full(PanelStyle.column()).gap(2).own(ui.scope)
-            .add(target.size(Size.fill(1), Size.fill(1))).add(PanelSurface.toolbar(ui, bar, opacity));
+            .add(target.size(Size.fill(1), Size.fill(1)))
+            .add(ui.card(bar, PanelSurface.toolbarBackground(ui, opacity), () -> 0));
     }
 
     private SceneCommand command(Runnable action) {
