@@ -4,22 +4,16 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
-import java.util.function.BiConsumer;
-import java.util.function.Consumer;
 
-import club.heiqi.qz_architect.client.ClientRuntime;
-import club.heiqi.qz_architect.client.ModelSurvey;
 import club.heiqi.qz_architect.client.ui.PanelStyle.ActionStyle;
 import club.heiqi.qz_architect.core.model.Bounds;
 import club.heiqi.qz_architect.core.model.Geometry;
 import club.heiqi.qz_architect.core.model.ModelCompiler.Evaluation;
 import club.heiqi.qz_architect.core.model.ModelGraph;
 import club.heiqi.qz_architect.core.model.ModelGraph.Node;
-import club.heiqi.qz_architect.core.model.ModelGraph.Pin;
 import club.heiqi.qz_architect.core.model.ModelGroups;
 import club.heiqi.qz_architect.core.model.ModelOp;
 import club.heiqi.qz_architect.core.model.ModelOp.Socket;
-import club.heiqi.qz_architect.core.model.ModelReplacements;
 import club.heiqi.uilib.ui.reactive.Signal;
 import club.heiqi.uilib.ui.scene.control.SceneCommand;
 import club.heiqi.uilib.ui.scene.control.SceneTooltip;
@@ -29,10 +23,11 @@ import club.heiqi.uilib.ui.scene.node.SceneNode;
 import club.heiqi.uilib.ui.scene.runtime.NodeBinding;
 
 /** 节点视图与参数视图只切换呈现；两者共享图、编辑历史和同一次求值。 */
-final class GraphWorkspace implements GraphCanvas.Actions {
+final class GraphWorkspace implements GraphCanvas.Actions, GraphLabels {
     final ScenePageContext page;
     final PanelStyle ui;
-    final ClientRuntime client;
+    final GraphPort port;
+    final GraphPort.Site world;
     final GraphDraft draft;
     final GraphTasks tasks;
     final ModelParameters site;
@@ -40,33 +35,27 @@ final class GraphWorkspace implements GraphCanvas.Actions {
     final GraphVariables variables;
     final Signal<Boolean> busy;
     final Signal<String> feedback;
-    final Consumer<Boolean> survey;
-    private final Consumer<ModelSurvey.PathEdit> editPath;
     private final GraphCanvas canvas;
     private SceneNode focusAfterMount;
     private final Signal<List<SceneNode>> detail;
     private final Signal<Boolean> parameters;
-    private final int height;
-    private final GraphInspector inspector;
+    final GraphInspector inspector;
 
-    GraphWorkspace(ScenePageContext page, PanelStyle ui, ClientRuntime client, GraphDraft draft,
+    GraphWorkspace(ScenePageContext page, PanelStyle ui, GraphPort port, GraphDraft draft,
         ModelParameters site, ModelSamples samples, Signal<Boolean> busy, Signal<String> feedback,
-        Signal<Integer> progress, int height, BiConsumer<Geometry, String> publish, Consumer<Boolean> survey,
-        Consumer<ModelSurvey.PathEdit> editPath, Consumer<Boolean> sample, SceneNode panel) {
+        SceneNode panel) {
         this.page = page;
         this.ui = ui;
-        this.client = client;
+        this.port = port;
         this.draft = draft;
         this.site = site;
         this.samples = samples;
         this.busy = busy;
         this.feedback = feedback;
-        this.survey = survey;
-        this.editPath = editPath;
-        this.height = height;
-        this.tasks = new GraphTasks(page, client, draft, site, samples, busy, feedback);
+        this.tasks = new GraphTasks(page, port, draft, site, samples, busy, feedback);
         variables = new GraphVariables(this);
         inspector = new GraphInspector(this);
+        world = port.site(this);
         detail = page.domain().signal(Collections.emptyList());
         parameters = page.domain().signal(draft.parameters);
         SceneNode workspace = ui.inset(PanelStyle.full(PanelStyle.column())).gap(6);
@@ -77,15 +66,17 @@ final class GraphWorkspace implements GraphCanvas.Actions {
         body.add(canvas.root.bind(NodeBinding.value(() -> !parameters.get(), SceneNode::visible))
             .size(Size.fill(3), Size.fill(1)));
         SceneNode right = PanelStyle.full(PanelStyle.column()).gap(6).bind(NodeBinding.value(() -> {
+            if (parameters.get()) return Size.fill(1);
             int width = PanelStyle.panelWidth(page);
-            return parameters.get() ? Size.fill(1) : Size.fixed(Math.min(width / 2,
-                Math.max(width / 4, PanelStyle.em(page) * 23)));
+            int em = PanelStyle.em(page);
+            int preferred = Math.max(20 * em, Math.min(23 * em, width * 3 / 8));
+            return Size.fixed(Math.min(width / 2, Math.max(width / 4, preferred)));
         }, (node, width) -> node.size(width, Size.fill(1))));
         right.bind(NodeBinding.value(() -> parameters.get() ? SceneNode.Axis.ROW : SceneNode.Axis.COLUMN,
             SceneNode::axis));
         body.add(right);
-        SceneNode preview = GraphPreview.create(page, tasks.preview, client.session(), draft::dependencies,
-            samples, tasks.previewError::set, client::post);
+        SceneNode preview = GraphPreview.create(page, tasks.preview, port::cardFile, draft::dependencies,
+            samples, tasks.previewError::set, port::post);
         SceneNode output = PanelStyle.full(PanelStyle.column());
         output.add(preview.bind(NodeBinding.value(() -> !hasIssue(), SceneNode::visible)));
         output.add(issuePanel());
@@ -95,29 +86,16 @@ final class GraphWorkspace implements GraphCanvas.Actions {
         }, (node, size) -> node.size(Size.fill(1), size))));
         right.add(ui.workspace(PanelStyle.full(PanelStyle.column()).bind(NodeBinding.ownedChildren(detail))));
         SceneNode footer = ui.footer(panel);
-        ui.progress(footer, "blueprint_upload", progress);
-        SceneNode actions = ui.bar(footer);
-        ui.ellipsis(PanelStyle.cell(actions), this::status, false);
-        ui.button(actions, () -> text("site_try"), ActionStyle.STANDARD,
-            SceneCommand.of(() -> !busy.get() && valid(), () -> sample.accept(false)))
-            .bind(NodeBinding.value(() -> draft.graph.get().site().supported(), SceneNode::visible));
-        ui.button(actions, () -> text("site_adjust"), ActionStyle.STANDARD,
-            SceneCommand.of(() -> !busy.get() && valid(), () -> sample.accept(true)));
-        ui.button(actions, () -> {
-            if (draft.dynamic.get() && draft.graph.get().site().supported()) {
-                boolean road = draft.graph.get().site().path;
-                if (draft.variant) return text(road ? "graph_save_route_copy" : "site_save_copy");
-                return text(road ? "graph_save_route" : "site_save");
-            }
-            return text(draft.variant ? "graph_save_variant" : "model_preview");
-        }, ActionStyle.PRIMARY,
-            SceneCommand.of(() -> !busy.get() && valid(), () -> {
-                String name = draft.name.text().get().trim();
-                publish.accept(tasks.geometry.get(), name.isEmpty() ? text("graph_editor") : name);
-            }));
-        if (draft.showPoints) {
+        if (world != null) {
+            world.footer(footer);
+        } else {
+            SceneNode actions = ui.bar(footer);
+            ui.ellipsis(PanelStyle.cell(actions), this::status, false);
+            ui.button(actions, () -> text("graph_bundle"), ActionStyle.PRIMARY, command(() -> inspector.save(true)));
+        }
+        if (world != null && draft.showPoints) {
             draft.showPoints = false;
-            inspector.editPoints();
+            world.editPoints();
         } else {
             showSelection();
         }
@@ -134,9 +112,10 @@ final class GraphWorkspace implements GraphCanvas.Actions {
         ui.strong(content, () -> text(needsPoints() ? "graph_path_missing" : "graph_preview_failed"), 1);
         ui.text(content, this::issue, true);
         SceneNode actions = ui.actions(content);
-        ui.button(actions, () -> text("site_choose_points"), ActionStyle.STANDARD,
-            command(() -> survey.accept(true)))
-            .bind(NodeBinding.value(this::needsPoints, SceneNode::visible));
+        if (world != null) {
+            ui.button(actions, () -> text("site_choose_points"), ActionStyle.STANDARD, command(world::choosePoints))
+                .bind(NodeBinding.value(this::needsPoints, SceneNode::visible));
+        }
         ui.button(actions, () -> text("graph_locate"), ActionStyle.STANDARD, command(() -> {
             Integer id = tasks.failedNode.get();
             if (id != null) locate(id);
@@ -146,7 +125,7 @@ final class GraphWorkspace implements GraphCanvas.Actions {
 
     private boolean needsPoints() {
         Integer failed = tasks.failedNode.get();
-        return failed != null && draft.graph.get().nodes.stream()
+        return world != null && failed != null && draft.graph.get().nodes.stream()
             .anyMatch(node -> node.id == failed && node.op == ModelOp.PATH) && site.points.get().size() < 2;
     }
 
@@ -163,7 +142,7 @@ final class GraphWorkspace implements GraphCanvas.Actions {
         tool(bar, "graph_outline", "Ctrl F", () -> search(false));
         button(bar, "graph_presets", inspector::presets);
         button(bar, "graph_assets", inspector::assets);
-        button(bar, "graph_site", inspector::site);
+        if (world != null) button(bar, "graph_site", world::show);
         SceneNode history = ui.tabs(bar);
         ui.tool(history, EditorTool.UNDO, SceneCommand.of(() -> !busy.get() && draft.undoable.get(), () -> history(false)));
         ui.tool(history, EditorTool.REDO, SceneCommand.of(() -> !busy.get() && draft.redoable.get(), () -> history(true)));
@@ -201,10 +180,6 @@ final class GraphWorkspace implements GraphCanvas.Actions {
         showSelection();
     }
 
-    void editPath(ModelSurvey.PathEdit edit) {
-        editPath.accept(edit);
-    }
-
     void mode(boolean parameterView) {
         canvas.cancel();
         draft.parameters = parameterView;
@@ -212,21 +187,15 @@ final class GraphWorkspace implements GraphCanvas.Actions {
         showSelection();
     }
 
-    private boolean valid() {
-        Geometry geometry = tasks.geometry.get();
-        return !tasks.compiling.get() && geometry != null && GraphDraft.fits(geometry.bounds, site.start, height)
-            && tasks.previewError.get().isEmpty();
-    }
-
-    private String status() {
+    String status() {
         if (draft.graph.get().site().surface && !draft.surfaceProblem.get().isEmpty()) {
             return draft.surfaceProblem.get();
         }
-        if (hasIssue()) return "";
         if (!feedback.get().isEmpty()) return feedback.get();
+        if (hasIssue()) return "";
         Geometry geometry = tasks.geometry.get();
         if (geometry == null) return text("graph_preview_loading");
-        if (!GraphDraft.fits(geometry.bounds, site.start, height)) return text("bounds");
+        if (world != null && !world.fits(geometry.bounds)) return text("bounds");
         Bounds b = geometry.bounds;
         String size = text("size", b.sizeX(), b.sizeY(), b.sizeZ());
         Evaluation output = tasks.result.get();
@@ -237,12 +206,9 @@ final class GraphWorkspace implements GraphCanvas.Actions {
         return draft.graph.get().site().path && path > 1 ? size + "   ·   " + text("model_points", path) : size;
     }
 
-    static String text(String key, Object... args) {
-        return ToolText.trackedText(key, args);
-    }
-
-    static String operation(ModelOp op) {
-        return text("graph_op_" + op.name().toLowerCase(Locale.ROOT));
+    @Override
+    public String text(String key, Object... args) {
+        return ui.text.text(key, args);
     }
 
     @Override
@@ -258,17 +224,15 @@ final class GraphWorkspace implements GraphCanvas.Actions {
         return nodeTitle(node);
     }
 
-    static String nodeTitle(Node node) {
-        if (!node.name.isEmpty()) return node.name;
-        if (node.card != null) return node.card.name;
-        return operation(node.op);
-    }
-
     @Override
     public String port(Node node, Socket socket) {
         if (socket.kind == ModelOp.Kind.MATERIAL && node.group == null && (node.op == ModelOp.ROAD
-            || node.op == ModelOp.FLOOR)) return GraphValues.role(node, socket.key);
+            || node.op == ModelOp.FLOOR)) return text(GraphValues.roleKey(node, socket.key));
         return portLabel(node, socket);
+    }
+
+    boolean pending() {
+        return focusAfterMount != null || variables.pending();
     }
 
     void poll() {
@@ -283,31 +247,6 @@ final class GraphWorkspace implements GraphCanvas.Actions {
 
     void focus(SceneNode node) {
         focusAfterMount = node;
-    }
-
-    private static String portLabel(Node node, Socket socket) {
-        if (node.op == ModelOp.REPLACE && socket.kind == ModelOp.Kind.MATERIAL) {
-            for (int i = 0; i < ModelReplacements.count(node); i++) {
-                if (ModelReplacements.from(i).equals(socket.key)) return text("material_from", i + 1);
-                if (ModelReplacements.to(i).equals(socket.key)) return text("material_to", i + 1);
-            }
-        }
-        if (socket.key.equals("b")) {
-            if (node.op == ModelOp.MODULO || node.op == ModelOp.DIVIDE) return text("graph_divisor");
-            if (node.op == ModelOp.EQUAL) return text("graph_target");
-        }
-        if (node.group != null) {
-            for (Pin pin : node.group.exposed) {
-                if (pin.key().equals(socket.key)) return pinLabel(node.group, pin);
-            }
-        }
-        return text("graph_port_" + socket.key);
-    }
-
-    static String pinLabel(ModelGraph graph, Pin pin) {
-        if (!pin.name.isEmpty() && !pin.name.equals(pin.port)) return pin.name;
-        Node node = graph.node(pin.node);
-        return portLabel(node, node.socket(pin.port));
     }
 
     SceneCommand command(Runnable action) {
@@ -392,21 +331,6 @@ final class GraphWorkspace implements GraphCanvas.Actions {
         showSelection();
     }
 
-    void installSite(ModelGraph graph, String name) {
-        // 给未选过对角的新草稿提供一个可直接预览的样例。已选的点、材料和地形沿用草稿。
-        if (draft.cornerX == 0 && draft.cornerZ == 0 && !graph.site().points && !graph.site().path) {
-            draft.cornerX = 8;
-            draft.cornerZ = 6;
-            draft.surface.set(null);
-        }
-        preset(graph, name);
-        draft.dynamic.set(true);
-        if (graph.site().surface && draft.surface.get() == null) {
-            draft.sampleSurface();
-        }
-        mode(true);
-    }
-
     void install(ModelGraph graph, String name) {
         draft.replace(graph, name);
         canvas.resetView();
@@ -446,8 +370,9 @@ final class GraphWorkspace implements GraphCanvas.Actions {
         String value = node.value(socket.key);
         if (value == null) return null;
         if (socket.kind == ModelOp.Kind.BOOLEAN) return text("1".equals(value) ? "variable_on" : "variable_off");
-        if (socket.key.equals("curve")) return text("model_curve_" + PathControls.form(value).name().toLowerCase(Locale.ROOT));
-        return GraphInspector.choice(socket.key, value);
+        String input = GraphLabels.inputKey(node, socket.key);
+        if (input.equals("curve")) return text("model_curve_" + PathControls.form(value).name().toLowerCase(Locale.ROOT));
+        return choice(input, value);
     }
 
     private String blockName(ModelSamples.Sample sample) {

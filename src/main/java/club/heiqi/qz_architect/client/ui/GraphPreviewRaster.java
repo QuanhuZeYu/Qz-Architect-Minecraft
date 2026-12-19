@@ -40,9 +40,9 @@ final class GraphPreviewRaster {
         cells = new short[nx * ny * nz];
     }
 
-    String description() {
-        if (nx == sx && ny == sy && nz == sz) return ToolText.trackedText("graph_preview_count", hits);
-        return ToolText.trackedText("graph_preview_sample", cells.length, hits);
+    String description(PanelText labels) {
+        if (nx == sx && ny == sy && nz == sz) return labels.text("graph_preview_count", hits);
+        return labels.text("graph_preview_sample", cells.length, hits);
     }
 
     Map<Appearance, Integer> materials() {

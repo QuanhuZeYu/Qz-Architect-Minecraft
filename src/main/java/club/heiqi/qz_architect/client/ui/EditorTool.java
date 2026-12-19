@@ -56,8 +56,9 @@ enum EditorTool {
             new SceneStroke(1.9, SceneStroke.Cap.ROUND, SceneStroke.Join.ROUND, 4));
     }
 
-    SceneNode button(ScenePageContext page, SceneAppearance ui, SceneCommand command, ReadableSignal<Boolean> active) {
-        ReadableSignal<String> name = () -> ToolText.trackedText(key);
+    SceneNode button(ScenePageContext page, SceneAppearance ui, PanelText labels, SceneCommand command,
+        ReadableSignal<Boolean> active) {
+        ReadableSignal<String> name = () -> labels.text(key);
         SceneNode glyph = SceneVector.create(page, () -> icon, () -> 0, () -> {
             SceneAppearance.Palette palette = ui.colors.get();
             if (!command.executable().get()) return palette.border;

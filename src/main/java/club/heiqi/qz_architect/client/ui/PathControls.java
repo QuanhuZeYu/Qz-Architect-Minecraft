@@ -29,7 +29,7 @@ final class PathControls {
         SceneNode row = ui.actions(controls);
         for (Form form : Form.values()) {
             String key = "model_curve_" + form.name().toLowerCase(Locale.ROOT);
-            ui.choice(row, () -> ToolText.trackedText(key), () -> current.get() == form,
+            ui.choice(row, () -> ui.text.text(key), () -> current.get() == form,
                 SceneCommand.of(() -> !busy.get(), () -> {
                     if (current.get() != form) select.accept(form);
                 }));
@@ -37,11 +37,11 @@ final class PathControls {
         ui.text(parent, () -> {
             switch (current.get()) {
                 case ARC:
-                    return ToolText.trackedText("model_curve_arc_hint");
+                    return ui.text.text("model_curve_arc_hint");
                 case SMOOTH:
-                    return ToolText.trackedText("model_curve_smooth_hint");
+                    return ui.text.text("model_curve_smooth_hint");
                 default:
-                    return ToolText.trackedText("graph_path_loop_hint");
+                    return ui.text.text("graph_path_loop_hint");
             }
         }, true);
     }

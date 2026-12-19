@@ -44,6 +44,7 @@ val commonUilibVersion = project.property("uilibVersion").toString()
 val desktopUilibVersion = findProperty("uilibPlatformVersion")?.toString() ?: commonUilibVersion
 dependencies {
     add(desktop.implementationConfigurationName, "asia.quanhuzeyu.uilib:desktop:$desktopUilibVersion")
+    // 实例示例的背包格使用 MinecraftInventory。节点编辑器只依赖桌面与通用场景组件。
     add(
         desktop.implementationConfigurationName,
         "asia.quanhuzeyu.uilib:minecraft-host:${findProperty("uilibHostVersion") ?: commonUilibVersion}:development-java8"
@@ -69,13 +70,16 @@ tasks.register("desktopCheck") {
 }
 tasks.register<JavaExec>("desktopGallery") {
     group = "application"
-    description = "打开 Architect 桌面广场：位置圆盘、实例工作面与共享设置"
+    description = "打开建筑师桌面工作台，编辑几何节点、查看实例示例和共享设置"
     classpath = desktop.runtimeClasspath
     mainClass.set("club.heiqi.qz_architect.client.ui.ArchitectDesktop")
     javaLauncher.set(javaToolchains.launcherFor {
         languageVersion.set(JavaLanguageVersion.of(21))
     })
     jvmArgs("-Dfile.encoding=UTF-8", "-Xmx1g")
+    // 用户模型不能随 clean 一起删除。桌面运行时缓存仍归 build。
+    val models = providers.gradleProperty("architectModels").getOrElse("run/architect-desktop/models")
+    systemProperty("architect.models", project.file(models).absolutePath)
     val directory = layout.buildDirectory.dir("architect-desktop").get().asFile
     workingDir(directory)
     doFirst { directory.mkdirs() }

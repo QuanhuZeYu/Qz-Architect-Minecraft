@@ -39,11 +39,9 @@ import club.heiqi.uilib.ui.scene.runtime.NodeBinding;
 import club.heiqi.uilib.ui.scene.semantics.SceneSemantics;
 import club.heiqi.uilib.ui.scene.text.SceneTextMeasurer;
 
-import static club.heiqi.qz_architect.client.ui.GraphWorkspace.text;
-
 /** 图和选区由工作台持有；画布只保留视口与尚未提交的手势。 */
 final class GraphCanvas implements SceneControl {
-    interface Actions {
+    interface Actions extends PanelText {
         void select(int id, Set<Integer> ids, int dx, int dy);
         void search(boolean add);
         void history(boolean redo);
@@ -112,13 +110,13 @@ final class GraphCanvas implements SceneControl {
             .bind(shortcuts());
         SceneNode target = SceneDroppable.create(page, variables.drag, GraphVariables.CANVAS, surface);
         SceneNode bar = SceneAppearance.row(2);
-        bar.add(EditorTool.BOX.button(page, ui, command(this::toggleBox), boxTool));
-        bar.add(EditorTool.ALL.button(page, ui, command(this::selectAll), () -> false));
-        bar.add(EditorTool.SNAP.button(page, ui, command(() -> snapping.set(!snapping.get())), snapping));
+        bar.add(EditorTool.BOX.button(page, ui, actions, command(this::toggleBox), boxTool));
+        bar.add(EditorTool.ALL.button(page, ui, actions, command(this::selectAll), () -> false));
+        bar.add(EditorTool.SNAP.button(page, ui, actions, command(() -> snapping.set(!snapping.get())), snapping));
         bar.add(new SceneNode().size(Size.fixed(6), Size.natural()));
         bar.add(ui.ellipsis(this::hint, .9f, true).size(Size.fill(1), Size.natural()));
-        bar.add(EditorTool.FRAME.button(page, ui, command(this::frameSelection), () -> false));
-        bar.add(EditorTool.FIT.button(page, ui, command(this::fit), () -> false));
+        bar.add(EditorTool.FRAME.button(page, ui, actions, command(this::frameSelection), () -> false));
+        bar.add(EditorTool.FIT.button(page, ui, actions, command(this::fit), () -> false));
         root = PanelStyle.full(PanelStyle.column()).gap(2).own(ui.scope)
             .add(target.size(Size.fill(1), Size.fill(1)))
             .add(ui.card(bar, PanelSurface.toolbarBackground(ui, opacity), () -> 0));
@@ -147,34 +145,34 @@ final class GraphCanvas implements SceneControl {
         Hit source = activePort();
         if (source != null) {
             Hit target = current != null ? current.target : hover.get();
-            if (target == null || source.same(target)) return text("graph_link_hint");
-            if (!source.compatible(target)) return text("graph_link_invalid");
+            if (target == null || source.same(target)) return actions.text("graph_link_hint");
+            if (!source.compatible(target)) return actions.text("graph_link_invalid");
             Hit input = source.part == Part.INPUT ? source : target;
-            return text(input.linked() ? "graph_link_replace" : "graph_link_ready", actions.port(input.node, input.socket()));
+            return actions.text(input.linked() ? "graph_link_replace" : "graph_link_ready", actions.port(input.node, input.socket()));
         }
         if (current != null) {
             switch (current.gesture.mode) {
                 case MOVE:
-                    return text("graph_moving", current.ids.size(), Math.round(current.dx), Math.round(current.dy));
+                    return actions.text("graph_moving", current.ids.size(), Math.round(current.dx), Math.round(current.dy));
                 case BOX:
-                    return text("graph_marked", current.ids.size());
+                    return actions.text("graph_marked", current.ids.size());
                 case CLEAR:
-                    return text("graph_unlink_hint");
+                    return actions.text("graph_unlink_hint");
                 default:
                     break;
             }
         }
-        if (boxTool.get()) return text("graph_box_hint");
+        if (boxTool.get()) return actions.text("graph_box_hint");
         Hit hit = hover.get();
         if (hit != null) {
-            if (hit.part == Part.CLEAR) return text("graph_unlink_hint");
-            if (hit.port()) return text("graph_port_hint");
+            if (hit.part == Part.CLEAR) return actions.text("graph_unlink_hint");
+            if (hit.port()) return actions.text("graph_port_hint");
         }
         int count = draft.selection.get().size();
-        if (count > 1) return text("graph_selection_hint", count);
+        if (count > 1) return actions.text("graph_selection_hint", count);
         Camera view = camera.get();
         String scale = view == null ? "" : Math.round(view.scale * 100) + "%   ";
-        return scale + text(hit == null ? "graph_canvas_hint" : "graph_node_hint");
+        return scale + actions.text(hit == null ? "graph_canvas_hint" : "graph_node_hint");
     }
 
     @Override
@@ -184,8 +182,8 @@ final class GraphCanvas implements SceneControl {
 
     @Override
     public SceneSemantics semantics(SceneNode node) {
-        return SceneSemantics.builder(SceneSemantics.Role.GROUP).name(ToolText.trackedText("graph_nodes"))
-            .description(ToolText.trackedText("graph_canvas_hint")).value(actions.title(current())).build();
+        return SceneSemantics.builder(SceneSemantics.Role.GROUP).name(actions.text("graph_nodes"))
+            .description(actions.text("graph_canvas_hint")).value(actions.title(current())).build();
     }
 
     @Override

@@ -13,19 +13,18 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
-import club.heiqi.qz_architect.client.appearance.BlockSwatches;
 import club.heiqi.qz_architect.client.ui.ModelSamples.Sample;
 import club.heiqi.qz_architect.client.ui.GraphPreviewRaster.Angle;
 import club.heiqi.qz_architect.client.ui.GraphPreviewRaster.Frame;
 import club.heiqi.qz_architect.core.construction.ConstructionData.Interpretation;
+import club.heiqi.qz_architect.core.library.BlueprintIdentity;
 import club.heiqi.qz_architect.core.model.Geometry;
 import club.heiqi.qz_architect.core.model.ModelFiles;
 import club.heiqi.qz_architect.core.model.ModelSources;
 import club.heiqi.qz_architect.core.model.ModelSources.Appearance;
-import club.heiqi.qz_architect.core.tool.ToolSession;
-import club.heiqi.qz_architect.platform.forge.content.ForgeBlockContent;
 import club.heiqi.uilib.ui.reactive.Owner;
 import club.heiqi.uilib.ui.reactive.ReadableSignal;
 import club.heiqi.uilib.ui.reactive.Signal;
@@ -45,15 +44,15 @@ final class GraphPreview implements AutoCloseable {
             thread.setDaemon(true);
             return thread;
         });
-    // 宿主的直接状态域在调用线程执行，后台回执必须先经 ClientRuntime.post。
+    // 后台回执经宿主调度器返回页面线程，不能直接使用调用线程上的状态域。
     private final Executor main;
-    private final ToolSession session;
+    private final PanelText labels;
+    private final Function<BlueprintIdentity, Path> cardFile;
     private final Supplier<List<Path>> dependencies;
     private final Consumer<String> issue;
     private final Signal<ReadableSignal<String>> caption;
     private volatile long revision;
     private final MaterialViewport viewport;
-    private BlockSwatches swatches = new BlockSwatches();
     private Comparison comparison;
     private Angle angle = Angle.HOME;
     private Style style = Style.ORIGINAL;
@@ -80,30 +79,34 @@ final class GraphPreview implements AutoCloseable {
         }
     }
 
-    private GraphPreview(ScenePageContext page, ToolSession session, Supplier<List<Path>> dependencies,
+    private GraphPreview(ScenePageContext page, PanelText labels, Function<BlueprintIdentity, Path> cardFile,
+        Supplier<List<Path>> dependencies,
         Consumer<String> issue, Executor main, MaterialViewport viewport) {
         this.main = main;
-        this.session = session;
+        this.labels = labels;
+        this.cardFile = cardFile;
         this.dependencies = dependencies;
         this.issue = issue;
         this.viewport = viewport;
-        caption = page.domain().signal(() -> ToolText.trackedText("graph_preview_idle"));
+        caption = page.domain().signal(() -> labels.text("graph_preview_idle"));
     }
 
     static SceneNode create(ScenePageContext page, ReadableSignal<Input> input,
-        ToolSession session, Supplier<List<Path>> dependencies, ModelSamples samples, Consumer<String> issue, Executor main) {
-        return create(page, input, session, dependencies, samples, issue, main,
-            new MaterialViewport(page), () -> Style.ORIGINAL);
+        Function<BlueprintIdentity, Path> cardFile, Supplier<List<Path>> dependencies, ModelSamples samples,
+        Consumer<String> issue, Executor main) {
+        return create(page, input, cardFile, dependencies, samples, issue, main,
+            new MaterialViewport(page, samples.text), () -> Style.ORIGINAL);
     }
 
     static SceneNode create(ScenePageContext page, ReadableSignal<Input> input,
-        ToolSession session, Supplier<List<Path>> dependencies, ModelSamples samples, Consumer<String> issue, Executor main,
+        Function<BlueprintIdentity, Path> cardFile, Supplier<List<Path>> dependencies, ModelSamples samples,
+        Consumer<String> issue, Executor main,
         MaterialViewport viewport, ReadableSignal<Style> style) {
-        GraphPreview preview = new GraphPreview(page, session, dependencies, issue, main, viewport);
+        GraphPreview preview = new GraphPreview(page, samples.text, cardFile, dependencies, issue, main, viewport);
         Owner owner = page.scope().child();
         SceneAppearance appearance = new SceneAppearance(page, page.theme());
         page.domain().effect(owner, () -> {
-            ToolText.track();
+            samples.version();
             preview.request(input.get(), appearance.colors.get(), samples);
         });
         ReadableSignal<String> label = page.domain().computed(owner, () -> preview.caption.get().get());
@@ -127,16 +130,15 @@ final class GraphPreview implements AutoCloseable {
         long ticket = ++revision;
         comparison = null;
         viewport.clear();
-        swatches = new BlockSwatches();
         worker.getQueue().clear();
         if (input == null) {
-            caption.set(() -> ToolText.trackedText("graph_preview_idle"));
+            caption.set(() -> labels.text("graph_preview_idle"));
             main.execute(() -> {
                 if (revision == ticket) issue.accept("");
             });
             return;
         }
-        caption.set(() -> ToolText.trackedText("graph_preview_loading"));
+        caption.set(() -> labels.text("graph_preview_loading"));
         List<Path> archives = dependencies.get();
         worker.execute(() -> render(input, colors, archives, samples, () -> revision == ticket));
     }
@@ -144,7 +146,7 @@ final class GraphPreview implements AutoCloseable {
     private void render(Input input, SceneAppearance.Palette colors, List<Path> archives,
         ModelSamples samples, BooleanSupplier active) {
         GraphPreviewRaster result;
-        try (ModelFiles files = new ModelFiles(session::cardFile, archives, active);
+        try (ModelFiles files = new ModelFiles(cardFile, archives, active);
             ModelSources sources = new ModelSources(files, active, GraphDraft::transparent)) {
             sources.palette(input.palette);
             // 只有换材需要逐格拾取。节点图切换视角时只重投影已有采样。
@@ -153,9 +155,9 @@ final class GraphPreview implements AutoCloseable {
             main.execute(() -> {
                 if (!active.getAsBoolean()) return;
                 viewport.clear();
-                caption.set(() -> ToolText.trackedText("graph_preview_failed"));
+                caption.set(() -> labels.text("graph_preview_failed"));
                 String message = failure.getMessage();
-                issue.accept(message == null || message.isEmpty() ? ToolText.text("graph_preview_failed") : message);
+                issue.accept(message == null || message.isEmpty() ? labels.text("graph_preview_failed") : message);
             });
             return;
         }
@@ -168,7 +170,7 @@ final class GraphPreview implements AutoCloseable {
     private final class Comparison {
         private final GraphPreviewRaster base;
         private final ModelSamples samples;
-        private final ForgeBlockContent host = ForgeBlockContent.snapshot();
+        private final ModelSamples.Colors swatches;
         private final Iterator<Map.Entry<Appearance, Integer>> remaining;
         private final int[] original;
         private Frame frame;
@@ -176,6 +178,7 @@ final class GraphPreview implements AutoCloseable {
         Comparison(GraphPreviewRaster base, SceneAppearance.Palette colors, ModelSamples samples) {
             this.base = base;
             this.samples = samples;
+            swatches = samples.colors();
             remaining = base.materials().entrySet().iterator();
             original = base.palette(colors);
         }
@@ -184,7 +187,8 @@ final class GraphPreview implements AutoCloseable {
             if (!active.getAsBoolean()) return;
             if (remaining.hasNext()) {
                 Map.Entry<Appearance, Integer> entry = remaining.next();
-                original[entry.getValue()] = ModelSamples.sourceColor(host, entry.getKey(), swatches);
+                Appearance value = entry.getKey();
+                original[entry.getValue()] = swatches.color(value.identity, value.state);
                 main.execute(() -> prepare(active));
                 return;
             }
@@ -198,8 +202,8 @@ final class GraphPreview implements AutoCloseable {
             int[] palette = original.clone();
             boolean[] focus = style.source == null || style.hover != null ? null : new boolean[palette.length];
             Map<Sample, Integer> tints = new IdentityHashMap<>();
-            style.changes.forEach((from, to) -> tints.put(from, ModelSamples.swatch(to, swatches)));
-            if (style.hover != null) tints.put(style.source, ModelSamples.swatch(style.hover, swatches));
+            style.changes.forEach((from, to) -> tints.put(from, swatches.color(to)));
+            if (style.hover != null) tints.put(style.source, swatches.color(style.hover));
             if (focus != null || !tints.isEmpty()) {
                 base.materials().forEach((value, index) -> {
                     Sample source = samples.match(value.identity, value.state);
@@ -228,7 +232,7 @@ final class GraphPreview implements AutoCloseable {
                 if (!active.getAsBoolean()) return;
                 frame = result;
                 viewport.present(result, picture);
-                caption.set(viewport.picking() ? viewport::hint : base::description);
+                caption.set(viewport.picking() ? viewport::hint : () -> base.description(labels));
                 issue.accept("");
             });
         }

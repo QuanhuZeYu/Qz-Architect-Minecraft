@@ -48,7 +48,7 @@ final class ReplacementPanel implements AutoCloseable {
     private final BlueprintSummary card;
     private final Geometry original;
     private final long[] target;
-    private final ModelSamples samples;
+    private final MinecraftSamples samples;
     private final ReplacementMaterials materials;
     private final BlockPicker search;
     private final MaterialViewport viewport;
@@ -81,7 +81,7 @@ final class ReplacementPanel implements AutoCloseable {
         player = Minecraft.getMinecraft().thePlayer;
         ModelCard source = new ModelCard(card);
         original = Geometry.card(source);
-        samples = new ModelSamples(page.domain(), player, null);
+        samples = new MinecraftSamples(page.domain(), player, null);
         rows = page.domain().signal(Collections.emptyList());
         changes = page.domain().signal(Collections.emptyMap());
         current = page.domain().signal(null);
@@ -105,7 +105,7 @@ final class ReplacementPanel implements AutoCloseable {
                 back.run();
             }
         };
-        viewport = new MaterialViewport(page, this::pick, before::get);
+        viewport = new MaterialViewport(page, ui.text, this::pick, before::get);
         materials = new ReplacementMaterials(session, source, Collections.emptyList(), samples);
         canUndo = page.domain().signal(false);
         SceneNode tools = PanelStyle.row(6).size(Size.natural(), Size.natural());
@@ -141,7 +141,7 @@ final class ReplacementPanel implements AutoCloseable {
         SceneTooltip.attach(page, fit, () -> SceneTooltip.Content.text(text("replace_look")));
         ui.ellipsis(preview, previewError, true);
         GraphPreview.Input input = new GraphPreview.Input(original, new Interpretation[0]);
-        preview.add(GraphPreview.create(page, () -> input, session, Collections::emptyList, samples,
+        preview.add(GraphPreview.create(page, () -> input, session::cardFile, Collections::emptyList, samples,
             previewError::set, client::post, viewport, this::style));
         stage.add(ui.workspace(preview).size(Size.fill(1), Size.fill(3)));
         stage.add(sources());
@@ -178,7 +178,7 @@ final class ReplacementPanel implements AutoCloseable {
         ui.heading(bar, "replace_from");
         SceneNode searchBox = PanelStyle.cell(bar);
         searchBox.bind(NodeBinding.value(() -> rows.get().size() > 12, SceneNode::visible));
-        ReadableSignal<String> filter = ModelSamples.search(page, searchBox, this::readOnly);
+        ReadableSignal<String> filter = samples.search(page, searchBox, this::readOnly);
         ReadableSignal<List<Sample>> visible = page.domain().computed(page.scope(), () -> {
             String query = filter.get();
             if (query.isEmpty()) return rows.get();

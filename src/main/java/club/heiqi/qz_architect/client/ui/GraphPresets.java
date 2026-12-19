@@ -91,17 +91,17 @@ final class GraphPresets {
         return source.op == ModelOp.BLUEPRINT && source.card != null;
     }
 
-    static ModelGraph avenue() {
+    static ModelGraph avenue(PanelText labels) {
         GraphPresets graph = new GraphPresets();
         Node path = graph.add(graph.node(ModelOp.PATH, 0, 0), "curve", "closed");
         Node thickness = graph.add(graph.node(ModelOp.VALUE, 0, 150)
-            .name(ToolText.text("graph_road_thickness")), "value");
+            .name(labels.text("graph_road_thickness")), "value");
         Node lamp = graph.add(graph.node(ModelOp.BLUEPRINT, 0, 415));
         Node road = graph.add(graph.node(ModelOp.ROAD, 1, 0).link("path", path.id)
             .link("thickness", thickness.id), "width", "border", "material", "trim");
         // 取点周期和序号筛选共用同一个输入，避免接缝处出现半个灯距。
         Node period = graph.add(graph.node(ModelOp.VALUE, 0, 295).value("value", "2")
-            .name(ToolText.text("graph_lamp_period")), "value");
+            .name(labels.text("graph_lamp_period")), "value");
         Node points = graph.add(graph.node(ModelOp.SAMPLE, 1, 242).link("path", path.id)
             .link("period", period.id).value("side", "1"), "spacing", "side");
         // 灯底始终抬到路面上一格，厚度由同一数值端口驱动。

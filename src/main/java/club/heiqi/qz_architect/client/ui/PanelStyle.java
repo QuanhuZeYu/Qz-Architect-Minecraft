@@ -48,7 +48,7 @@ final class PanelStyle {
     private static final FontStyle HEADING = new FontStyle(600, FontStyle.Posture.NORMAL);
     private final ScenePageContext page;
     private final SceneAppearance appearance;
-    private final PanelText text;
+    final PanelText text;
     private final Signal<Boolean> peeking;
     private final ToolMark tool;
     private final boolean sceneAvailable;
@@ -170,6 +170,12 @@ final class PanelStyle {
 
     SceneNode workspace(SceneNode content) {
         return full(pane(content));
+    }
+
+    /** 浮层盖在正文之上，保留独立衬底，避免下方的参数透进候选列表。 */
+    SceneNode popup(SceneNode content) {
+        return full(appearance.card(inset(content), () -> appearance.colors.get().background,
+            () -> appearance.colors.get().border)).bind(viewportClip(page));
     }
 
     <K> SceneNode pages(ReadableSignal<List<SceneTabs.Tab<K>>> tabs, ReadableSignal<K> selected, Consumer<K> change) {
@@ -413,7 +419,7 @@ final class PanelStyle {
     }
 
     SceneNode tool(SceneNode parent, EditorTool symbol, SceneCommand command) {
-        return attach(parent, symbol.button(page, appearance, command, () -> false));
+        return attach(parent, symbol.button(page, appearance, text, command, () -> false));
     }
 
     private int accent() {
@@ -494,7 +500,7 @@ final class PanelStyle {
         if (tools != null) top.add(tools);
         if (preferences != null) {
             SceneCommand toggle = SceneCommand.of(() -> true, () -> styling.set(!styling.get()));
-            top.add(EditorTool.THEME.button(page, appearance, toggle, styling));
+            top.add(EditorTool.THEME.button(page, appearance, text, toggle, styling));
             appearanceControls(header);
         }
         if (tool != null && sceneAvailable) {
@@ -605,7 +611,7 @@ final class PanelStyle {
         ReadableSignal<Boolean> busy, IntUnaryOperator clamp, IntegerDrag.Change change) {
         SceneNode row = SceneAppearance.row(3);
         cell(row).add(fieldBox(input));
-        row.add(IntegerDrag.create(page, appearance, field, label, busy, clamp, change));
+        row.add(IntegerDrag.create(page, appearance, text, field, label, busy, clamp, change));
         return row;
     }
 

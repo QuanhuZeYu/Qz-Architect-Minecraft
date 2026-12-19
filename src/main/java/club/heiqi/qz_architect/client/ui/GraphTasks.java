@@ -9,16 +9,16 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
-import club.heiqi.qz_architect.client.ClientRuntime;
 import club.heiqi.qz_architect.core.construction.ConstructionData.Interpretation;
 import club.heiqi.qz_architect.core.model.Geometry;
 import club.heiqi.qz_architect.core.model.ModelArchive;
+import club.heiqi.qz_architect.core.model.ModelCard;
 import club.heiqi.qz_architect.core.model.ModelCompiler;
 import club.heiqi.qz_architect.core.model.ModelCompiler.Evaluation;
 import club.heiqi.qz_architect.core.model.ModelFiles;
 import club.heiqi.qz_architect.core.model.ModelGraph;
 import club.heiqi.qz_architect.core.model.ModelSurface;
-import club.heiqi.qz_architect.core.tool.ToolSession;
+import club.heiqi.qz_architect.storage.png.PngCardReader;
 import club.heiqi.uilib.ui.reactive.ReadableSignal;
 import club.heiqi.uilib.ui.reactive.Signal;
 import club.heiqi.uilib.ui.scene.host.ScenePageContext;
@@ -32,8 +32,7 @@ final class GraphTasks implements AutoCloseable {
             return thread;
         });
     private final ModelCompiler compiler = new ModelCompiler();
-    private final ClientRuntime client;
-    private final ToolSession session;
+    private final GraphPort port;
     private final Path directory;
     private final GraphDraft draft;
     private final ModelSamples samples;
@@ -49,11 +48,10 @@ final class GraphTasks implements AutoCloseable {
     private volatile boolean closed;
     private Runnable pending;
 
-    GraphTasks(ScenePageContext page, ClientRuntime client, GraphDraft draft, ModelParameters site,
+    GraphTasks(ScenePageContext page, GraphPort port, GraphDraft draft, ModelParameters site,
         ModelSamples samples, Signal<Boolean> busy, Signal<String> feedback) {
-        this.client = client;
-        this.session = client.session();
-        this.directory = client.imports.resolveSibling("models");
+        this.port = port;
+        this.directory = port.models();
         this.draft = draft;
         this.samples = samples;
         this.busy = busy;
@@ -83,16 +81,16 @@ final class GraphTasks implements AutoCloseable {
         pending = () -> {
             try {
                 Evaluation evaluation = compiler.evaluate(graph, path, dx, dz, surface);
-                client.post(() -> {
-                    if (ticket != revision) return;
+                port.post(() -> {
+                    if (ticket != revision || !active()) return;
                     updatePreview(graph, evaluation.geometry);
                     result.set(evaluation);
                     draft.evaluatedArc.set(evaluation.arc);
                     compiling.set(false);
                 });
             } catch (RuntimeException error) {
-                client.post(() -> {
-                    if (ticket != revision) return;
+                port.post(() -> {
+                    if (ticket != revision || !active()) return;
                     preview.set(null);
                     result.set(null);
                     compiling.set(false);
@@ -117,10 +115,13 @@ final class GraphTasks implements AutoCloseable {
         ModelGraph graph = draft.graph.get();
         List<Path> files = draft.dependencies();
         background(() -> {
-            try (ModelFiles inputs = new ModelFiles(session::cardFile, files, this::active)) {
+            try (ModelFiles inputs = new ModelFiles(port::cardFile, files, this::active)) {
                 return inputs.save(directory, name, graph, bundle);
             }
-        }, saved);
+        }, file -> {
+            port.checkpoint(graph, name);
+            saved.accept(file);
+        });
     }
 
     void list(Consumer<List<Path>> result) {
@@ -134,12 +135,16 @@ final class GraphTasks implements AutoCloseable {
         });
     }
 
+    void card(Path file, Consumer<ModelCard> result) {
+        background(() -> new ModelCard(PngCardReader.summary(file)), result);
+    }
+
     private interface Source<T> {
         T read() throws IOException;
     }
 
     private boolean active() {
-        return !closed && session.ready() && !Thread.currentThread().isInterrupted();
+        return !closed && port.ready() && !Thread.currentThread().isInterrupted();
     }
 
     private <T> void background(Source<T> operation, Consumer<T> done) {
@@ -149,7 +154,7 @@ final class GraphTasks implements AutoCloseable {
         worker.execute(() -> {
             try {
                 T value = operation.read();
-                client.post(() -> {
+                port.post(() -> {
                     if (!active()) return;
                     busy.set(false);
                     try {
@@ -159,7 +164,7 @@ final class GraphTasks implements AutoCloseable {
                     }
                 });
             } catch (IOException | RuntimeException error) {
-                client.post(() -> {
+                port.post(() -> {
                     if (!active()) return;
                     busy.set(false);
                     feedback.set(message(error));

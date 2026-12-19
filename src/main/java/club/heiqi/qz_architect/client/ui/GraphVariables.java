@@ -12,7 +12,6 @@ import club.heiqi.qz_architect.core.model.ModelGraph.Node;
 import club.heiqi.qz_architect.core.model.ModelOp;
 import club.heiqi.uilib.ui.reactive.ReadableSignal;
 import club.heiqi.uilib.ui.reactive.Signal;
-import club.heiqi.uilib.ui.scene.control.SceneAppearance;
 import club.heiqi.uilib.ui.scene.control.SceneDragDrop;
 import club.heiqi.uilib.ui.scene.control.SceneDragHandle;
 import club.heiqi.uilib.ui.scene.control.SceneDraggable;
@@ -26,8 +25,6 @@ import club.heiqi.uilib.ui.scene.layout.Size;
 import club.heiqi.uilib.ui.scene.node.SceneNode;
 import club.heiqi.uilib.ui.scene.runtime.NodeBinding;
 import club.heiqi.uilib.ui.scene.semantics.SceneSemantics;
-
-import static club.heiqi.qz_architect.client.ui.GraphWorkspace.text;
 
 /** 右栏是变量的定义处。输入口可直接引用定义，画布上的读取节点只决定展示位置。 */
 final class GraphVariables {
@@ -67,6 +64,10 @@ final class GraphVariables {
         canvas = control;
     }
 
+    boolean pending() {
+        return pendingName != null || picker != null || finishEdit != null;
+    }
+
     void poll() {
         // 新行要等右栏完成挂载再定位。用原生导航只滚动显露所需的距离。
         if (pendingName != null) {
@@ -95,7 +96,7 @@ final class GraphVariables {
 
     void toolbar(SceneNode parent) {
         SceneNode title = ui.bar(parent).padding(5);
-        ui.button(title, () -> (folded.get() ? "▸ " : "▾ ") + text("variables"), ActionStyle.QUIET,
+        ui.button(title, () -> (folded.get() ? "▸ " : "▾ ") + editor.text("variables"), ActionStyle.QUIET,
             editor.command(() -> {
                 collapse();
                 folded.set(!folded.get());
@@ -111,7 +112,7 @@ final class GraphVariables {
         if (!editing && graph.activeVariables.isEmpty()) return;
         SceneNode section = PanelStyle.column().gap(6);
         parent.add(section);
-        if (!editing) ui.strong(section, () -> text("variables"), 1.05f);
+        if (!editing) ui.strong(section, () -> editor.text("variables"), 1.05f);
         for (Node node : graph.variables) {
             if (editing || graph.activeVariables.contains(node)) row(section, node, editing);
         }
@@ -125,9 +126,9 @@ final class GraphVariables {
     }
 
     private void addButton(SceneNode parent, ModelOp type, String key) {
-        ui.button(parent, () -> "+ " + text(key), ActionStyle.QUIET, editor.command(() -> {
+        ui.button(parent, () -> "+ " + editor.text(key), ActionStyle.QUIET, editor.command(() -> {
             ModelGraph graph = draft.graph.get();
-            Node node = Node.create(graph.nextId(), type, 0, 0).name(GraphValues.unique(graph, text(key)));
+            Node node = Node.create(graph.nextId(), type, 0, 0).name(GraphValues.unique(graph, editor.text(key)));
             if (type.storesBlock() && samples.defaultBlock() != null) node = node.parameter(samples.defaultBlock().binding());
             draft.change(graph.with(node), draft.selected.get());
             folded.set(false);
@@ -181,10 +182,10 @@ final class GraphVariables {
     }
 
     private void nameField(SceneNode cell, Signal<Node> value, ReadableSignal<String> title) {
-        editField(cell, title, () -> text("variable_name", title.get()), added == value.get().id, null, (field, candidate) -> {
-            if (candidate.isEmpty()) return text("variable_empty");
+        editField(cell, title, () -> editor.text("variable_name", title.get()), added == value.get().id, null, (field, candidate) -> {
+            if (candidate.isEmpty()) return editor.text("variable_empty");
             for (Node other : draft.graph.get().variables) {
-                if (other != value.get() && other.name.equals(candidate)) return text("variable_duplicate");
+                if (other != value.get() && other.name.equals(candidate)) return editor.text("variable_duplicate");
             }
             if (!candidate.equals(value.get().name)) update(value, value.get().name(candidate), field);
             return "";
@@ -199,13 +200,13 @@ final class GraphVariables {
             draft.adjust(phase, () -> draft.graph.get().definition(original, next));
             if (phase == IntegerDrag.Phase.COMMIT) value.set(next);
         };
-        editField(cell, number, () -> text("variable_number", title.get()), false, adjust, (field, candidate) -> {
+        editField(cell, number, () -> editor.text("variable_number", title.get()), false, adjust, (field, candidate) -> {
             try {
                 String parsed = Integer.toString(Integer.parseInt(candidate));
                 if (!parsed.equals(number.get())) update(value, value.get().value("value", parsed), field);
                 return "";
             } catch (NumberFormatException invalid) {
-                return text("variable_invalid_integer");
+                return editor.text("variable_invalid_integer");
             }
         });
     }
@@ -250,17 +251,17 @@ final class GraphVariables {
             SceneDraggable.state(page.domain()), drag.draggable(id, options));
         source.bind(NodeBinding.value(() -> !editor.busy.get(), SceneNode::enabled));
         source.bind(NodeBinding.semantics(() -> SceneSemantics.builder(SceneSemantics.Role.GROUP)
-            .name(text("variable_drag", name.get())).build()));
-        SceneTooltip.attach(page, source, () -> SceneTooltip.Content.text(text("variable_drag_hint")));
+            .name(editor.text("variable_drag", name.get())).build()));
+        SceneTooltip.attach(page, source, () -> SceneTooltip.Content.text(editor.text("variable_drag_hint")));
         return source;
     }
 
     private void options(SceneNode group, SceneNode row, int id, ReadableSignal<String> name) {
         Signal<Boolean> open = page.domain().signal(false);
         SceneNode toggle = ui.button(row, () -> "…", ActionStyle.QUIET, editor.command(() -> open.set(!open.get())));
-        toggle.bind(NodeBinding.semantics(() -> SceneSemantics.builder().name(text("variable_more", name.get())).build()));
+        toggle.bind(NodeBinding.semantics(() -> SceneSemantics.builder().name(editor.text("variable_more", name.get())).build()));
         SceneNode bar = ui.actions(group).bind(NodeBinding.value(open, SceneNode::visible));
-        ui.button(bar, () -> text("variable_read"), ActionStyle.STANDARD, editor.command(() -> {
+        ui.button(bar, () -> editor.text("variable_read"), ActionStyle.STANDARD, editor.command(() -> {
             Node anchor = draft.current();
             int left = anchor.x - GraphCanvas.WIDTH - 60;
             int top = anchor.y;
@@ -278,7 +279,7 @@ final class GraphVariables {
         if (uses > 0) {
             ui.label(bar, "variable_uses", true, uses);
         } else {
-            ui.button(bar, () -> text("variable_delete"), ActionStyle.DANGER, editor.command(() -> {
+            ui.button(bar, () -> editor.text("variable_delete"), ActionStyle.DANGER, editor.command(() -> {
                 draft.change(draft.graph.get().without(id), draft.selected.get());
                 editor.showSelection();
             }));
@@ -291,8 +292,8 @@ final class GraphVariables {
         Signal<List<SceneNode>> line = page.domain().signal(label(initial));
         Signal<List<SceneNode>> options = page.domain().signal(Collections.emptyList());
         SceneNode content = PanelStyle.column().bind(NodeBinding.ownedChildren(line));
-        ReadableSignal<String> name = () -> text("variable_choose", title.get(),
-            current.get() == null ? text("material_choose") : samples.compact(current.get()));
+        ReadableSignal<String> name = () -> editor.text("variable_choose", title.get(),
+            current.get() == null ? editor.text("material_choose") : samples.compact(current.get()));
         SceneNode layer = pickerLayer(options);
         SceneNode button = ui.entry(cell, name, content, () -> !options.get().isEmpty(), editor.command(() -> {
             boolean same = expanded == options;
@@ -301,9 +302,9 @@ final class GraphVariables {
             SceneNode list = PanelStyle.full(PanelStyle.column()).gap(6);
             SceneNode top = ui.bar(list);
             ui.strong(top, name, 1);
-            ui.button(top, () -> text("close"), ActionStyle.QUIET, editor.command(this::collapse));
+            ui.button(top, () -> editor.text("close"), ActionStyle.QUIET, editor.command(this::collapse));
             picker = new BlockPicker(page, ui, samples, list, editor.busy);
-            picker.rows(list, current, () -> true, sample -> text("material_select", samples.label(sample)),
+            picker.rows(list, current, () -> true, sample -> editor.text("material_select", samples.label(sample)),
                 sample -> editor.run(() -> {
                     if (sample != current.get()) {
                         change.accept(sample);
@@ -315,7 +316,7 @@ final class GraphVariables {
             expanded = options;
             pickerOwner = group;
             openingFocus = page.runtime().focusRouter().focused().get();
-            options.set(Collections.singletonList(list));
+            options.set(Collections.singletonList(ui.popup(list)));
         })).size(Size.fill(1), Size.natural());
         SceneTooltip.attach(page, button, () -> SceneTooltip.Content.text(name.get()));
         group.add(layer);
@@ -328,23 +329,28 @@ final class GraphVariables {
             int left = source.x - policy.gap - size.width;
             int top = source.y + (source.height - size.height) / 2;
             int bottom = viewport.y + viewport.height - size.height - policy.gap;
+            int edge = Math.max(policy.gap, (viewport.width - PanelStyle.panelWidth(page)) / 2);
             if (parameters) {
                 // 参数页左半边是模型。候选紧贴当前值的下方或上方，预览始终可见。
-                left = Math.min(source.x, viewport.x + viewport.width - size.width - policy.gap);
+                left = Math.min(source.x, viewport.x + viewport.width - size.width - edge);
                 int below = source.y + source.height + policy.gap;
-                top = below <= bottom ? below : source.y - size.height - policy.gap;
+                int above = source.y - size.height - policy.gap;
+                int roomBelow = bottom - below;
+                int roomAbove = above - viewport.y - policy.gap;
+                top = roomBelow >= 0 || roomBelow >= roomAbove ? below : above;
             }
-            return new LayoutBox(Math.max(viewport.x + policy.gap, left),
+            return new LayoutBox(Math.max(viewport.x + edge, left),
                 Math.max(viewport.y + policy.gap, Math.min(top, bottom)), size.width, size.height);
-        }, Collections.emptyList());
+        }, Collections.singletonList(page.theme()));
         layer.bind(NodeBinding.ownedChildren(options))
             .bind(NodeBinding.value(() -> !options.get().isEmpty(), SceneNode::visible))
-            .bind(NodeBinding.value(() -> new SceneAppearance.Palette(page.theme().get()).background, SceneNode::background))
             .bind(NodeBinding.value(() -> {
                 int em = PanelStyle.em(page);
-                int width = Math.min(em * 32, Math.max(1, page.viewportWidth().get() / 2));
+                int width = Math.min(em * 32, Math.max(1, PanelStyle.panelWidth(page) / 2 - policy.gap));
                 int room = page.viewportHeight().get();
-                int height = Math.min(em * 30, Math.max(1, parameters ? room * 2 / 5 : room * 3 / 4));
+                // 参数页为当前行及上下间距留位，节点页可以沿属性栏展开。
+                int available = parameters ? (room - em * 3) / 2 - 2 * policy.gap : room * 3 / 4;
+                int height = Math.min(em * 30, Math.max(1, available));
                 return new LayoutBox(0, 0, width, height);
             }, (node, size) -> node.size(Size.fixed(size.width), Size.fixed(size.height))))
             .onEscape(() -> {
@@ -352,7 +358,7 @@ final class GraphVariables {
                 collapse();
                 return true;
             });
-        return ui.inset(layer);
+        return layer;
     }
 
     private boolean insidePicker(SceneNode focused) {

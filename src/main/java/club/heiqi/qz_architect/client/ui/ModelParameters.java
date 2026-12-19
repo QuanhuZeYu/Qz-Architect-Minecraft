@@ -71,8 +71,8 @@ final class ModelParameters {
             this.z = z;
         }
 
-        String label() {
-            if (this == CENTER) return ToolText.trackedText("model_center");
+        String label(PanelText text) {
+            if (this == CENTER) return text.text("model_center");
             return (x > 0 ? "+X" : "−X") + (z > 0 ? " +Z" : " −Z");
         }
 
@@ -82,6 +82,7 @@ final class ModelParameters {
         }
     }
 
+    private final PanelText text;
     final Map<Dimension, SceneEditState> fields = new EnumMap<>(Dimension.class);
     final Signal<Form> form;
     final Signal<Anchor> anchor;
@@ -92,7 +93,8 @@ final class ModelParameters {
     final Signal<List<long[]>> points;
     long[] start;
 
-    ModelParameters(ReactiveDomain domain, long[] start) {
+    ModelParameters(ReactiveDomain domain, long[] start, PanelText text) {
+        this.text = text;
         this.start = start;
         form = domain.signal(Form.FLOOR);
         anchor = domain.signal(Anchor.CENTER);
@@ -149,13 +151,13 @@ final class ModelParameters {
     }
 
     String name() {
-        String name = ToolText.trackedText(form.get().label);
-        if (form.get() == Form.FLOOR && needsTrim()) name += " · " + patternName(pattern.get());
+        String name = text.text(form.get().label);
+        if (form.get() == Form.FLOOR && needsTrim()) name += " · " + patternName(text, pattern.get());
         return name;
     }
 
-    static String patternName(PavingPattern pattern) {
-        return ToolText.trackedText("model_pattern_" + pattern.name().toLowerCase(java.util.Locale.ROOT));
+    static String patternName(PanelText text, PavingPattern pattern) {
+        return text.text("model_pattern_" + pattern.name().toLowerCase(java.util.Locale.ROOT));
     }
 
     private int value(Dimension key) {
@@ -198,7 +200,7 @@ final class ModelParameters {
         int min = minimum(key);
         int max = maximum(key);
         int parsed = parse(text);
-        return max < min || parsed >= min && parsed <= max ? "" : ToolText.trackedText("model_range", min, max);
+        return max < min || parsed >= min && parsed <= max ? "" : this.text.text("model_range", min, max);
     }
 
     private boolean invalid(Dimension key) {

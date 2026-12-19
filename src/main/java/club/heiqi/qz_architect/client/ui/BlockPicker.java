@@ -44,10 +44,10 @@ final class BlockPicker implements AutoCloseable {
         ReadableSignal<Boolean> locked) {
         this.page = page;
         this.ui = ui;
-        this.catalog = samples.catalog;
+        this.catalog = samples.catalog();
         this.samples = samples;
         this.locked = locked;
-        query = ModelSamples.search(page, parent, locked, new SceneEditState(page.domain(), ""), "material_find");
+        query = samples.search(page, parent, locked, new SceneEditState(page.domain(), ""), "material_find");
         shown = page.domain().signal(Collections.emptyList());
         searching = page.domain().signal(true);
         columnEm = page.domain().signal(10);
@@ -62,9 +62,9 @@ final class BlockPicker implements AutoCloseable {
     void rows(SceneNode parent, ReadableSignal<Sample> selected, ReadableSignal<Boolean> enabled,
         Function<Sample, String> action, Consumer<Sample> choose) {
         ui.ellipsis(parent, () -> {
-            if (searching.get()) return ToolText.trackedText("material_searching");
-            if (shown.get().isEmpty()) return ToolText.trackedText("materials_no_match");
-            return ToolText.trackedText("material_registered", ConstructionText.count(shown.get().size()));
+            if (searching.get()) return ui.text.text("material_searching");
+            if (shown.get().isEmpty()) return ui.text.text("materials_no_match");
+            return ui.text.text("material_registered", ConstructionText.count(shown.get().size()));
         }, true);
         list = SceneVirtualList.create(page, shown, entry -> entry.sample,
             entry -> tile(entry.get(), selected, enabled, action, choose), () -> {
@@ -98,7 +98,7 @@ final class BlockPicker implements AutoCloseable {
         if (closed) return;
         if (locked.get() && hovered.get() != null) hovered.set(null);
         String filter = query.get();
-        int resources = ToolText.version();
+        int resources = samples.version();
         boolean reset = !filter.equals(term) || version != resources;
         if (reset) {
             version = resources;

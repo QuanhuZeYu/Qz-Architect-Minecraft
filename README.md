@@ -174,7 +174,11 @@
 ./gradlew desktopCheck -ParchitectRepository=<建筑师 Maven URI> -PuilibRepository=<UILib Maven URI>
 ```
 
-可将 `desktopCheck` 换成 `desktopGallery` 打开[桌面示例](src/desktop/java/club/heiqi/qz_architect/client/ui/ArchitectDesktop.java)。扩展开发者可用 `publishWorkspace` 生成宿主开发接口。
+将 `desktopCheck` 换成 `desktopGallery` 打开[桌面工作台](src/desktop/java/club/heiqi/qz_architect/client/ui/ArchitectDesktop.java)。点「几何节点」即可编辑、预览本地模型。按 `Ctrl+O` 打开 `.qzmodel`，按 `Ctrl+S` 打包保存。模型库也能将文件插成节点组。默认目录是 `run/architect-desktop/models`，可用 `-ParchitectModels=<目录>` 指定。重名会自动编号。
+
+桌面可选择蓝图 PNG 作为节点输入。打包保存会带上原件，方便复制到游戏的 `qz-architect/models`。地表取样、现场选点和施工在游戏里完成。
+
+扩展开发者可用 `publishWorkspace` 生成宿主开发接口。
 
 </details>
 

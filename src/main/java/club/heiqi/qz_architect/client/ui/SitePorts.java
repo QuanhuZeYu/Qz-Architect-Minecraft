@@ -25,10 +25,9 @@ import club.heiqi.uilib.ui.scene.layout.Size;
 import club.heiqi.uilib.ui.scene.node.SceneNode;
 import club.heiqi.uilib.ui.scene.runtime.NodeBinding;
 
-import static club.heiqi.qz_architect.client.ui.GraphWorkspace.text;
-
 /** 现场调整绘制形状与公开参数，历史与预览由宿主统一接收。 */
 final class SitePorts {
+    private static final GraphLabels LABELS = ToolText::trackedText;
     private final ReadableSignal<ModelGraph> graph;
     private final Consumer<ModelGraph> change;
     private final Signal<String> selected;
@@ -105,7 +104,7 @@ final class SitePorts {
                 selected.set(list.get(next).key());
             })).bind(NodeBinding.value(multiple, SceneNode::visible));
         SceneTooltip.attach(page, button,
-            () -> SceneTooltip.Content.text(text(direction < 0 ? "site_port_previous" : "site_port_next")));
+            () -> SceneTooltip.Content.text(LABELS.text(direction < 0 ? "site_port_previous" : "site_port_next")));
     }
 
     private static List<Pin> available(ModelGraph graph) {
@@ -137,7 +136,7 @@ final class SitePorts {
         Pin pin = current();
         if (pin == null) return "";
         ModelGraph model = graph.get();
-        return GraphWorkspace.nodeTitle(model.node(pin.node)) + " · " + GraphWorkspace.pinLabel(model, pin);
+        return LABELS.nodeTitle(model.node(pin.node)) + " · " + LABELS.pinLabel(model, pin);
     }
 
     private String value() {
@@ -173,26 +172,21 @@ final class SitePorts {
         apply(next.stripTrailingZeros().toPlainString());
     }
 
-    // 组插口的键是公开映射；只向内查选项语义，写入仍作用于最外层。
     private static List<String> choices(ModelGraph graph, Pin pin) {
         List<String> labels = new ArrayList<>();
         if (pin == null) return labels;
         Node node = graph.node(pin.node);
-        if (node.group != null) {
-            for (Pin inner : node.group.exposed) {
-                if (inner.key().equals(pin.port)) return choices(node.group, inner);
-            }
-        }
+        String input = GraphLabels.inputKey(node, pin.port);
         if (node.socket(pin.port).kind == Kind.BOOLEAN) {
-            labels.add(text("graph_false"));
-            labels.add(text("graph_true"));
-        } else if (pin.port.equals("pattern")) {
-            for (PavingPattern pattern : PavingPattern.values()) labels.add(ModelParameters.patternName(pattern));
-        } else if (pin.port.equals("anchor")) {
-            for (ModelParameters.Anchor anchor : ModelParameters.Anchor.values()) labels.add(anchor.label());
-        } else if (pin.port.equals("curve")) {
+            labels.add(LABELS.text("graph_false"));
+            labels.add(LABELS.text("graph_true"));
+        } else if (input.equals("pattern")) {
+            for (PavingPattern pattern : PavingPattern.values()) labels.add(ModelParameters.patternName(LABELS, pattern));
+        } else if (input.equals("anchor")) {
+            for (ModelParameters.Anchor anchor : ModelParameters.Anchor.values()) labels.add(anchor.label(LABELS));
+        } else if (input.equals("curve")) {
             for (ModelCurve.Form form : ModelCurve.Form.values()) {
-                labels.add(text("model_curve_" + form.name().toLowerCase(Locale.ROOT)));
+                labels.add(LABELS.text("model_curve_" + form.name().toLowerCase(Locale.ROOT)));
             }
         }
         return labels;

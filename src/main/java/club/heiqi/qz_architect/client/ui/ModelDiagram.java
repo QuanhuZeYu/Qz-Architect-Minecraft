@@ -20,7 +20,7 @@ final class ModelDiagram {
 
     private ModelDiagram() {}
 
-    static SceneNode create(ScenePageContext page, ReadableSignal<ModelShape> shape, ModelSamples samples) {
+    static SceneNode create(ScenePageContext page, ReadableSignal<ModelShape> shape, MinecraftSamples samples) {
         ReadableSignal<ImageSource> image = page.domain().computed(page.scope(),
             () -> render(shape.get(), new SceneAppearance.Palette(page.theme().get()), samples));
         return SceneImage.create(page, MinecraftImageServices.shared().images(), image,
@@ -29,7 +29,7 @@ final class ModelDiagram {
                 (node, height) -> node.size(Size.fill(1), Size.fixed(height))));
     }
 
-    private static ImageSource render(ModelShape shape, SceneAppearance.Palette colors, ModelSamples samples) {
+    private static ImageSource render(ModelShape shape, SceneAppearance.Palette colors, MinecraftSamples samples) {
         byte[] pixels = new byte[SIDE * SIDE * 4];
         if (shape != null) {
             int[] palette = { colors.accent, colors.dark ? 0xfffbbf24 : 0xffb45309 };

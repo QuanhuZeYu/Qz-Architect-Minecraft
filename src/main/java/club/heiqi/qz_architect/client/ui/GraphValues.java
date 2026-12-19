@@ -13,28 +13,26 @@ import club.heiqi.qz_architect.core.model.ModelGraph.Node;
 import club.heiqi.qz_architect.core.model.ModelOp;
 import club.heiqi.qz_architect.core.model.ModelOp.Socket;
 
-import static club.heiqi.qz_architect.client.ui.GraphWorkspace.text;
-
 /** 在生成或导入图时把具体建材带入图内。此后编辑只认定义和连线，与模板、背包顺序无关。 */
 final class GraphValues {
     private GraphValues() {}
 
-    static String role(Node node, String port) {
+    static String roleKey(Node node, String port) {
         switch (node.op) {
             case FLOOR:
-                return text(port.equals("trim") ? "part_inlay" : "part_floor");
+                return port.equals("trim") ? "part_inlay" : "part_floor";
             case ROAD:
-                return text(port.equals("trim") ? "part_curb" : "part_road");
+                return port.equals("trim") ? "part_curb" : "part_road";
             case CYLINDER:
-                return text("part_column");
+                return "part_column";
             case BOX:
-                return text("part_body");
+                return "part_body";
             case PAINT:
-                return text("part_pattern");
+                return "part_pattern";
             case SWITCH_MATERIAL:
-                return text(port.equals("yes") ? "part_pattern" : "part_floor");
+                return port.equals("yes") ? "part_pattern" : "part_floor";
             default:
-                return text("graph_port_" + port);
+                return "graph_port_" + port;
         }
     }
 
@@ -114,7 +112,7 @@ final class GraphValues {
                     if (definition == null) {
                         ModelOp type = preset ? ModelOp.MATERIAL_PARAMETER : ModelOp.BLOCK_VALUE;
                         definition = Node.create(next++, type, 0, 0).parameter(sample.binding());
-                        if (preset) definition = definition.name(unique(names, role(node, port.key)));
+                        if (preset) definition = definition.name(unique(names, samples.text.text(roleKey(node, port.key))));
                         else constants.put(sample, definition);
                         values.add(definition);
                     }

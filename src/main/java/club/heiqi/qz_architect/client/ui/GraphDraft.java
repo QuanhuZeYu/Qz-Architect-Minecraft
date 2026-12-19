@@ -103,16 +103,6 @@ final class GraphDraft {
         return Math.toIntExact(points.get(points.size() - 1)[axis] - site.start[axis]);
     }
 
-    void sampleSurface() {
-        try {
-            surface.set(SurfaceSample.read(site.start, dx(), dz()));
-            surfaceProblem.set("");
-        } catch (IllegalArgumentException unavailable) {
-            surface.set(null);
-            surfaceProblem.set(unavailable.getMessage());
-        }
-    }
-
     List<Path> dependencies() {
         return new ArrayList<>(archives);
     }

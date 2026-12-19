@@ -621,7 +621,7 @@ final class LibraryBrowser implements AutoCloseable {
                 if (selectedSite != this) read();
             } else if (adjust || (selectedSite == this ? Boolean.TRUE.equals(dynamic.get()) : recipe.dynamic)) {
                 try {
-                    ModelSamples bindings = new ModelSamples(client.uiDomain(), player, null);
+                    ModelSamples bindings = new MinecraftSamples(client.uiDomain(), player, null);
                     bindings.restore(recipe);
                     bindings.bind(recipe.graph);
                     long[] origin = adjust ? ModelPage.adjustmentOrigin(ToolReach.hit(Minecraft.getMinecraft()), target)

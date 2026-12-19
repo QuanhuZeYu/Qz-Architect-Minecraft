@@ -38,6 +38,7 @@ final class IntegerDrag extends HandleCanvas {
         .moveTo(-4, -4).lineTo(-8, 0).lineTo(-4, 4).moveTo(4, -4).lineTo(8, 0).lineTo(4, 4)
         .build().strokeMesh(new SceneStroke(1.7, SceneStroke.Cap.ROUND, SceneStroke.Join.ROUND, 4), .12);
     private final ScenePageContext page;
+    private final PanelText labels;
     private final SceneEditState field;
     private final ReadableSignal<String> label;
     private final ReadableSignal<SceneAppearance.Palette> colors;
@@ -49,9 +50,10 @@ final class IntegerDrag extends HandleCanvas {
     private boolean previewed;
     private double lastX, offset;
 
-    private IntegerDrag(ScenePageContext page, SceneAppearance ui, SceneEditState field, ReadableSignal<String> label,
+    private IntegerDrag(ScenePageContext page, SceneAppearance ui, PanelText labels, SceneEditState field, ReadableSignal<String> label,
         IntUnaryOperator clamp, Change change) {
         this.page = page;
+        this.labels = labels;
         this.field = field;
         this.label = label;
         this.clamp = clamp;
@@ -60,15 +62,15 @@ final class IntegerDrag extends HandleCanvas {
         dragging = page.domain().signal(false);
     }
 
-    static SceneNode create(ScenePageContext page, SceneAppearance ui, SceneEditState field,
+    static SceneNode create(ScenePageContext page, SceneAppearance ui, PanelText labels, SceneEditState field,
         ReadableSignal<String> label, ReadableSignal<Boolean> busy, IntUnaryOperator clamp, Change change) {
-        IntegerDrag drag = new IntegerDrag(page, ui, field, label, clamp, change);
+        IntegerDrag drag = new IntegerDrag(page, ui, labels, field, label, clamp, change);
         SceneNode handle = drag.layer()
             .bind(NodeBinding.value(() -> PanelStyle.em(page) * 2,
                 (node, size) -> node.size(Size.fixed(size), Size.fixed(size))))
             .bind(NodeBinding.value(() -> !busy.get() && !field.snapshot().get().composing && drag.number() != null,
                 SceneNode::enabled));
-        return SceneTooltip.attach(page, handle, () -> SceneTooltip.Content.text(ToolText.trackedText("number_drag_hint")),
+        return SceneTooltip.attach(page, handle, () -> SceneTooltip.Content.text(labels.text("number_drag_hint")),
             () -> new SceneTooltip.Options().timing(400_000_000L, 0, 0));
     }
 
@@ -80,8 +82,8 @@ final class IntegerDrag extends HandleCanvas {
     @Override
     public SceneSemantics semantics(SceneNode node) {
         return SceneSemantics.builder(SceneSemantics.Role.GROUP)
-            .name(ToolText.trackedText("number_drag", label.get())).value(field.text().get())
-            .description(ToolText.trackedText("number_drag_hint")).build();
+            .name(labels.text("number_drag", label.get())).value(field.text().get())
+            .description(labels.text("number_drag_hint")).build();
     }
 
     private Integer number() {

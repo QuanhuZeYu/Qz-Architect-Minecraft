@@ -87,11 +87,14 @@ final class MaterialViewport implements SceneControl {
         }
     }
 
-    MaterialViewport(ScenePageContext page) {
-        this(page, null, () -> false);
+    private final PanelText labels;
+
+    MaterialViewport(ScenePageContext page, PanelText labels) {
+        this(page, labels, null, () -> false);
     }
 
-    MaterialViewport(ScenePageContext page, Consumer<Appearance> select, BooleanSupplier comparing) {
+    MaterialViewport(ScenePageContext page, PanelText labels, Consumer<Appearance> select, BooleanSupplier comparing) {
+        this.labels = labels;
         this.comparing = comparing;
         palette = page.domain().computed(page.scope(), () -> new SceneAppearance.Palette(page.theme().get()));
         hover = page.domain().signal(null);
@@ -120,9 +123,9 @@ final class MaterialViewport implements SceneControl {
     }
 
     String hint() {
-        if (!picking()) return ToolText.trackedText("graph_view_hint");
-        if (view.get().zoom > 1) return ToolText.trackedText("replace_pan");
-        return ToolText.trackedText(comparing.getAsBoolean() ? "replace_orbit" : "replace_preview");
+        if (!picking()) return labels.text("graph_view_hint");
+        if (view.get().zoom > 1) return labels.text("replace_pan");
+        return labels.text(comparing.getAsBoolean() ? "replace_orbit" : "replace_preview");
     }
 
     void inside(boolean value) {
@@ -147,13 +150,13 @@ final class MaterialViewport implements SceneControl {
         tools.add(new SceneNode().size(Size.fill(1), Size.natural()));
         tools.add(ui.label(() -> Math.round(view.get().zoom * 100) + "%", .85f, true)
             .size(Size.natural(), Size.natural()));
-        tools.add(EditorTool.PAN.button(page, ui, SceneCommand.of(() -> true, () -> panMode.set(!panMode.get())), panMode));
+        tools.add(EditorTool.PAN.button(page, ui, labels, SceneCommand.of(() -> true, () -> panMode.set(!panMode.get())), panMode));
         return tools;
     }
 
     private void viewButton(ScenePageContext page, SceneAppearance ui, SceneNode tools, String key, Angle preset,
         String shortcut) {
-        ReadableSignal<String> label = () -> ToolText.trackedText(key);
+        ReadableSignal<String> label = () -> labels.text(key);
         SceneNode button = ui.action(label, ui.label(label, .9f, false), () -> look(preset),
             SceneAppearance.Role.ENTRY, () -> angle.get() == preset);
         tools.add(SceneTooltip.attach(page, button, () -> SceneTooltip.Content.text(label.get(), shortcut)));
@@ -224,9 +227,9 @@ final class MaterialViewport implements SceneControl {
     @Override
     public SceneSemantics semantics(SceneNode node) {
         Angle pose = angle.get();
-        String value = ToolText.trackedText("graph_view_pose", Math.round(Math.toDegrees(pose.yaw)),
+        String value = labels.text("graph_view_pose", Math.round(Math.toDegrees(pose.yaw)),
             Math.round(Math.toDegrees(pose.pitch)), Math.round(view.get().zoom * 100));
-        return SceneSemantics.builder(SceneSemantics.Role.GROUP).name(ToolText.trackedText("model_view"))
+        return SceneSemantics.builder(SceneSemantics.Role.GROUP).name(labels.text("model_view"))
             .description(hint()).value(value).build();
     }
 

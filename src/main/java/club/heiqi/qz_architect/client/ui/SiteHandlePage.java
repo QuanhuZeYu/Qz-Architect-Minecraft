@@ -19,8 +19,6 @@ import club.heiqi.uilib.ui.scene.layout.Size;
 import club.heiqi.uilib.ui.scene.node.SceneNode;
 import club.heiqi.uilib.ui.scene.runtime.NodeBinding;
 
-import static club.heiqi.qz_architect.client.ui.GraphWorkspace.text;
-
 /** 释放鼠标，在原世界帧之上编辑。走动与拖柄只是同一次放置的两种输入方式。 */
 final class SiteHandlePage extends MinecraftSceneScreen {
     final SitePlacement placement;
@@ -116,7 +114,7 @@ final class SiteHandlePage extends MinecraftSceneScreen {
             SceneNode header = ui.footer(root).padding(7);
             SceneNode title = PanelStyle.column().gap(1);
             ReadableSignal<String> summary = () -> error.get().isEmpty() ? status.get() : error.get();
-            ReadableSignal<String> hint = () -> text(insertable.get() ? "site_drag_path" : "site_drag_hint");
+            ReadableSignal<String> hint = () -> ToolText.trackedText(insertable.get() ? "site_drag_path" : "site_drag_hint");
             ui.strong(title, summary, 1);
             ui.ellipsis(title, hint, true);
             SceneTooltip.attach(page, title, () -> SceneTooltip.Content.text(summary.get() + "\n" + hint.get()));
@@ -127,7 +125,7 @@ final class SiteHandlePage extends MinecraftSceneScreen {
             button(top, "cancel", ActionStyle.QUIET, () -> true,
                 () -> screen.leave(() -> screen.client.toolController().discardDrawing(placement)));
             button(top, "site_view", ActionStyle.STANDARD, () -> true, () -> screen.leave(placement::view));
-            ui.button(top, () -> text("site_resume"), ActionStyle.STANDARD,
+            ui.button(top, () -> ToolText.trackedText("site_resume"), ActionStyle.STANDARD,
                 SceneCommand.of(() -> true, () -> screen.leave(null)))
                 .bind(NodeBinding.value(canDraw, SceneNode::visible));
             button(top, placement.finishKey(), ActionStyle.PRIMARY, canFinish,
@@ -146,17 +144,17 @@ final class SiteHandlePage extends MinecraftSceneScreen {
                 .size(Size.fill(1), Size.natural());
             button(navigation, "site_next_point", ActionStyle.QUIET, many, () -> cycle(1));
             SceneNode modes = ui.tabs(tools);
-            ui.choice(modes, () -> text("site_one"), () -> !all.get(),
+            ui.choice(modes, () -> ToolText.trackedText("site_one"), () -> !all.get(),
                 SceneCommand.of(() -> true, () -> all.set(false)));
-            ui.choice(modes, () -> text("site_all"), all, SceneCommand.of(many, () -> all.set(true)));
+            ui.choice(modes, () -> ToolText.trackedText("site_all"), all, SceneCommand.of(many, () -> all.set(true)));
             if (model.get().graph.site().path) {
                 Signal<Boolean> height = page.domain().signal(placement.pickHeight);
-                SceneNode pick = ui.button(tools, () -> text(height.get() ? "site_pick_y" : "site_flat_y"),
+                SceneNode pick = ui.button(tools, () -> ToolText.trackedText(height.get() ? "site_pick_y" : "site_flat_y"),
                     ActionStyle.STANDARD, SceneCommand.of(canDraw, () -> {
                         placement.pickHeight = !height.get();
                         height.set(placement.pickHeight);
                     })).bind(NodeBinding.value(canDraw, SceneNode::visible));
-                SceneTooltip.attach(page, pick, () -> SceneTooltip.Content.text(text("site_height_hint")));
+                SceneTooltip.attach(page, pick, () -> SceneTooltip.Content.text(ToolText.trackedText("site_height_hint")));
             }
             button(tools, "site_turn", ActionStyle.STANDARD, many,
                 () -> change(() -> apply(model.get().rotate(active.get(), 1))));
@@ -164,7 +162,7 @@ final class SiteHandlePage extends MinecraftSceneScreen {
                 () -> change(() -> apply(model.get().scale(active.get(), .8))));
             button(tools, "site_larger", ActionStyle.STANDARD, many,
                 () -> change(() -> apply(model.get().scale(active.get(), 1.25))));
-            ui.button(tools, () -> text("site_split"), ActionStyle.STANDARD, SceneCommand.of(many, this::split))
+            ui.button(tools, () -> ToolText.trackedText("site_split"), ActionStyle.STANDARD, SceneCommand.of(many, this::split))
                 .bind(NodeBinding.value(insertable, SceneNode::visible));
             button(tools, "site_delete", ActionStyle.DANGER, many, this::remove);
             coordinates(page, footer);
@@ -180,7 +178,7 @@ final class SiteHandlePage extends MinecraftSceneScreen {
 
         private void button(SceneNode parent, String label, ActionStyle style, ReadableSignal<Boolean> enabled,
             Runnable action) {
-            ui.button(parent, () -> text(label), style, SceneCommand.of(enabled, action));
+            ui.button(parent, () -> ToolText.trackedText(label), style, SceneCommand.of(enabled, action));
         }
 
         private void coordinates(ScenePageContext page, SceneNode footer) {
@@ -200,7 +198,7 @@ final class SiteHandlePage extends MinecraftSceneScreen {
                     try {
                         target[axis] = Integer.parseInt(values[axis].text().get().trim());
                     } catch (NumberFormatException invalid) {
-                        throw new IllegalArgumentException(text("site_integer"));
+                        throw new IllegalArgumentException(ToolText.trackedText("site_integer"));
                     }
                 }
                 edits.drag(active.get(), target, all.get(), true);
@@ -224,9 +222,9 @@ final class SiteHandlePage extends MinecraftSceneScreen {
         private String coordinates() {
             int index = active.get();
             List<long[]> points = model.get().points;
-            if (index < 0 || index >= points.size()) return text("site_empty");
+            if (index < 0 || index >= points.size()) return ToolText.trackedText("site_empty");
             long[] point = points.get(index);
-            return text("site_point_at", index + 1, points.size(), point[0], point[1], point[2]);
+            return ToolText.trackedText("site_point_at", index + 1, points.size(), point[0], point[1], point[2]);
         }
 
         private void sync() {

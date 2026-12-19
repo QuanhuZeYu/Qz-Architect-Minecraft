@@ -75,14 +75,14 @@ final class ModelEditor {
         SceneNode row = ui.options(parent, "model_layout",
             () -> model.form.get() == Form.FLOOR || model.form.get() == Form.WALL);
         for (Anchor option : Anchor.values()) {
-            ui.choice(row, option::label, () -> model.anchor.get() == option, command(() -> model.anchor.set(option)));
+            ui.choice(row, () -> option.label(ui.text), () -> model.anchor.get() == option, command(() -> model.anchor.set(option)));
         }
     }
 
     private void patterns(SceneNode parent) {
         SceneNode row = ui.options(parent, "model_pattern", () -> model.form.get() == Form.FLOOR);
         for (PavingPattern option : PavingPattern.values()) {
-            ui.choice(row, () -> ModelParameters.patternName(option), () -> model.pattern.get() == option,
+            ui.choice(row, () -> ModelParameters.patternName(ui.text, option), () -> model.pattern.get() == option,
                 command(() -> model.pattern.set(option)));
         }
     }

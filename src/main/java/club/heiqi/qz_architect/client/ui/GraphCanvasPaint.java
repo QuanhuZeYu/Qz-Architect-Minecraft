@@ -37,6 +37,7 @@ import static club.heiqi.qz_architect.client.ui.GraphCanvas.*;
 
 /** 一次图、语言或主题变化生成一份呈现。节点排字与连线网格在平移和缩放时复用。 */
 final class GraphCanvasPaint {
+    private static final double MIN_TEXT_SCALE = .625;
     private static final double ERROR = .12;
     private static final int RADIUS = 13;
     private static final SceneMesh HEADER_SHAPE = ScenePath.builder().moveTo(0, HEADER)
@@ -99,14 +100,19 @@ final class GraphCanvasPaint {
 
     Camera fit(LayoutBox box, Node focus, boolean overview) {
         double zoom = Math.min(scale(box, right - left, bottom - top), overview ? 1.25 * em : 1);
-        // 长图初次打开仍能读清当前节点；显式适配才允许缩成全图概览。
-        if (overview || zoom >= .75 * em) {
+        // 初开小图同一字号档内优先看全，长图仍聚焦当前节点。手动相机不经过这里。
+        double readable = .75 * em;
+        if (overview || zoom >= readable || zoom >= MIN_TEXT_SCALE && fontScale(zoom) == fontScale(readable)) {
             return new Camera((left + right) * .5, (top + bottom) * .5, zoom, focus);
         }
-        zoom = Math.min(.75 * em, scale(box, WIDTH, height(focus)));
+        zoom = Math.min(readable, scale(box, WIDTH, height(focus)));
         double x = center(left, right, focus.x + WIDTH * .5, box.width / zoom);
         double y = center(top, bottom, focus.y + height(focus) * .5, box.height / zoom);
         return new Camera(x, y, zoom, focus);
+    }
+
+    private static double fontScale(double zoom) {
+        return Math.round(zoom * 8) / 8.0;
     }
 
     private static double center(double low, double high, double focus, double span) {
@@ -133,10 +139,10 @@ final class GraphCanvasPaint {
             palette.source.metrics(SceneControlMetrics.Kind.CARD).radius);
         // 字形按字号档位复用，留给标题和端口的宽度按实际屏幕像素计算。
         // 用真实倍率抵消画布缩放，避免同档内的文字再次被拉伸。远景保持最小字号后随节点缩小。
-        double nextScale = Math.max(.625, view.a);
+        double nextScale = Math.max(MIN_TEXT_SCALE, view.a);
         if (nextScale != textScale) {
             textScale = nextScale;
-            double fontScale = Math.round(textScale * 8) / 8.0;
+            double fontScale = fontScale(textScale);
             if (label == null || label.logicalEm != 16 * fontScale) {
                 title = palette.textStyle.withEm((float) (18 * fontScale)).withColor(palette.text)
                     .withFontStyle(new FontStyle(600, FontStyle.Posture.NORMAL));

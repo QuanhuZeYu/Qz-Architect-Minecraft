@@ -30,7 +30,7 @@ final class ReplacementMaterials implements AutoCloseable {
     private final ForgeBlockContent host = ForgeBlockContent.snapshot();
     private final Map<Sample, Long> totals = new LinkedHashMap<>();
     private final Set<Sample> grouped = new HashSet<>();
-    private final ModelSamples samples;
+    private final MinecraftSamples samples;
     private final Thread worker;
     private volatile boolean closed;
     private volatile boolean finished;
@@ -41,7 +41,7 @@ final class ReplacementMaterials implements AutoCloseable {
         boolean grouped;
     }
 
-    ReplacementMaterials(ToolSession session, ModelCard card, List<Path> archives, ModelSamples samples) {
+    ReplacementMaterials(ToolSession session, ModelCard card, List<Path> archives, MinecraftSamples samples) {
         this.samples = samples;
         worker = new Thread(() -> scan(session, card, archives), "Qz-ReplacementMaterials");
         worker.setDaemon(true);

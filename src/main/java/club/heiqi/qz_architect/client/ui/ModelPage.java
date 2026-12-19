@@ -1,5 +1,6 @@
 package club.heiqi.qz_architect.client.ui;
 
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -16,9 +17,11 @@ import club.heiqi.qz_architect.client.ClientRuntime;
 import club.heiqi.qz_architect.client.ModelSurvey;
 import club.heiqi.qz_architect.client.ToolReach;
 import club.heiqi.qz_architect.core.construction.ConstructionData.Interpretation;
+import club.heiqi.qz_architect.core.library.BlueprintIdentity;
 import club.heiqi.qz_architect.core.library.BlueprintSummary;
 import club.heiqi.qz_architect.core.model.Geometry;
 import club.heiqi.qz_architect.core.model.ModelBlueprint;
+import club.heiqi.qz_architect.core.model.ModelCard;
 import club.heiqi.qz_architect.core.model.ModelCurve;
 import club.heiqi.qz_architect.core.model.ModelForms;
 import club.heiqi.qz_architect.core.model.ModelGraph;
@@ -47,7 +50,7 @@ final class ModelPage {
     private final EntityPlayer player;
     private final int dimension;
     private final ModelParameters parameters;
-    private final ModelSamples samples;
+    private final MinecraftSamples samples;
     private GraphDraft draft;
     private final Signal<Boolean> nodes;
     private int cornerX, cornerZ;
@@ -59,8 +62,8 @@ final class ModelPage {
         player = mc.thePlayer;
         dimension = player.dimension;
         nodes = client.uiDomain().signal(false);
-        samples = new ModelSamples(client.uiDomain(), player, hit);
-        parameters = new ModelParameters(client.uiDomain(), target);
+        samples = new MinecraftSamples(client.uiDomain(), player, hit);
+        parameters = new ModelParameters(client.uiDomain(), target, ToolText::trackedText);
     }
 
     static void open(ClientRuntime client, MovingObjectPosition hit) {
@@ -136,7 +139,9 @@ final class ModelPage {
                     draft.cornerZ = cornerZ;
                     draft.surface.set(null);
                     draft.surfaceProblem.set("");
-                    if (nodes.get() && draft.graph.get().site().surface) draft.sampleSurface();
+                    if (nodes.get() && draft.graph.get().site().surface) {
+                        GraphSitePanel.sampleSurface(draft, parameters.start);
+                    }
                 }
             }
             show();
@@ -219,7 +224,7 @@ final class ModelPage {
         }
     }
 
-    private final class Surface implements AutoCloseable {
+    private final class Surface implements AutoCloseable, GraphPort {
 
         private final ScenePageContext page;
         private final PanelStyle ui;
@@ -280,7 +285,7 @@ final class ModelPage {
                 ModelShape shape = shape();
                 return shape == null ? parameters.name() : ToolText.trackedText("size", shape.sizeX, shape.sizeY, shape.sizeZ);
             }, 1.1f);
-            ui.text(preview, () -> placement.get() == null ? "" : placement.get().bounds(), true);
+            ui.text(preview, () -> placement.get() == null ? "" : placement.get().bounds(ui.text), true);
             ui.text(preview, () -> shape() == null ? problem() : "", true);
             ui.text(preview, () -> material(false), false);
             ui.text(preview, () -> material(true), false);
@@ -396,9 +401,39 @@ final class ModelPage {
                 draft.cornerZ = cornerZ;
             }
             SceneNode panel = PanelStyle.full(PanelStyle.column()).gap(0);
-            workspace = new GraphWorkspace(page, ui, client, draft, parameters, samples, busy, feedback, progress,
-                world.getHeight(), this::publish, this::survey, this::editPath, this::sample, panel);
+            workspace = new GraphWorkspace(page, ui, this, draft, parameters, samples, busy, feedback, panel);
             graph.set(Collections.singletonList(panel));
+        }
+
+        @Override
+        public Path models() {
+            return client.imports.resolveSibling("models");
+        }
+
+        @Override
+        public Path cardFile(BlueprintIdentity identity) {
+            return session.cardFile(identity);
+        }
+
+        @Override
+        public boolean ready() {
+            return session.ready();
+        }
+
+        @Override
+        public void post(Runnable action) {
+            client.post(action);
+        }
+
+        @Override
+        public void chooseCard(Consumer<ModelCard> chosen) {
+            workspace.show(GraphCardPicker.create(page, ui, client, session, chosen, workspace::showSelection));
+        }
+
+        @Override
+        public GraphPort.Site site(GraphWorkspace editor) {
+            return new GraphSitePanel(editor, world.getHeight(), progress, this::publish, this::survey, this::editPath,
+                this::sample);
         }
 
         private void submit() {

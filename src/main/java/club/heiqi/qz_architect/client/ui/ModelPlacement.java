@@ -20,8 +20,8 @@ final class ModelPlacement {
             && z >= -29999999 && z + shape.sizeZ <= 30000000;
     }
 
-    String bounds() {
-        return ToolText.trackedText("model_bounds", x, y, z, x + shape.sizeX - 1, y + shape.sizeY - 1, z + shape.sizeZ - 1);
+    String bounds(PanelText text) {
+        return text.text("model_bounds", x, y, z, x + shape.sizeX - 1, y + shape.sizeY - 1, z + shape.sizeZ - 1);
     }
 
     long[] target() {
