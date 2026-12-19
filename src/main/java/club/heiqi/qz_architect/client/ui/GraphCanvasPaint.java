@@ -131,14 +131,20 @@ final class GraphCanvasPaint {
         SceneClipRegion clip = SceneClipRegion.rectangle(box);
         ScenePaintShapes.rounded(result, box, box, PanelSurface.layer(palette.canvas, opacity),
             palette.source.metrics(SceneControlMetrics.Kind.CARD).radius);
-        // 缩放后按接近目标像素的字号重新排版，平移与同档缩放复用卡片计划。
-        double nextScale = Math.max(.625, Math.round(view.a * 8) / 8.0);
+        // 字形按字号档位复用，留给标题和端口的宽度按实际屏幕像素计算。
+        // 用真实倍率抵消画布缩放，避免同档内的文字再次被拉伸。远景保持最小字号后随节点缩小。
+        double nextScale = Math.max(.625, view.a);
         if (nextScale != textScale) {
             textScale = nextScale;
-            title = palette.textStyle.withEm((float) (18 * textScale)).withColor(palette.text)
-                .withFontStyle(new FontStyle(600, FontStyle.Posture.NORMAL));
-            label = palette.textStyle.withEm((float) (16 * textScale)).withColor(palette.text);
-            for (Card card : cards) card.plan = null;
+            double fontScale = Math.round(textScale * 8) / 8.0;
+            if (label == null || label.logicalEm != 16 * fontScale) {
+                title = palette.textStyle.withEm((float) (18 * fontScale)).withColor(palette.text)
+                    .withFontStyle(new FontStyle(600, FontStyle.Posture.NORMAL));
+                label = palette.textStyle.withEm((float) (16 * fontScale)).withColor(palette.text);
+            }
+            for (Card card : cards) {
+                card.plan = null;
+            }
         }
         grid(result, box, view);
         for (Link link : links) {
