@@ -6,7 +6,7 @@ inputs:
     description: Architect 核心 Maven URI，缺省下载对应版本发布资产
     required: false
   uilib-repository:
-    description: UILib Maven URI，缺省下载各模块对应版本发布资产
+    description: UILib Maven URI，缺省按声明恢复 Git 基线或发行 ZIP
     required: false
   uilib-host-repository:
     description: 独立 UILib Minecraft 宿主 Maven URI，缺省与 UILib 共仓
@@ -25,48 +25,6 @@ outputs:
 runs:
   using: composite
   steps:
-    - name: 按消费坐标配置上游 Maven 仓库
-      shell: bash
-      env:
-        UILIB_REPOSITORY: ${{ inputs.uilib-repository }}
-        ARCHITECT_REPOSITORY: ${{ inputs.architect-repository }}
-        UILIB_HOST_REPOSITORY: ${{ inputs.uilib-host-repository }}
-      run: |
-        set -euo pipefail
-        property() {
-          awk -F '[[:space:]]*=[[:space:]]*' -v key="$1" '$1 == key { print $2 }' gradle.properties
-        }
-        fetch() {
-          local repo="$1" module="$2" version="$3"
-          [[ "$version" =~ ^[0-9][0-9A-Za-z.-]*$ ]]
-          local asset="qz-$module-$version-maven.zip"
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$asset" \
-            "https://github.com/QuanhuZeYu/$repo/releases/download/$version/$asset"
-          unzip -q "$RUNNER_TEMP/$asset" -d "$RUNNER_TEMP/upstream"
-        }
-
-        if [[ -z "$UILIB_REPOSITORY" ]]; then
-          common=$(property uilibVersion)
-          core=$(property uilibCoreVersion)
-          platform=$(property uilibPlatformVersion)
-          fetch Qz-UILib-Core uilib-core "${core:-$common}"
-          fetch Qz-UILib-Platform uilib-platform "${platform:-$common}"
-          if [[ -z "$UILIB_HOST_REPOSITORY" ]]; then
-            host=$(property uilibHostVersion)
-            fetch Qz-UILib uilib-minecraft "${host:-$common}"
-          fi
-          UILIB_REPOSITORY="file://$RUNNER_TEMP/upstream"
-        fi
-        if [[ -z "$ARCHITECT_REPOSITORY" ]]; then
-          fetch Qz-Architect architect-core "$(property architectCoreVersion)"
-          ARCHITECT_REPOSITORY="file://$RUNNER_TEMP/upstream"
-        fi
-        echo "UILIB_REPOSITORY=$UILIB_REPOSITORY" >> "$GITHUB_ENV"
-        echo "ARCHITECT_REPOSITORY=$ARCHITECT_REPOSITORY" >> "$GITHUB_ENV"
-        if [[ -n "${UILIB_HOST_REPOSITORY}" ]]; then
-          printf 'UILIB_HOST_REPOSITORY=%s\n' "${UILIB_HOST_REPOSITORY}" >> "${GITHUB_ENV}"
-        fi
-
     - name: Determine JDK versions
       id: list-jdk-versions
       shell: bash
@@ -95,6 +53,42 @@ runs:
         build-scan-terms-of-use-url: "https://gradle.com/terms-of-service"
         build-scan-terms-of-use-agree: "yes"
         validate-wrappers: true
+
+    - uses: actions/setup-node@v4
+      if: inputs.uilib-repository == '' && inputs.release-tag == ''
+      with:
+        node-version: 24
+
+    - name: 按工程声明准备独立的上游制品
+      shell: bash
+      env:
+        UILIB_REPOSITORY: ${{ inputs.uilib-repository }}
+        ARCHITECT_REPOSITORY: ${{ inputs.architect-repository }}
+        UILIB_HOST_REPOSITORY: ${{ inputs.uilib-host-repository }}
+        RELEASE_TAG: ${{ inputs.release-tag }}
+      run: |
+        set -euo pipefail
+        if [[ -z "$UILIB_REPOSITORY" && -z "$RELEASE_TAG" ]]; then
+          output="$(UILIB_HOST_REPOSITORY= node tools/uilib-baseline.mjs --repository build/ci/baseline-maven)"
+          printf '%s\n' "$output"
+          grep -q '^QZ_BASELINE_REPOSITORY=' <<< "$output"
+          UILIB_REPOSITORY="$(sed -n 's/^QZ_BASELINE_REPOSITORY=//p' <<< "$output")"
+        fi
+        if [[ -z "$UILIB_REPOSITORY" ]]; then
+          directory="$(python3 tools/release-maven.py uilib gradle.properties build/ci/releases)"
+          test -d "$directory"
+          UILIB_REPOSITORY="file://$directory"
+        fi
+        if [[ -z "$ARCHITECT_REPOSITORY" ]]; then
+          directory="$(python3 tools/release-maven.py architect gradle.properties build/ci/releases)"
+          test -d "$directory"
+          ARCHITECT_REPOSITORY="file://$directory"
+        fi
+        printf 'UILIB_REPOSITORY=%s\n' "$UILIB_REPOSITORY" >> "$GITHUB_ENV"
+        printf 'ARCHITECT_REPOSITORY=%s\n' "$ARCHITECT_REPOSITORY" >> "$GITHUB_ENV"
+        if [[ -n "$UILIB_HOST_REPOSITORY" ]]; then
+          printf 'UILIB_HOST_REPOSITORY=%s\n' "$UILIB_HOST_REPOSITORY" >> "$GITHUB_ENV"
+        fi
 
     - name: Grant execute permission for gradlew
       shell: bash
