@@ -2,24 +2,22 @@
 
 把建筑保存成一张带预览图的 PNG，带到另一个存档，先对照投影，再决定怎么建。也可以直接画道路、铺地板，或用几何节点做可重复编辑的模型。
 
-**Minecraft 1.7.10 · Forge · GTNH 2.9.0**　|　[0.1.0-beta2 更新说明](.changelogs/0.1.0-beta2.md) · [下载主模组](https://github.com/QuanhuZeYu/Qz-Architect-Minecraft/releases) · [选装扩展](https://github.com/QuanhuZeYu/Qz-Architect-GTNH)
+**Minecraft 1.7.10 · Forge · GTNH 2.9.0**　|　[0.1.0-beta3 更新说明](.changelogs/0.1.0-beta3.md) · [下载主模组](https://github.com/QuanhuZeYu/Qz-Architect-Minecraft/releases) · [选装扩展](https://github.com/QuanhuZeYu/Qz-Architect-GTNH)
 
 [安装](#安装) · [第一次使用](#第一次使用) · [材料与施工](#材料与施工) · [参数建模](#参数建模) · [蓝图文件](#蓝图文件) · [独立服务器](#独立服务器)
 
 ## 安装
 
-下表对应公开的 beta2。关闭游戏，把文件放进当前实例的 `mods`。从 beta1 升级到 beta2 时，只需替换建筑师主模组和已选装的扩展。
-
-**工作台预览版**请同时换上随包的 UILib 主包与配套组件，避免混用不同构建。
+关闭游戏，将新版主模组和 UILib 完整包里的全部 JAR 一起换入当前实例的 `mods`。从 beta2 升级时，保留原有的 UniMixins 和 Compat。
 
 | 需要什么 | 安装方法 |
 | --- | --- |
-| [建筑师主模组](https://github.com/QuanhuZeYu/Qz-Architect-Minecraft/releases/download/0.1.0-beta2/qz_architect-0.1.0-beta2.jar) | `qz_architect-0.1.0-beta2.jar`，已内置建筑师核心 |
-| [UILib 5.0.0-beta6](https://github.com/QuanhuZeYu/Qz-UILib/releases) | 选 Forge 1.7.10 完整 ZIP。先移出旧版 UILib，再把 ZIP 内的 **全部 JAR** 一起装入 |
+| [建筑师主模组](https://github.com/QuanhuZeYu/Qz-Architect-Minecraft/releases/download/0.1.0-beta3/qz_architect-0.1.0-beta3.jar) | `qz_architect-0.1.0-beta3.jar`，已内置建筑师核心 |
+| [UILib 5.0.0-beta7](https://github.com/QuanhuZeYu/Qz-UILib/releases/tag/5.0.0-beta7) | 选 Forge 1.7.10 完整 ZIP。先移出旧版 UILib，再把 ZIP 内的 **全部 JAR** 一起装入 |
 | [UniMixins 0.3.1](https://github.com/LegacyModdingMC/UniMixins/releases/tag/0.3.1) | 只保留一份 `+unimixins-all-1.7.10-0.3.1.jar` |
 | GTNH 2.9.0 或 LWJGL3 环境 | 另装 [UILib Compat 1.0.0-beta4](https://github.com/QuanhuZeYu/Qz-UILib-Compat/releases)，替换旧版 Compat |
 
-工业设备与管线可选装 `qz_architect_gtnh`，建筑装饰可选装 `qz_architect_building`。两个扩展可以一起用，版本与主模组一致。
+工业设备与管线可选装 `qz_architect_gtnh`，建筑装饰可选装 `qz_architect_building`。两个扩展可以一起用，主模组 beta3 继续搭配 [beta2 扩展](https://github.com/QuanhuZeYu/Qz-Architect-GTNH/releases/tag/0.1.0-beta2)。
 
 支持单人世界和独立服务器。**单人世界请勿开放到局域网**，建筑师不在局域网房间中启用会话。
 
@@ -80,7 +78,7 @@
 
 ## 参数建模
 
-工作台预览版中，点标题栏的半明半暗圆形图标切换深浅色，或拖动「界面不透明度」在 40% 到 100% 之间调节。松手后自动保存，建模、选区、图库和实例面板共用。点「查看现场」可以暂时收起窗口。
+点标题栏的半明半暗圆形图标切换深浅色，或拖动「界面不透明度」在 40% 到 100% 之间调节。松手后自动保存，建模、选区、图库和实例面板共用。点「查看现场」可以暂时收起窗口。
 
 尺寸可直接输入，也可拖动数值旁的双箭头。按住 Shift 精调，Esc 取消这次拖动。
 
@@ -103,7 +101,7 @@
 
 在参数建模器顶部点「几何节点」。首次进入把当前样式变成可编辑的图，之后可从「预设」重新导入快速建模参数。调参时只更新预览，不会反复向蓝图库写入卡片。
 
-右栏可新建建材、整数和开关变量。把「柱高」这样的整数变量拖到多根立柱的高度输入，改一次就能同时调整。拖到画布空白处会生成读取节点。分享含这些变量的模型时，双方都请使用 beta2。
+右栏可新建建材、整数和开关变量。把「柱高」这样的整数变量拖到多根立柱的高度输入，改一次就能同时调整。拖到画布空白处会生成读取节点。分享含这些变量的模型时，双方都请使用 beta2 或更高版本。
 
 - 拖动空白或按住中键平移，滚轮围绕光标缩放。Home 查看全图，句点键聚焦选区。
 - Shift 点选增减节点，Shift 拖动空白追加框选，B 开启一次框选，A 全选。拖动选区或按 G 移动，Ctrl 临时切换吸附。单击或回车确认，Esc 取消。Ctrl+Z 撤销，Ctrl+Shift+Z 重做。
