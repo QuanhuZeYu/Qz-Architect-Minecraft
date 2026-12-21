@@ -7,6 +7,7 @@ import java.util.Set;
 
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL15;
 
 import club.heiqi.qz_architect.core.space.SpatialTransform;
@@ -387,7 +388,8 @@ final class PreviewSection {
         GL11.glPushMatrix();
         try {
             GL11.glMultMatrix(matrix);
-            GL11.glDrawElements(GL11.GL_QUADS, indexCount, GL11.GL_UNSIGNED_INT, 0L);
+            // 过滤只缩短索引列表，保留的面仍可引用整个分区的顶点。范围绘制也兼容早期 Angelica。
+            GL12.glDrawRangeElements(GL11.GL_QUADS, 0, faces.size() * 4 - 1, indexCount, GL11.GL_UNSIGNED_INT, 0L);
         } finally {
             GL11.glPopMatrix();
         }

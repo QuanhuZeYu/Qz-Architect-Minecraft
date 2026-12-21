@@ -17,7 +17,7 @@ final class HeldDrawable {
     private static final int STRIDE = HeldMesh.STRIDE * Float.BYTES;
     final HeldRig rig;
     final FloatBuffer materials;
-    private final int opaque, translucent;
+    private final int opaque, translucent, lastVertex;
     private final HeldWorldMesh world;
     private int atlas, vertices, indices;
 
@@ -27,6 +27,7 @@ final class HeldDrawable {
         world = new HeldWorldMesh(mesh);
         opaque = mesh.opaque;
         translucent = mesh.indices.remaining() - opaque;
+        lastVertex = mesh.vertices.limit() / HeldMesh.STRIDE - 1;
         int texture = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
         int array = GL11.glGetInteger(GL15.GL_ARRAY_BUFFER_BINDING);
         int elements = GL11.glGetInteger(GL15.GL_ELEMENT_ARRAY_BUFFER_BINDING);
@@ -97,12 +98,14 @@ final class HeldDrawable {
         GL11.glCullFace(GL11.GL_BACK);
         GL11.glFrontFace(GL11.GL_CCW);
         GL11.glDepthMask(true);
-        GL11.glDrawElements(GL11.GL_TRIANGLES, opaque, GL11.GL_UNSIGNED_INT, 0L);
+        // 早期 Angelica 会将 glDrawElements 的缓冲区偏移重载重定向到仅支持 IntBuffer 的入口。
+        GL12.glDrawRangeElements(GL11.GL_TRIANGLES, 0, lastVertex, opaque, GL11.GL_UNSIGNED_INT, 0L);
         if (translucent == 0) return;
         GL11.glEnable(GL11.GL_BLEND);
         GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
         GL11.glDepthMask(false);
-        GL11.glDrawElements(GL11.GL_TRIANGLES, translucent, GL11.GL_UNSIGNED_INT, (long) opaque * Integer.BYTES);
+        GL12.glDrawRangeElements(
+            GL11.GL_TRIANGLES, 0, lastVertex, translucent, GL11.GL_UNSIGNED_INT, (long) opaque * Integer.BYTES);
     }
 
     void close() {
