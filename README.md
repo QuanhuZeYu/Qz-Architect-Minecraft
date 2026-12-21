@@ -19,7 +19,7 @@
 
 工业设备与管线可选装 `qz_architect_gtnh`，建筑装饰可选装 `qz_architect_building`。两个扩展可以一起用。GTNH 2.9.0 可继续搭配 [beta2 扩展](https://github.com/QuanhuZeYu/Qz-Architect-GTNH/releases/tag/0.1.0-beta2)。
 
-当前源码面向 GTNH 2.9.0 到 2.9.3，主模组使用同一份 JAR。升级整合包时，请一并核对[工业与建筑扩展](https://github.com/QuanhuZeYu/Qz-Architect-GTNH)的支持范围。
+当前源码在 GTNH 2.6.0 至 2.9.3 的正式版和 [Qz-GTNH](https://github.com/QuanhuZeYu/Qz-GTNH) 列出的预览版上共用一份主模组 JAR。跨版本施工前，可查看[工业与建筑扩展](https://github.com/QuanhuZeYu/Qz-Architect-GTNH)支持的内容。
 
 支持单人世界和独立服务器。**单人世界请勿开放到局域网**，建筑师不在局域网房间中启用会话。
 

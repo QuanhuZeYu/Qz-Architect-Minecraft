@@ -11,6 +11,8 @@ import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GLContext;
 
+import club.heiqi.qz_architect.client.IndexedMeshDraw;
+
 /** 每件物品只有一套静态缓冲区；玻璃在最后一批绘制，不覆盖内部晶体和楼层的深度。 */
 final class HeldDrawable {
 
@@ -98,14 +100,12 @@ final class HeldDrawable {
         GL11.glCullFace(GL11.GL_BACK);
         GL11.glFrontFace(GL11.GL_CCW);
         GL11.glDepthMask(true);
-        // 早期 Angelica 会将 glDrawElements 的缓冲区偏移重载重定向到仅支持 IntBuffer 的入口。
-        GL12.glDrawRangeElements(GL11.GL_TRIANGLES, 0, lastVertex, opaque, GL11.GL_UNSIGNED_INT, 0L);
+        IndexedMeshDraw.draw(GL11.GL_TRIANGLES, lastVertex, opaque, 0L);
         if (translucent == 0) return;
         GL11.glEnable(GL11.GL_BLEND);
         GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
         GL11.glDepthMask(false);
-        GL12.glDrawRangeElements(
-            GL11.GL_TRIANGLES, 0, lastVertex, translucent, GL11.GL_UNSIGNED_INT, (long) opaque * Integer.BYTES);
+        IndexedMeshDraw.draw(GL11.GL_TRIANGLES, lastVertex, translucent, (long) opaque * Integer.BYTES);
     }
 
     void close() {
