@@ -2,7 +2,7 @@
 
 把建筑保存成一张带预览图的 PNG，带到另一个存档，先对照投影，再决定怎么建。也可以直接画道路、铺地板，或用几何节点做可重复编辑的模型。
 
-**Minecraft 1.7.10 · Forge · GTNH 2.9.0**　|　[0.1.0-beta3 更新说明](.changelogs/0.1.0-beta3.md) · [下载主模组](https://github.com/QuanhuZeYu/Qz-Architect-Minecraft/releases) · [选装扩展](https://github.com/QuanhuZeYu/Qz-Architect-GTNH)
+**Minecraft 1.7.10 · Forge · GTNH**　|　[0.1.0-beta3 更新说明](.changelogs/0.1.0-beta3.md) · [下载主模组](https://github.com/QuanhuZeYu/Qz-Architect-Minecraft/releases) · [选装扩展](https://github.com/QuanhuZeYu/Qz-Architect-GTNH)
 
 [安装](#安装) · [第一次使用](#第一次使用) · [材料与施工](#材料与施工) · [参数建模](#参数建模) · [蓝图文件](#蓝图文件) · [独立服务器](#独立服务器)
 
@@ -15,9 +15,11 @@
 | [建筑师主模组](https://github.com/QuanhuZeYu/Qz-Architect-Minecraft/releases/download/0.1.0-beta3/qz_architect-0.1.0-beta3.jar) | `qz_architect-0.1.0-beta3.jar`，已内置建筑师核心 |
 | [UILib 5.0.0-beta7](https://github.com/QuanhuZeYu/Qz-UILib/releases/tag/5.0.0-beta7) | 选 Forge 1.7.10 完整 ZIP。先移出旧版 UILib，再把 ZIP 内的 **全部 JAR** 一起装入 |
 | [UniMixins 0.3.1](https://github.com/LegacyModdingMC/UniMixins/releases/tag/0.3.1) | 只保留一份 `+unimixins-all-1.7.10-0.3.1.jar` |
-| GTNH 2.9.0 或 LWJGL3 环境 | 另装 [UILib Compat 1.0.0-beta4](https://github.com/QuanhuZeYu/Qz-UILib-Compat/releases)，替换旧版 Compat |
+| GTNH 或 LWJGL3 环境 | 另装 [UILib Compat](https://github.com/QuanhuZeYu/Qz-UILib-Compat/releases)，按所用 UILib 和整合包选择兼容版本 |
 
-工业设备与管线可选装 `qz_architect_gtnh`，建筑装饰可选装 `qz_architect_building`。两个扩展可以一起用，主模组 beta3 继续搭配 [beta2 扩展](https://github.com/QuanhuZeYu/Qz-Architect-GTNH/releases/tag/0.1.0-beta2)。
+工业设备与管线可选装 `qz_architect_gtnh`，建筑装饰可选装 `qz_architect_building`。两个扩展可以一起用。GTNH 2.9.0 可继续搭配 [beta2 扩展](https://github.com/QuanhuZeYu/Qz-Architect-GTNH/releases/tag/0.1.0-beta2)。
+
+当前源码面向 GTNH 2.9.0 到 2.9.3，主模组使用同一份 JAR。升级整合包时，请一并核对[工业与建筑扩展](https://github.com/QuanhuZeYu/Qz-Architect-GTNH)的支持范围。
 
 支持单人世界和独立服务器。**单人世界请勿开放到局域网**，建筑师不在局域网房间中启用会话。
 

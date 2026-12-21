@@ -4,6 +4,8 @@
 
 ## 开发接口与联调
 
+开发环境默认使用 GTNH 2.9.3，可用 `-PgtnhVersion=<版本>` 切换整合包清单。主模组只依赖公共宿主接口，第三方内容适配由 [GTNH 扩展](https://github.com/QuanhuZeYu/Qz-Architect-GTNH)提供。
+
 本仓消费 `asia.quanhuzeyu.architect:core:<architectCoreVersion>`，正式模组内置核心。运行下界由 [宿主版本](gradle/uilib-runtime.gradle.kts) 生成。核对配置与制品时分别查看 `uilibCoreVersion`、`uilibPlatformVersion` 和 `uilibHostVersion`。
 
 `publishWorkspace` 发布 `asia.quanhuzeyu.architect:minecraft-host:<宿主版本>:development-java8`；目标由 `architectPublicationRepository` 选择，缺省为本仓 `build/maven`。开发接口只包含本仓编译输出，下游显式声明核心依赖。
