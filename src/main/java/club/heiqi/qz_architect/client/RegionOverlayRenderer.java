@@ -1,6 +1,6 @@
 package club.heiqi.qz_architect.client;
 
-import java.nio.DoubleBuffer;
+import java.nio.FloatBuffer;
 
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
@@ -245,10 +245,10 @@ final class RegionOverlayRenderer implements Runnable {
         }
     }
 
-    /** 准备阶段复用 CPU 存储，容量增长时扩容；世界 render 直接读取已完成缓冲。 */
+    /** SDL GPU 不支持三分量 GL_DOUBLE。只在准备局部顶点时转为 float，原点与相机仍用双精度相减。 */
     static final class Vertices {
 
-        private DoubleBuffer data = BufferUtils.createDoubleBuffer(256);
+        private FloatBuffer data = BufferUtils.createFloatBuffer(256);
 
         void clear() {
             data.clear();
@@ -256,14 +256,14 @@ final class RegionOverlayRenderer implements Runnable {
 
         void put(double x, double y, double z) {
             if (data.remaining() < 3) {
-                DoubleBuffer grown = BufferUtils.createDoubleBuffer(data.capacity() * 2);
+                FloatBuffer grown = BufferUtils.createFloatBuffer(data.capacity() * 2);
                 data.flip();
                 grown.put(data);
                 data = grown;
             }
-            data.put(x)
-                .put(y)
-                .put(z);
+            data.put((float) x)
+                .put((float) y)
+                .put((float) z);
         }
 
         void finish() {
