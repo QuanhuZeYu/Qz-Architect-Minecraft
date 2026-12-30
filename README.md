@@ -2,7 +2,7 @@
 
 把建筑保存成一张带预览图的 PNG，带到另一个存档，先对照投影，再决定怎么建。也可以直接画道路、铺地板，或用几何节点做可重复编辑的模型。
 
-**Minecraft 1.7.10 · Forge · GTNH**　|　[0.1.0-beta4 更新说明](.changelogs/0.1.0-beta4.md) · [下载主模组](https://github.com/QuanhuZeYu/Qz-Architect-Minecraft/releases) · [选装扩展](https://github.com/QuanhuZeYu/Qz-Architect-GTNH)
+**Minecraft 1.7.10 · Forge · GTNH**　|　[0.1.0-beta5 更新说明](.changelogs/0.1.0-beta5.md) · [下载主模组](https://github.com/QuanhuZeYu/Qz-Architect-Minecraft/releases) · [选装扩展](https://github.com/QuanhuZeYu/Qz-Architect-GTNH)
 
 [安装](#安装) · [第一次使用](#第一次使用) · [材料与施工](#材料与施工) · [参数建模](#参数建模) · [蓝图文件](#蓝图文件) · [独立服务器](#独立服务器)
 
@@ -12,10 +12,10 @@ GTNH 2.6.0 至 2.9.3 的正式版和 [Qz-GTNH 列出的预览版](https://github
 
 | 需要什么 | 安装方法 |
 | --- | --- |
-| [建筑师 0.1.0-beta4](https://github.com/QuanhuZeYu/Qz-Architect-Minecraft/releases/download/0.1.0-beta4/qz_architect-0.1.0-beta4.jar) | 将 JAR 放入 `mods`，已内置建筑师核心 |
-| [UILib 5.0.0-beta8 · Forge 1.7.10 完整包](https://github.com/QuanhuZeYu/Qz-UILib/releases/download/5.0.0-beta8/qz-uilib-minecraft-5.0.0-beta8-1.7.10.zip) | 解压 ZIP，将其中的 **全部 JAR** 放入 `mods` |
+| [建筑师 0.1.0-beta5](https://github.com/QuanhuZeYu/Qz-Architect-Minecraft/releases/download/0.1.0-beta5/qz_architect-0.1.0-beta5.jar) | 将 JAR 放入 `mods`，已内置建筑师核心 |
+| [UILib 5.0.0-beta9 · Forge 1.7.10 完整包](https://github.com/QuanhuZeYu/Qz-UILib/releases/download/5.0.0-beta9/qz-uilib-minecraft-5.0.0-beta9-1.7.10.zip) | 解压 ZIP，将其中的 **全部 JAR** 放入 `mods` |
 | UniMixins | GTNH 保留整合包自带的一份。其他环境如未安装，请使用 [UniMixins 0.3.1](https://github.com/LegacyModdingMC/UniMixins/releases/tag/0.3.1) 的 `+unimixins-all` 包 |
-| GTNH 或 LWJGL3 环境 | 另将 [UILib Compat 1.0.0-beta5](https://github.com/QuanhuZeYu/Qz-UILib-Compat/releases/download/1.0.0-beta5/qz_uilib_compat-1.0.0-beta5.jar) 放入 `mods` |
+| GTNH 或 LWJGL3 环境 | 另将 [UILib Compat 1.0.0-beta6](https://github.com/QuanhuZeYu/Qz-UILib-Compat/releases/download/1.0.0-beta6/qz_uilib_compat-1.0.0-beta6.jar) 放入 `mods` |
 
 按蓝图内容选装 [0.1.0-beta3 扩展](https://github.com/QuanhuZeYu/Qz-Architect-GTNH#安装)。工业设备与管线用 `qz_architect_gtnh`，建筑装饰用 `qz_architect_building`。两个扩展可以一起用，客户端与专服请同步替换。
 
