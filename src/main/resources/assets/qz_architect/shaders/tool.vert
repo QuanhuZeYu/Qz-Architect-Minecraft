@@ -1,14 +1,12 @@
 #version 120
 
-// 三个 vec4 表示一个部件的平移、旋转与缩放；实例内部不重复提交图元。
 uniform vec4 parts[96];
 uniform vec4 surfaces[32];
 uniform float vertical;
 varying vec2 uv;
-varying vec3 tint;
 varying vec3 normal;
 varying vec4 tangent;
-varying vec4 material;
+varying vec3 material;
 varying vec3 emissive;
 
 vec3 rotateBy(vec3 v, vec4 q) {
@@ -27,7 +25,8 @@ void main() {
     tangent.xyz = normalize(gl_NormalMatrix * rotateBy(gl_MultiTexCoord1.xyz, q)) * axis;
     tangent.w = gl_MultiTexCoord1.w;
     uv = gl_MultiTexCoord0.xy;
-    tint = gl_Color.rgb;
-    material = surfaces[surface];
+    gl_FrontColor = gl_Color;
+    gl_FogFragCoord = surfaces[surface].a;
+    material = surfaces[surface].xyz;
     emissive = surfaces[surface + 1].rgb;
 }

@@ -3,7 +3,6 @@ package club.heiqi.qz_architect.client.held;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.FloatBuffer;
-import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.Map;
@@ -32,8 +31,6 @@ import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
-
-import com.google.common.io.ByteStreams;
 
 import club.heiqi.qz_architect.client.ShaderProgram;
 
@@ -111,23 +108,22 @@ public final class HeldItemRenderer implements IItemRenderer, IResourceManagerRe
 
     private void loadProgram(IResourceManager resources) {
         try {
-            program = ShaderProgram.link(shader(resources, "vert"), shader(resources, "frag"));
-            parts = GL20.glGetUniformLocation(program, "parts[0]");
-            surfaces = GL20.glGetUniformLocation(program, "surfaces[0]");
-            ambient = GL20.glGetUniformLocation(program, "ambient");
-            vertical = GL20.glGetUniformLocation(program, "vertical");
-        } catch (IOException | RuntimeException error) {
+            program = ShaderProgram.load(resources, shaders);
+            parts = arrayLocation("parts");
+            surfaces = arrayLocation("surfaces");
+            ambient = ShaderProgram.requiredUniform(program, "ambient");
+            vertical = ShaderProgram.requiredUniform(program, "vertical");
+        } catch (RuntimeException error) {
             if (program != 0) GL20.glDeleteProgram(program);
             program = 0;
             LOG.warn("持物着色器不可用，改用游戏原生材质通道", error);
         }
     }
 
-    private String shader(IResourceManager resources, String suffix) throws IOException {
-        ResourceLocation location = new ResourceLocation(shaders.getResourceDomain(), shaders.getResourcePath() + "." + suffix);
-        try (InputStream input = resources.getResource(location).getInputStream()) {
-            return new String(ByteStreams.toByteArray(input), StandardCharsets.UTF_8);
-        }
+    private int arrayLocation(String name) {
+        // Angelica SDL GPU 只登记数组名。缺少整组姿势或材质时交给已有的原生绘制路径。
+        int location = GL20.glGetUniformLocation(program, name);
+        return location >= 0 ? location : ShaderProgram.requiredUniform(program, name + "[0]");
     }
 
     private HeldDrawable load(IResourceManager resources, ResourceLocation location) throws IOException {
