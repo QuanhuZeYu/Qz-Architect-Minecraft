@@ -1,15 +1,22 @@
 package club.heiqi.qz_architect.client;
 
+import net.minecraft.client.Minecraft;
+import net.minecraft.util.ResourceLocation;
+
+import org.apache.logging.log4j.LogManager;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
 
+import club.heiqi.qz_architect.QzArchitect;
+
 /** 自有分区绘制作用域；材质和缺失标记共用程序，每个非空分区只有一次 draw。 */
 final class PreviewVertexBatch {
 
     static final float SCAN_BAND = 1.5f;
-    private int program, opacity, scanPlane;
+    private static final ResourceLocation SHADERS = new ResourceLocation(QzArchitect.MOD_ID, "shaders/placement_ghost");
+    private int program, opacity, scanPlane, scanBand;
 
     void run(Runnable draw) {
         ensureProgram();
@@ -31,6 +38,7 @@ final class PreviewVertexBatch {
             GL11.glDisableClientState(GL11.GL_INDEX_ARRAY);
             GL11.glDisableClientState(GL11.GL_EDGE_FLAG_ARRAY);
             GL20.glUseProgram(program);
+            GL20.glUniform1f(scanBand, SCAN_BAND);
             draw.run();
         } finally {
             try {
@@ -71,19 +79,24 @@ final class PreviewVertexBatch {
 
     private void ensureProgram() {
         if (program != 0) return;
-        program = ShaderProgram.link(
-            "#version 120\n"
-                + "uniform vec4 scanPlane; varying vec3 uv; varying vec4 tint; varying float scanDistance; "
-                + "void main(){gl_Position=gl_ModelViewProjectionMatrix*gl_Vertex; uv=gl_MultiTexCoord0.xyz; tint=gl_Color; "
-                + "scanDistance=dot(gl_Vertex.xyz,scanPlane.xyz)+scanPlane.w;}",
-            "#version 120\n"
-                + "uniform sampler2D atlas; uniform float opacity; varying vec3 uv; varying vec4 tint; varying float scanDistance; "
-                + "void main(){vec4 base=(uv.z>0.5?vec4(1.0):texture2D(atlas,uv.xy))*tint; "
-                + "float highlight=1.0-smoothstep(0.0,"
-                + SCAN_BAND
-                + ",abs(scanDistance)); "
-                + "gl_FragColor=vec4(mix(base.rgb,vec3(0.3,0.9,1.0),highlight*0.75),base.a*opacity);}");
-        opacity = GL20.glGetUniformLocation(program, "opacity");
-        scanPlane = GL20.glGetUniformLocation(program, "scanPlane");
+        try {
+            install(ShaderProgram.load(Minecraft.getMinecraft().getResourceManager(), SHADERS));
+        } catch (RuntimeException error) {
+            LogManager.getLogger(PreviewVertexBatch.class).warn("投影着色器不可用，改用内置资源", error);
+            install(ShaderProgram.bundled(SHADERS));
+        }
+    }
+
+    private void install(int candidate) {
+        try {
+            opacity = ShaderProgram.requiredUniform(candidate, "opacity");
+            scanPlane = ShaderProgram.requiredUniform(candidate, "scanPlane");
+            scanBand = ShaderProgram.requiredUniform(candidate, "scanBand");
+            program = candidate;
+        } finally {
+            if (program != candidate) {
+                GL20.glDeleteProgram(candidate);
+            }
+        }
     }
 }

@@ -452,6 +452,7 @@ public final class ClientRuntime {
     private WorkbenchPreferences workbench;
     private long appearanceRevision;
     private final IResourceManagerReloadListener reload = manager -> returned.add(() -> {
+        backend.invalidateShaders();
         resourceRevision.set(resourceRevision.get() + 1);
         invalidatePreviews();
     });

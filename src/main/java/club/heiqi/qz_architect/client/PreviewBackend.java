@@ -481,9 +481,13 @@ public final class PreviewBackend {
             + maxRenderNanos;
     }
 
+    void invalidateShaders() {
+        batch.close();
+    }
+
     void close() {
         clearSelection();
-        batch.close();
+        invalidateShaders();
         drawCommands.clear();
         previousCandidates.clear();
         frustum.ready = false;

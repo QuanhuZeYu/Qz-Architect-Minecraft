@@ -15,6 +15,8 @@ import club.heiqi.qz_architect.core.space.SpatialTransform;
 final class PreviewSection {
 
     static final int STRIDE = 10 * Float.BYTES;
+    private static final int VERTICES_PER_FACE = 4;
+    private static final int INDICES_PER_FACE = 6;
     private final double ox, oy, oz;
     private final int edge;
     private FloatBuffer vertices;
@@ -50,8 +52,10 @@ final class PreviewSection {
         ox = key.x * edge;
         oy = key.y * edge;
         oz = key.z * edge;
-        vertices = BufferUtils.createFloatBuffer(Math.multiplyExact(faces.size(), 40));
-        indices = BufferUtils.createIntBuffer(Math.multiplyExact(faces.size(), 4));
+        int vertexBytes = Math.multiplyExact(faces.size(), VERTICES_PER_FACE * STRIDE);
+        int indexBytes = Math.multiplyExact(faces.size(), INDICES_PER_FACE * Integer.BYTES);
+        vertices = BufferUtils.createFloatBuffer(vertexBytes / Float.BYTES);
+        indices = BufferUtils.createIntBuffer(indexBytes / Integer.BYTES);
         this.faces = faces;
         candidates = new OrderedFace[faces.size()];
         order = new OrderedFace[faces.size()];
@@ -67,7 +71,7 @@ final class PreviewSection {
                 buildCursor,
                 occlusion == null ? null : occlusion.neighbor(face));
             buildCursor++;
-            for (int i = 0; i < 4; i++) {
+            for (int i = 0; i < VERTICES_PER_FACE; i++) {
                 vertices.put(face.placeholder ? 0 : face.uv[i * 2])
                     .put(face.placeholder ? 0 : face.uv[i * 2 + 1])
                     .put(face.placeholder ? 1 : 0);
@@ -154,7 +158,7 @@ final class PreviewSection {
     }
 
     int submittedFaceCount() {
-        return indexCount / 4;
+        return indexCount / INDICES_PER_FACE;
     }
 
     // shader 在分区局部坐标求世界扫描平面；先做 double 差值，远离原点时也保留扫描精度。
@@ -254,7 +258,7 @@ final class PreviewSection {
                 if (cursor < activeFaces) {
                     OrderedFace ordered = order[cursor++];
                     if (hidden(ordered)) continue;
-                    for (int vertex = 0; vertex < 4; vertex++) indices.put(ordered.index * 4 + vertex);
+                    appendFaceIndices(ordered.index);
                     continue;
                 }
                 indices.flip();
@@ -265,6 +269,13 @@ final class PreviewSection {
                 return;
             }
         }
+    }
+
+    private void appendFaceIndices(int faceIndex) {
+        // 沿用 Angelica QuadConverter 的 1–3 对角线，保持逐顶点颜色和 UV 的插值。
+        int first = faceIndex * VERTICES_PER_FACE;
+        indices.put(first).put(first + 1).put(first + 3);
+        indices.put(first + 1).put(first + 2).put(first + 3);
     }
 
     private void beginSort() {
@@ -387,8 +398,9 @@ final class PreviewSection {
         GL11.glPushMatrix();
         try {
             GL11.glMultMatrix(matrix);
+            // 直接绘制分区 EBO，避免 SDL GPU 延期上传时多个分区覆写 Angelica 的四边形转换缓冲。
             // 过滤只缩短索引列表，保留的面仍可引用整个分区的顶点。
-            IndexedMeshDraw.draw(GL11.GL_QUADS, faces.size() * 4 - 1, indexCount, 0L);
+            IndexedMeshDraw.draw(GL11.GL_TRIANGLES, faces.size() * VERTICES_PER_FACE - 1, indexCount, 0L);
         } finally {
             GL11.glPopMatrix();
         }
