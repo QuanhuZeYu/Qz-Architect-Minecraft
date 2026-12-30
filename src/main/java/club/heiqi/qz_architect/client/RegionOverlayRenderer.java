@@ -89,10 +89,12 @@ final class RegionOverlayRenderer implements Runnable {
             GL11.glDisableClientState(GL11.GL_INDEX_ARRAY);
             GL11.glDisableClientState(GL11.GL_EDGE_FLAG_ARRAY);
             GL11.glDisable(GL11.GL_CULL_FACE);
-            GL11.glDisable(GL11.GL_POLYGON_OFFSET_FILL);
             GL11.glDisable(GL11.GL_POLYGON_OFFSET_LINE);
             GL11.glDepthFunc(GL11.GL_LEQUAL);
             GL11.glDisable(GL11.GL_LINE_STIPPLE);
+            // 选区面常与方块表面重合。两次填充沿用同一深度偏移，避免条纹和重复混色。
+            GL11.glEnable(GL11.GL_POLYGON_OFFSET_FILL);
+            GL11.glPolygonOffset(-1f, -1f);
             for (Geometry part : geometry) {
                 part.style.color(part.style.fillAlpha);
                 part.fill.draw(GL11.GL_QUADS);
@@ -103,6 +105,7 @@ final class RegionOverlayRenderer implements Runnable {
                 part.style.color(part.style.hiddenFillAlpha);
                 part.fill.draw(GL11.GL_QUADS);
             }
+            GL11.glDisable(GL11.GL_POLYGON_OFFSET_FILL);
             for (Geometry part : geometry) {
                 GL11.glDepthFunc(GL11.GL_GREATER);
                 GL11.glEnable(GL11.GL_LINE_STIPPLE);
