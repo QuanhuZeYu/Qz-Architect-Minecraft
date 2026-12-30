@@ -18,6 +18,8 @@ import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GLContext;
 
 import club.heiqi.qz_architect.client.appearance.VanillaGhostGeometry;
+import club.heiqi.uilib.host.client.font.MinecraftFontServices;
+import club.heiqi.uilib.host.client.gl.GlApi;
 
 /** 客户端主线程按来源局部流式回放；跨时间片只保留离屏颜色、深度和当前局部的续点。 */
 final class BlueprintPortrait implements AutoCloseable {
@@ -28,6 +30,7 @@ final class BlueprintPortrait implements AutoCloseable {
     private static final int QUAD_FLOATS = 4 * PreviewSection.STRIDE / Float.BYTES;
 
     private final PreviewVertexBatch batch;
+    private final GlApi gl;
     private final int edge;
     private double cx, cy, cz, half, depth;
     private double yaw = Math.PI / 4, pitch = Math.atan(1 / Math.sqrt(2));
@@ -51,6 +54,7 @@ final class BlueprintPortrait implements AutoCloseable {
         if (!GLContext.getCapabilities().OpenGL30 && !GLContext.getCapabilities().GL_ARB_framebuffer_object)
             throw new IllegalStateException("当前图形环境不支持蓝图离屏绘制");
         this.batch = batch;
+        gl = MinecraftFontServices.shared().gl();
         cx = sx * .5;
         cy = sy * .5;
         cz = sz * .5;
@@ -61,10 +65,7 @@ final class BlueprintPortrait implements AutoCloseable {
             frame = GL30.glGenFramebuffers();
             if (frame == 0) throw new IllegalStateException("无法分配蓝图帧缓冲");
             GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, frame);
-            colorBuffer = GL30.glGenRenderbuffers();
-            depthBuffer = GL30.glGenRenderbuffers();
-            attach(colorBuffer, GL11.GL_RGBA8, GL30.GL_COLOR_ATTACHMENT0);
-            attach(depthBuffer, GL14.GL_DEPTH_COMPONENT24, GL30.GL_DEPTH_ATTACHMENT);
+            attachBuffers();
             int status = GL30.glCheckFramebufferStatus(GL30.GL_FRAMEBUFFER);
             if (status != GL30.GL_FRAMEBUFFER_COMPLETE) throw new IllegalStateException("蓝图帧缓冲不完整：" + status);
             GL11.glClearColor(0, 0, 0, 0);
@@ -76,11 +77,24 @@ final class BlueprintPortrait implements AutoCloseable {
         }
     }
 
+    private void attachBuffers() {
+        // 仅创建附件时改变绑定。SDL GPU 的原始查询可能恒为零，由宿主提供实际绑定。
+        int previous = gl.glGetInteger(GL30.GL_RENDERBUFFER_BINDING);
+        try {
+            colorBuffer = gl.glGenRenderbuffers();
+            depthBuffer = gl.glGenRenderbuffers();
+            attach(colorBuffer, GL11.GL_RGBA8, GL30.GL_COLOR_ATTACHMENT0);
+            attach(depthBuffer, GL14.GL_DEPTH_COMPONENT24, GL30.GL_DEPTH_ATTACHMENT);
+        } finally {
+            gl.glBindRenderbuffer(GL30.GL_RENDERBUFFER, previous);
+        }
+    }
+
     private void attach(int buffer, int format, int attachment) {
         if (buffer == 0) throw new IllegalStateException("无法分配蓝图渲染缓冲");
-        GL30.glBindRenderbuffer(GL30.GL_RENDERBUFFER, buffer);
-        GL30.glRenderbufferStorage(GL30.GL_RENDERBUFFER, format, edge, edge);
-        GL30.glFramebufferRenderbuffer(GL30.GL_FRAMEBUFFER, attachment, GL30.GL_RENDERBUFFER, buffer);
+        gl.glBindRenderbuffer(GL30.GL_RENDERBUFFER, buffer);
+        gl.glRenderbufferStorage(GL30.GL_RENDERBUFFER, format, edge, edge);
+        gl.glFramebufferRenderbuffer(GL30.GL_FRAMEBUFFER, attachment, GL30.GL_RENDERBUFFER, buffer);
     }
 
     /** 不裁切透明边距，保证选区里的空气和八角叠层沿用相同坐标系。 */
@@ -331,8 +345,12 @@ final class BlueprintPortrait implements AutoCloseable {
     public void close() {
         pending = null;
         if (frame != 0) GL30.glDeleteFramebuffers(frame);
-        if (colorBuffer != 0) GL30.glDeleteRenderbuffers(colorBuffer);
-        if (depthBuffer != 0) GL30.glDeleteRenderbuffers(depthBuffer);
+        if (colorBuffer != 0) {
+            gl.glDeleteRenderbuffers(colorBuffer);
+        }
+        if (depthBuffer != 0) {
+            gl.glDeleteRenderbuffers(depthBuffer);
+        }
         frame = colorBuffer = depthBuffer = 0;
     }
 
@@ -341,7 +359,6 @@ final class BlueprintPortrait implements AutoCloseable {
 
         private final int read = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
         private final int draw = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
-        private final int render = GL11.glGetInteger(GL30.GL_RENDERBUFFER_BINDING);
         private final int program = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
         private final int unit = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
         private final int matrix = GL11.glGetInteger(GL11.GL_MATRIX_MODE);
@@ -358,7 +375,6 @@ final class BlueprintPortrait implements AutoCloseable {
             try {
                 GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, read);
                 GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, draw);
-                GL30.glBindRenderbuffer(GL30.GL_RENDERBUFFER, render);
                 GL20.glUseProgram(program);
                 GL13.glActiveTexture(unit);
                 GL11.glMatrixMode(matrix);
